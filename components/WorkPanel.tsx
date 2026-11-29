@@ -1,5 +1,5 @@
 import { ScanBox } from "@/components/ScanBox";
-import { addLineAction, addBundleAction, removeBundleAction, removeLineAction, saveQuotationAction, sendQuotationAction, staffDecisionAction, issueAction } from "@/app/actions";
+import { addLineAction, addBundleAction, removeBundleAction, removeLineAction, saveQuotationAction, sendQuotationAction, staffDecisionAction, issueAction, returnToStoreAction, withdrawLineAction } from "@/app/actions";
 import { serialAction } from "@/app/actions-ops";
 import { Link, Money, Status } from "./ui";
 import { D } from "@/lib/money";
@@ -17,7 +17,7 @@ type Masters = { services: Row[]; items: Row[]; technicians: Row[]; bundles?: Ro
  */
 export function WorkLines(p: {
   owner: { kind: "enquiry" | "job"; id: string }; back: string; lines: Row[]; m: Masters; canEdit: boolean; canSeePrices: boolean;
-  canIssue?: boolean; discountEdit: boolean; priceEdit: boolean; open: boolean; quick?: { items?: QuickSpec | null; services?: QuickSpec | null };
+  canIssue?: boolean; canWithdraw?: boolean; billedIds?: string[]; discountEdit: boolean; priceEdit: boolean; open: boolean; quick?: { items?: QuickSpec | null; services?: QuickSpec | null };
 }) {
   const isJob = p.owner.kind === "job";
   // Each form gets its own request key, so a double press adds the line (or bundle) only once.
@@ -50,6 +50,10 @@ export function WorkLines(p: {
                 <form action={issueAction} className="row" style={{ marginTop: 4 }}><input type="hidden" name="job_id" value={p.owner.id} /><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="request_key" value={crypto.randomUUID()} />
                   <input name="qty" defaultValue={D(l.qty).minus(l.issued_qty).toString()} style={{ width: 70, minWidth: 60 }} /><button className="btn sm shrink">Issue</button></form>
               )}
+              {p.canIssue && D(l.issued_qty).gt(0) && !p.billedIds?.includes(l.id) && (
+                <form action={returnToStoreAction} className="row" style={{ marginTop: 4 }}><input type="hidden" name="job_id" value={p.owner.id} /><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={`${p.back}#lines`} /><input type="hidden" name="request_key" value={crypto.randomUUID()} />
+                  <input name="qty" defaultValue={D(l.issued_qty).toString()} aria-label="Quantity to return" style={{ width: 70, minWidth: 60 }} /><button className="btn ghost sm shrink">Return to store</button></form>
+              )}
               {l.serial_nos && <div>serial {l.serial_nos}</div>}
               {(p.canIssue || p.canEdit) && Number(l.warranty_months) > 0 && D(l.issued_qty).gt(0) && (l.serial_nos ? l.serial_nos.split(", ").length : 0) < D(l.issued_qty).toNumber() && (
                 <form action={serialAction} className="row" style={{ marginTop: 4 }}><input type="hidden" name="job_id" value={p.owner.id} /><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={`${p.back}#lines`} />
@@ -57,7 +61,14 @@ export function WorkLines(p: {
               )}</> : <>{D(l.free_here ?? 0).gte(l.qty) ? <span className="pill green">in stock here</span> : <span className="pill amber">short here</span>}<div className="muted">committed when the job card is created</div></>)
             : <span className="muted">—</span>}</td>
             {isJob && <td className="small">{l.technician_name ?? (l.line_type === "labour" && p.open ? <span className="muted">assign below</span> : "")}</td>}
-            <td>{p.canEdit && p.open && l.approval_status === "pending" && <form action={removeLineAction}><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={p.back} /><button className="btn ghost sm">Remove</button></form>}</td>
+            <td>{isJob && p.canWithdraw && l.approval_status === "approved" && !p.billedIds?.includes(l.id) && (
+              <Popup id={`withdraw-${l.id}`} title={`Customer withdrew: ${l.description}`} label="Customer withdrew" className="btn ghost sm">
+                <form action={withdrawLineAction}><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={`${p.back}#lines`} />
+                  <p className="small muted">The line is not done or billed and is saved as deferred work on the car. Return any issued parts to the store first.</p>
+                  <div className="field"><label>Reason</label><input name="reason" required minLength={3} placeholder="For example: customer will do it later" /></div>
+                  <button className="btn red">Withdraw this line</button></form>
+              </Popup>)}
+              {p.canEdit && p.open && l.approval_status === "pending" && <form action={removeLineAction}><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={p.back} /><button className="btn ghost sm">Remove</button></form>}</td>
           </tr>
         ))}
         {!p.lines.length && <tr><td colSpan={9} className="muted">No work added yet.</td></tr>}</tbody>

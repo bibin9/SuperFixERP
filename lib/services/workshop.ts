@@ -6,7 +6,7 @@ import { audit } from "./audit";
 import { getSetting } from "./settings";
 import { D, parseDec } from "../money";
 import { optStr, required, str, int } from "../validate";
-import { setStatus, STATUS_LABEL } from "./jobs";
+import { setStatus, STATUS_LABEL, pendingExtraWork } from "./jobs";
 import { releaseStatus, maybeCloseJob } from "./billing";
 
 /** M05 workshop floor: assignment, clocking, part requests, quality check, delivery and the board. */
@@ -300,6 +300,9 @@ export async function recordQc(ctx: Ctx, jobId: string, results: Record<string, 
     });
     const pass = !items.some((i) => i.result === "failed");
     if (pass) {
+      // Superfix rule (29 Nov): unanswered extra work stops the job before it becomes Ready.
+      const waiting = await pendingExtraWork(c, jobId);
+      if (waiting.length) throw invalid(`Extra work is still waiting for the customer's answer: ${waiting.join(", ")}. Record the answer, or remove the line, first.`);
       // DL-02: a late job needs a delay reason before it moves on.
       if (j.promised_at && new Date(j.promised_at) < new Date() && !j.delay_reason) throw invalid("This job is late. Enter a delay reason on the job card first.");
     }

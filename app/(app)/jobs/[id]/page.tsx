@@ -101,7 +101,9 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           primaryTo = "in_progress";
         } else if (job.status === "in_progress") {
           const toIssue = lines.filter((l) => !l.removed && l.approval_status === "approved" && ["part", "consumable"].includes(l.line_type) && D(l.issued_qty).lt(l.qty));
-          if (toIssue.length) { title = "Issue the parts"; hint = `The store still has to issue ${toIssue.map((l) => l.description).join(", ")}. Then send the job to quality check.`; primary = go("#lines", "See the parts"); }
+          const waiting = lines.filter((l) => !l.removed && l.approval_status === "pending");
+          if (waiting.length) { title = "Waiting for the customer's answer"; hint = `Extra work is waiting for the customer: ${waiting.map((l) => l.description).join(", ")}. Record the answer, or remove the line, before quality check.`; primary = go("#quote", "See the quotation"); }
+          else if (toIssue.length) { title = "Issue the parts"; hint = `The store still has to issue ${toIssue.map((l) => l.description).join(", ")}. Then send the job to quality check.`; primary = go("#lines", "See the parts"); }
           else { title = "Send to quality check"; hint = "When the technicians have finished all the work."; primaryTo = "quality_check"; }
         }
         else if (job.status === "quality_check") {
@@ -248,7 +250,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         </div>
       </details>
 
-      <WorkLines quick={quick} owner={{ kind: "job", id }} back={back} lines={lines} m={m} canEdit={canEdit} canSeePrices={canSeePrices} canIssue={canIssue}
+      <WorkLines quick={quick} owner={{ kind: "job", id }} back={back} lines={lines} m={m} canEdit={canEdit} canSeePrices={canSeePrices} canIssue={canIssue} canWithdraw={can(ctx, "jobs", "cancel", b) && !["closed", "cancelled"].includes(job.status)} billedIds={invoicedLineIds}
         discountEdit={discountEdit} priceEdit={fieldLevel(ctx, "selling_price", b) === "edit"} open={open} />
       <div id="parts"><WorkshopPanel ctx={ctx} job={job} lines={lines} m={m} back={back} quick={quick} canAddUsers={can(ctx, "admin", "edit")} /></div>
       <QuotationPanel enquiryId={job.enquiry_id} back={back} origin={origin} quotations={quotations} quotationLines={quotationLines} lines={lines}

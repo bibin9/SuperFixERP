@@ -9,11 +9,11 @@ import { allow } from "@/lib/rate-limit";
 import { COOKIE, requireCtx, requestMeta } from "@/lib/session";
 import { login, logout, switchBranch, disableUser } from "@/lib/services/auth";
 import { createCustomer, updateCustomer, createVehicle, addDriver, setDriverActive } from "@/lib/services/customers";
-import { addJobLine, addEnquiryLine, removeLine, removeBundleGroup, changeStatus, assignTechnician, setNewTime, saveCheckin, addCheckinPhoto } from "@/lib/services/jobs";
+import { addJobLine, addEnquiryLine, removeLine, removeBundleGroup, changeStatus, assignTechnician, setNewTime, saveCheckin, addCheckinPhoto, withdrawLine } from "@/lib/services/jobs";
 import { createEnquiry, updateEnquiry, markEnquiryLost, createJobCard } from "@/lib/services/enquiries";
 import { saveQuotation, sendQuotation, recordDecisionsByStaff, submitPublicDecisions, type StaffChannel } from "@/lib/services/quotations";
 import { act } from "@/lib/services/workflow";
-import { receiveStock, issueToJobLine } from "@/lib/services/stock";
+import { receiveStock, issueToJobLine, returnFromJobLine } from "@/lib/services/stock";
 import { prepareMessage, confirmMessageSent } from "@/lib/services/messaging";
 import { addBundle, saveBundle, addServices } from "@/lib/services/bundles";
 import * as admin from "@/lib/services/admin";
@@ -304,6 +304,20 @@ export async function issueAction(fd: FormData) {
     const r = await issueToJobLine(ctx, String(fd.get("line_id")), String(fd.get("qty")), String(fd.get("request_key") ?? ""));
     if (r.duplicate) return withQ(String(fd.get("$back") || `/jobs/${fd.get("job_id")}`), "ok", "Already issued: this was a repeat of the same request, nothing was issued twice");
   }, "Parts issued to the job");
+}
+
+export async function returnToStoreAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const back = String(fd.get("$back") || `/jobs/${fd.get("job_id")}`);
+  await run(back, async () => {
+    const r = await returnFromJobLine(ctx, String(fd.get("line_id")), String(fd.get("qty")), String(fd.get("request_key") ?? "") || undefined);
+    if (r.duplicate) return withQ(back, "ok", "Already returned: this was a repeat of the same request");
+  }, "Parts returned to the store");
+}
+
+export async function withdrawLineAction(fd: FormData) {
+  const ctx = await requireCtx();
+  await run(String(fd.get("$back")), async () => { await withdrawLine(ctx, String(fd.get("line_id")), String(fd.get("reason") ?? "")); }, "Line withdrawn and saved as deferred work");
 }
 
 // ---------- admin ----------

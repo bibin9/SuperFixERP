@@ -5,12 +5,13 @@ import assert from "node:assert/strict";
 import { resetTestDb, adminQuery, id } from "./helpers";
 import { closePool } from "../lib/db";
 import { ctxFor } from "../lib/ctx-helper";
-import { addEnquiryLine, addJobLine, changeStatus } from "../lib/services/jobs";
+import { addEnquiryLine, addJobLine, changeStatus, withdrawLine } from "../lib/services/jobs";
 import { createEnquiry, createJobCard } from "../lib/services/enquiries";
 import { saveQuotation, sendQuotation, recordDecisionsByStaff, submitPublicDecisions } from "../lib/services/quotations";
 import { postInvoice } from "../lib/services/billing";
 import { reviseAtBilling } from "../lib/services/billing-quick";
 import { closePartRequest } from "../lib/services/stock-ops";
+import { issueToJobLine, returnFromJobLine } from "../lib/services/stock";
 import * as ws from "../lib/services/workshop";
 import * as pu from "../lib/services/purchasing";
 import { inbox, act } from "../lib/services/workflow";
@@ -67,34 +68,55 @@ async function toReady(priya: Awaited<ReturnType<typeof ctxFor>>, jobId: string)
   await ws.recordQc(await ctxFor("khalid", "YAS"), jobId, Object.fromEntries(codes.map((c) => [c, "done"])), {});
 }
 
-test("a revised quotation left on WhatsApp cannot be approved by the customer after the job is invoiced; staff can still decline it", async () => {
+test("unanswered extra work stops quality check; once the customer declines it the job moves on", async () => {
   const { priya, enqId, jobId } = await approvedJob();
   const x = await sendExtraWork(priya, enqId, jobId);
-  await toReady(priya, jobId);
-  await postInvoice(await ctxFor("priya", "YAS"), jobId, crypto.randomUUID(), {});
-  assert.equal(await status(jobId), "invoiced");
+  await changeStatus(priya, jobId, "in_progress");
+  await rejects(changeStatus(priya, jobId, "quality_check"), "validation");
+  assert.equal(await status(jobId), "in_progress");
+  const ql = (await qLines(x.qid)).filter((l) => l.decision === "pending");
+  await recordDecisionsByStaff(priya, x.qid, Object.fromEntries(ql.map((l) => [l.id, "declined"])), "phone", "Not now");
+  await changeStatus(priya, jobId, "quality_check");
+  assert.equal(await status(jobId), "quality_check");
+});
 
+test("extra work added during quality check stops the pass until the customer answers", async () => {
+  const { priya, enqId, jobId } = await approvedJob();
+  await changeStatus(priya, jobId, "in_progress");
+  await changeStatus(priya, jobId, "quality_check");
+  await sendExtraWork(priya, enqId, jobId);
+  const codes = (await adminQuery("SELECT code FROM lookup_value WHERE list = 'qc_checklist'")).map((r) => r.code);
+  await rejects(ws.recordQc(await ctxFor("khalid", "YAS"), jobId, Object.fromEntries(codes.map((c) => [c, "done"])), {}), "validation");
+  assert.equal(await status(jobId), "quality_check");
+});
+
+// The next two guard states the new rules no longer let a job reach (pending extra work on a billed or Ready job),
+// as on jobs from before those rules: the state is set directly.
+test("an old WhatsApp link cannot approve extra work on an invoiced job; staff can still decline it", async () => {
+  const { priya, enqId, jobId } = await approvedJob();
+  const x = await sendExtraWork(priya, enqId, jobId);
+  await adminQuery("UPDATE job_card SET status = 'invoiced' WHERE id = $1", [jobId]);
   const ql = (await qLines(x.qid)).filter((l) => l.decision === "pending");
   await rejects(submitPublicDecisions(x.token, Object.fromEntries(ql.map((l) => [l.id, "approved"]))), "conflict");
   assert.equal((await one("SELECT approval_status FROM job_line WHERE id = $1", [x.lineId])).approval_status, "pending", "nothing was approved on the billed job");
   assert.equal(Number((await one("SELECT count(*) n FROM stock_commitment WHERE job_line_id = $1", [x.lineId])).n), 0);
-
-  // The advisor clears the leftover with the customer's answer.
   await recordDecisionsByStaff(priya, x.qid, Object.fromEntries(ql.map((l) => [l.id, "declined"])), "phone", "Customer does not want it now");
   assert.equal((await one("SELECT approval_status FROM job_line WHERE id = $1", [x.lineId])).approval_status, "deferred");
 });
 
 test("editing lines on the invoice form does not approve extra work that is still waiting for the customer", async () => {
   const { priya, enqId, jobId } = await approvedJob();
-  const x = await sendExtraWork(priya, enqId, jobId);
   await toReady(priya, jobId);
   const first = (await adminQuery("SELECT id FROM job_line WHERE job_card_id = $1 AND approval_status = 'approved' ORDER BY line_no", [jobId]))[0];
+  await adminQuery("UPDATE job_card SET status = 'in_progress' WHERE id = $1", [jobId]);
+  const x = await sendExtraWork(priya, enqId, jobId);
+  await adminQuery("UPDATE job_card SET status = 'ready' WHERE id = $1", [jobId]);
 
   await rejects(reviseAtBilling(priya, jobId, { [first.id]: { qty: "2" } }), "validation");
   assert.equal((await one("SELECT approval_status FROM job_line WHERE id = $1", [x.lineId])).approval_status, "pending");
   assert.equal((await one("SELECT status FROM quotation WHERE id = $1", [x.qid])).status, "sent", "the customer's quotation is untouched");
+  await rejects(postInvoice(priya, jobId, crypto.randomUUID(), {}), "validation");
 
-  // Once the customer has answered (here: approved by phone), the till edit goes through as before.
   await recordDecisionsByStaff(priya, x.qid, Object.fromEntries((await qLines(x.qid)).filter((l) => l.decision === "pending").map((l) => [l.id, "approved"])), "phone", "Yes, do it");
   const r = await reviseAtBilling(priya, jobId, { [first.id]: { qty: "2" } });
   assert.equal(r.changed, 1);
@@ -148,4 +170,83 @@ test("pressing Receive twice on the same goods-received form books the goods onc
   assert.equal(Number((await one("SELECT count(*) n FROM grn WHERE po_id = $1", [po.id])).n), 1);
   // A different quantity under the same key is refused rather than booked.
   await rejects(pu.receiveGoods(anil, po.id, { qty: { [pl.id]: "2" }, request_key: key }), "conflict");
+});
+
+test("moving a job to quality check clocks out everyone still clocked in or paused", async () => {
+  const { priya, jobId } = await approvedJob();
+  const labour = (await adminQuery("SELECT id FROM job_line WHERE job_card_id = $1", [jobId]))[0];
+  const ramesh = await id("app_user", "username = $1", ["ramesh"]), arjun = await id("app_user", "username = $1", ["arjun"]);
+  await ws.setAssignments(priya, labour.id, [ramesh, arjun]);
+  await ws.clock(await ctxFor("ramesh", "YAS"), labour.id, "clock_in", { confirmSwitch: true });
+  const a = await ctxFor("arjun", "YAS");
+  await ws.clock(a, labour.id, "clock_in", { confirmSwitch: true });
+  const reason = (await one("SELECT code FROM lookup_value WHERE list = 'pause_reason' AND active LIMIT 1")).code;
+  await ws.clock(a, labour.id, "pause", { reason });
+  await changeStatus(priya, jobId, "quality_check");
+  const last = await adminQuery(
+    "SELECT DISTINCT ON (technician_id) technician_id, kind, reason FROM time_event WHERE job_line_id = $1 ORDER BY technician_id, at DESC, created_at DESC", [labour.id]);
+  assert.equal(last.length, 2);
+  for (const e of last) assert.deepEqual([e.kind, e.reason], ["clock_out", "quality_check"]);
+});
+
+test("a job in progress can be cancelled by the manager once issued parts are back in the store", async () => {
+  const priya = await ctxFor("priya", "YAS");
+  const e = await createEnquiry(priya, { follow_up_at: "2026-12-01T10:00", customer_id: cust, vehicle_id: veh, service_asked: "test", source: "walk_in" });
+  await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: svc["BRK-FR"] });
+  const part = await addEnquiryLine(priya, e.id, { line_type: "part", item_id: items["WPR-24"], qty: "2" });
+  const q = await saveQuotation(priya, e.id, {});
+  await sendQuotation(priya, q.id);
+  await recordDecisionsByStaff(priya, q.id, Object.fromEntries((await qLines(q.id)).map((l) => [l.id, "approved"])), "in_person", null);
+  odo += 10;
+  const jobId = (await createJobCard(priya, e.id, { odometer_in: String(odo) })).id as string;
+  const anil = await ctxFor("anil", "YAS");
+  const bal = async () => (await one("SELECT on_hand, committed FROM stock_balance WHERE item_id = $1 AND branch_id = (SELECT id FROM branch WHERE code = 'YAS')", [items["WPR-24"]]));
+  const start = await bal();
+  await issueToJobLine(anil, part.id, "2");
+  await changeStatus(priya, jobId, "in_progress");
+  const yousef = await ctxFor("yousef", "YAS");
+  await rejects(changeStatus(priya, jobId, "cancelled", { reason: "Customer left" }), "forbidden"); // advisor has no cancel right
+  await rejects(changeStatus(yousef, jobId, "cancelled", { reason: "Customer left" }), "validation"); // parts still out
+
+  const k = crypto.randomUUID();
+  await returnFromJobLine(anil, part.id, "2", k);
+  assert.equal((await returnFromJobLine(anil, part.id, "2", k)).duplicate, true, "a repeat of the same return does nothing");
+  assert.equal(Number((await one("SELECT issued_qty FROM job_line WHERE id = $1", [part.id])).issued_qty), 0);
+  const mv = await one("SELECT sum(value) FILTER (WHERE move_type = 'issue') i, sum(value) FILTER (WHERE move_type = 'return') r FROM stock_move WHERE job_line_id = $1", [part.id]);
+  assert.equal(mv.r, mv.i, "the parts come back at the cost they went out at");
+  const jr = await one("SELECT count(*)::int n FROM journal WHERE source_id = $1 AND source_type = 'stock_return'", [jobId]);
+  assert.equal(jr.n, 1, "one return journal (work in progress back to stock), not two");
+
+  await changeStatus(yousef, jobId, "cancelled", { reason: "Customer left" });
+  assert.equal(await status(jobId), "cancelled");
+  const end = await bal();
+  assert.equal(Number(end.on_hand), Number(start.on_hand), "both parts are back on the shelf");
+  assert.equal(Number(end.committed), Number(start.committed) - 2, "the 2 committed to the cancelled job are free again");
+});
+
+test("customer withdrew: an approved line becomes deferred work, is not billed, and the job can close without it", async () => {
+  const priya = await ctxFor("priya", "YAS");
+  const e = await createEnquiry(priya, { follow_up_at: "2026-12-01T10:00", customer_id: cust, vehicle_id: veh, service_asked: "test", source: "walk_in" });
+  await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: svc["BRK-FR"] });
+  const extra = await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: svc["OIL-QK"] });
+  const q = await saveQuotation(priya, e.id, {});
+  await sendQuotation(priya, q.id);
+  await recordDecisionsByStaff(priya, q.id, Object.fromEntries((await qLines(q.id)).map((l) => [l.id, "approved"])), "in_person", null);
+  odo += 10;
+  const jobId = (await createJobCard(priya, e.id, { odometer_in: String(odo) })).id as string;
+  const yousef = await ctxFor("yousef", "YAS");
+  await rejects(withdrawLine(priya, extra.id, "Customer changed mind"), "forbidden");
+  await rejects(withdrawLine(yousef, extra.id, ""), "validation");
+  await withdrawLine(yousef, extra.id, "Customer changed mind");
+  assert.equal((await one("SELECT approval_status FROM job_line WHERE id = $1", [extra.id])).approval_status, "deferred");
+  assert.ok((await one("SELECT 1 x FROM deferred_work WHERE job_card_id = $1", [jobId])));
+  await rejects(withdrawLine(yousef, extra.id, "again"), "validation");
+  const last = (await adminQuery("SELECT id FROM job_line WHERE job_card_id = $1 AND approval_status = 'approved'", [jobId]))[0];
+  await rejects(withdrawLine(yousef, last.id, "everything"), "validation"); // the last line: cancel the job instead
+
+  await toReady(priya, jobId);
+  const inv = await postInvoice(priya, jobId, crypto.randomUUID(), {});
+  const billed = await adminQuery("SELECT job_line_id FROM sales_invoice_line WHERE invoice_id = $1", [inv.id]);
+  assert.deepEqual(billed.map((b) => b.job_line_id), [last.id], "only the work still wanted is billed");
+  await rejects(withdrawLine(yousef, last.id, "too late"), "validation"); // billed lines need a credit note
 });
