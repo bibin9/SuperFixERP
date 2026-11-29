@@ -304,6 +304,12 @@ export async function changeStatus(ctx: Ctx, jobId: string, to: string, f: { rea
     if (to === "ready") throw invalid("A job becomes Ready when it passes the quality check.");
     if (to === "delivered") throw invalid("Use the delivery form to hand the car over.");
     if (to === "closed" && !str(f.reason)) throw invalid("Give a reason for closing.");
+    if (to === "closed") {
+      // The same conditions as closing by itself: handed over, nothing left to bill, every invoice settled.
+      const { closeBlockers } = await import("./billing");
+      const why = await closeBlockers(c, jobId);
+      if (why.length) throw invalid(`This job cannot be closed yet: ${why.join("; ")}.`);
+    }
     if (f.delay_reason) {
       await c.query("UPDATE job_card SET delay_reason = $2, delay_note = $3 WHERE id = $1", [jobId, f.delay_reason, optStr(f.delay_note)]);
       job.delay_reason = f.delay_reason;
@@ -318,6 +324,10 @@ export async function changeStatus(ctx: Ctx, jobId: string, to: string, f: { rea
       if (!str(f.reason)) throw invalid("Give a reason for cancelling.");
       for (const l of (await c.query("SELECT id FROM job_line WHERE job_card_id = $1", [jobId])).rows) await releaseCommitment(c, l.id);
       await c.query("UPDATE quotation SET status = 'superseded' WHERE job_card_id = $1 AND status NOT IN ('superseded','declined','expired')", [jobId]);
+      // Nothing more is to be fetched or quoted for a cancelled job: its open part requests leave the store
+      // queue and open "found extra work" reports are closed, so nobody chases parts for a car that is not being done.
+      await c.query("UPDATE part_request SET status = 'cancelled', closed_by = $2, closed_at = now() WHERE job_card_id = $1 AND status IN ('open','needs_quote')", [jobId, ctx.userId]);
+      await c.query("UPDATE extra_work_report SET status = 'dismissed', handled_by = $2, handled_at = now(), handled_note = 'Job cancelled' WHERE job_card_id = $1 AND status = 'open'", [jobId, ctx.userId]);
       await c.query("UPDATE job_card SET cancel_reason = $2 WHERE id = $1", [jobId, f.reason]);
     }
     if (to === "quality_check") {

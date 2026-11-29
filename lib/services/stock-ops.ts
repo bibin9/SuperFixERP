@@ -427,6 +427,8 @@ export async function closePartRequest(ctx: Ctx, id: string, status: "issued" | 
     const pr = (await c.query("SELECT * FROM part_request WHERE id = $1 FOR UPDATE", [id])).rows[0];
     if (!pr) throw notFound("Part request");
     if (!can(ctx, "stock", "edit", pr.branch_id) && !can(ctx, "jobs", "edit", pr.branch_id)) throw forbidden();
+    // A second press, or an old page, must not turn a cancelled request into an issued one (or back).
+    if (!["open", "needs_quote"].includes(pr.status)) throw invalid("This part request is already closed.");
     await c.query("UPDATE part_request SET status = $2, closed_by = $3, closed_at = now() WHERE id = $1", [id, status, ctx.userId]);
   });
 }

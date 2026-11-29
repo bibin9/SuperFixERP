@@ -60,7 +60,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
         </div>
       </div>
       {receivable && (
-        <form action={poStepAction} className="card"><h2>Goods received</h2>
+        <form action={poStepAction} className="card"><h2>Goods received</h2><input type="hidden" name="request_key" value={crypto.randomUUID()} />
           <input type="hidden" name="po_id" value={id} />
           <table><thead><tr><th>Item</th><th className="num">Still to come</th><th>Good qty received</th><th>Damaged (not taken)</th>{lines.some((l) => l.category === "tyres") && <th>Tyre DOT (WWYY)</th>}</tr></thead>
             <tbody>{lines.filter((l) => l.item_id && D(l.received_qty).lt(l.qty)).map((l) => (

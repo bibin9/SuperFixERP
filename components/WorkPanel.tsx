@@ -119,6 +119,8 @@ export function WorkLines(p: {
 export function QuotationPanel(p: {
   enquiryId: string; back: string; origin: string; quotations: Row[]; quotationLines: Row[]; lines: Row[]; canEdit: boolean; canSeePrices: boolean;
   discountEdit: boolean; open: boolean; isJob: boolean;
+  /** Recording the customer's answer stays possible after the job is Ready, so leftover extra work can be declined. */
+  canAnswer?: boolean;
 }) {
   const q = p.quotations[0];
   return (
@@ -152,7 +154,7 @@ export function QuotationPanel(p: {
               <div className="small muted">You send the message yourself from WhatsApp; nothing is sent automatically.</div>
             </form>
           )}
-          {p.canEdit && q.status === "sent" && (<div className="popbtns">
+          {(p.canAnswer ?? p.canEdit) && q.status === "sent" && (<div className="popbtns">
             <Popup id="record-answer" wide title="Record the customer's answer" label="Record the customer's answer" className="btn green sm">
             <form action={staffDecisionAction}>
               <p className="small muted">Use this when the customer answered in person, by phone, by email or as a WhatsApp reply.</p>

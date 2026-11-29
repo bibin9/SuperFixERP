@@ -264,14 +264,24 @@ async function postWarrantyClaim(ctx: Ctx, jobId: string, opts: InvoiceOptions) 
   });
 }
 
+/** What still stops an invoiced job from closing: empty when it is handed over, fully billed and settled. */
+export async function closeBlockers(c: PoolClient, jobId: string) {
+  const job = (await c.query("SELECT * FROM job_card WHERE id = $1", [jobId])).rows[0];
+  if (!job) throw notFound("Job card");
+  const why: string[] = [];
+  if (job.status !== "invoiced") why.push("it is not invoiced");
+  if (!job.delivered_at) why.push("the car has not been handed over");
+  if ((await invoiceBasis(c, jobId)).allLines.length) why.push("approved work is not billed yet");
+  const open = (await c.query(`SELECT count(*) n FROM sales_invoice i WHERE ${invOfJob("i", "$1")} AND i.paid_amount + i.credited_amount < i.grand_total`, [jobId])).rows[0].n;
+  if (Number(open)) why.push("an invoice is not fully paid");
+  return why;
+}
+
 /** A job closes when it is invoiced, handed over, nothing is left to bill and every invoice is settled. */
 export async function maybeCloseJob(c: PoolClient, ctx: Ctx, jobId: string) {
   const job = (await c.query("SELECT * FROM job_card WHERE id = $1 FOR UPDATE", [jobId])).rows[0];
   if (!job || job.status !== "invoiced" || !job.delivered_at) return false;
-  const rest = await invoiceBasis(c, jobId);
-  if (rest.allLines.length) return false;
-  const open = (await c.query(`SELECT count(*) n FROM sales_invoice i WHERE ${invOfJob("i", "$1")} AND i.paid_amount + i.credited_amount < i.grand_total`, [jobId])).rows[0].n;
-  if (Number(open)) return false;
+  if ((await closeBlockers(c, jobId)).length) return false;
   await setStatus(c, ctx, job, "closed", "Paid and delivered");
   await clearClosedJobPhotos(c, ctx, job.branch_id);
   return true;
