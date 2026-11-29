@@ -14,6 +14,8 @@ import { createEnquiry, createJobCard } from "../lib/services/enquiries";
 import { saveQuotation, sendQuotation, recordDecisionsByStaff } from "../lib/services/quotations";
 import { listBundles, addBundle } from "../lib/services/bundles";
 import { cleanIdNumber, cleanVin, vinFromScan } from "../lib/id-rules";
+import * as ws from "../lib/services/workshop";
+import { alertsFor } from "../lib/services/home";
 
 const rejects = (p: Promise<unknown>, msg?: RegExp) =>
   assert.rejects(p, (e: unknown) => e instanceof AppError && e.code === "validation" && (!msg || msg.test(e.message)));
@@ -97,4 +99,43 @@ test("Add outside work pressed twice with the same form adds one line; a bundle 
   assert.equal(j.job.enquiry_source, "walk_in");
   assert.equal(j.job.enquiry_follow_up !== null, true);
   assert.ok(j.job.enquiry_date && j.job.enquiry_advisor);
+});
+
+test("Found extra work: the technician's report alerts the advisor and changes nothing else on the job", async () => {
+  const priya = await ctxFor("priya", "YAS"), khalid = await ctxFor("khalid", "YAS");
+  const ramesh = await ctxFor("ramesh", "YAS"), arjun = await ctxFor("arjun", "YAS");
+  const svc = (await adminQuery("SELECT id FROM service WHERE code = 'DIAG'"))[0].id;
+  const e = await createEnquiry(priya, { follow_up_at: "2026-12-01T10:00", customer_id: cust, vehicle_id: veh, service_asked: "diag", source: "walk_in" });
+  await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: svc });
+  const qt = await saveQuotation(priya, e.id, {});
+  await sendQuotation(priya, qt.id);
+  const ql = await adminQuery("SELECT id FROM quotation_line WHERE quotation_id = $1", [qt.id]);
+  await recordDecisionsByStaff(priya, qt.id, Object.fromEntries(ql.map((l) => [l.id, "approved"])), "in_person", null);
+  const job = await createJobCard(priya, e.id, { odometer_in: "410000" });
+  const line = (await adminQuery("SELECT id FROM job_line WHERE job_card_id = $1", [job.id]))[0].id;
+  await ws.setAssignments(khalid, line, [ramesh.userId]);
+  await ws.clock(ramesh, line, "clock_in");
+  const before = await adminQuery("SELECT status, version FROM job_card WHERE id = $1", [job.id]);
+  const lines0 = (await adminQuery("SELECT count(*)::int n FROM job_line WHERE job_card_id = $1", [job.id]))[0].n;
+
+  // Only a technician on the job (or the advisor / foreman) can report; a description is needed.
+  await assert.rejects(ws.reportExtraWork(arjun, job.id, { description: "x" }), (x: unknown) => x instanceof AppError && x.code === "forbidden");
+  await rejects(ws.reportExtraWork(ramesh, job.id, { description: " " }), /extra work/);
+  const rid = await ws.reportExtraWork(ramesh, job.id, { description: "Front brake discs worn", note: "Below 2 mm", line_id: line });
+
+  // Nothing else moves: same status and version, no new line, the technician is still clocked in.
+  assert.deepEqual(await adminQuery("SELECT status, version FROM job_card WHERE id = $1", [job.id]), before);
+  assert.equal((await adminQuery("SELECT count(*)::int n FROM job_line WHERE job_card_id = $1", [job.id]))[0].n, lines0);
+  assert.equal((await ws.myJobs(ramesh)).find((j) => j.line_id === line)?.state, "working");
+
+  // The advisor gets the alert; the technician does not.
+  assert.ok((await alertsFor(priya)).some((a) => a.group === "Extra work found" && a.href === `/jobs/${job.id}#extra`));
+  assert.ok(!(await alertsFor(ramesh)).some((a) => a.group === "Extra work found"));
+
+  // Closing it is the advisor's: "not needed" needs a reason; once closed the alert goes.
+  await assert.rejects(ws.closeExtraWork(ramesh, rid, "quoted"), (x: unknown) => x instanceof AppError && x.code === "forbidden");
+  await rejects(ws.closeExtraWork(priya, rid, "dismissed", ""), /why/);
+  await ws.closeExtraWork(priya, rid, "quoted");
+  await rejects(ws.closeExtraWork(priya, rid, "quoted"), /already/);
+  assert.ok(!(await alertsFor(priya)).some((a) => a.group === "Extra work found"));
 });

@@ -26,8 +26,8 @@ export const FLOWS: HelpFlow[] = [
     summary: "Nothing is added to a job without the customer's approval.", access: ["customers", "jobs", "workshop", "technician"],
     topics: ["job-card", "quotation"],
     steps: [
-      { who: "Technician", what: "Finds a problem, tells the foreman or presses Need part" },
-      { who: "Service advisor", what: "Adds the labour or parts on the job card and saves", note: "This makes a revised quotation" },
+      { who: "Technician", what: "Finds a problem and presses Found extra work (or Need part for a part)", where: "/my-jobs", note: "Only a report: the advisor gets an alert, nothing is added to the job yet" },
+      { who: "Service advisor", what: "Adds the labour or parts on the job card, saves, and marks the report as quoted", note: "This makes a revised quotation" },
       { who: "Service advisor", what: "Sends the revised quotation by WhatsApp" },
       { who: "Customer", what: "Approves or declines the extra lines" },
       { who: "Foreman", what: "Assigns the approved extra work; declined work is offered again next visit" },

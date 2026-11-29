@@ -5,6 +5,7 @@ import { clockAction } from "@/app/actions-ops";
 import { Flash, PageHead, Link, Plate, label } from "@/components/ui";
 import { setPinAction, tabletLockAction } from "@/app/actions";
 import { IdleLock } from "@/components/IdleLock";
+import { ExtraWorkButton } from "@/components/ExtraWorkButton";
 import { AutoRefresh } from "@/components/AutoRefresh";
 
 /** Technician phone screen (WS-04, UX-02): big buttons, one job at a time. */
@@ -41,6 +42,7 @@ export default async function MyJobs({ searchParams }: { searchParams: Promise<R
             <select name="reason" required defaultValue="" aria-label="Pause reason" style={{ marginTop: 8, minHeight: 48 }}><option value="" disabled>Pause reason</option>{reasons.map((r) => <option key={r.code} value={r.code}>{r.name_en}</option>)}</select>
             <button className="btn amber big">Pause</button></form>}
           {(j.state === "working" || j.state === "paused") && <form action={clockAction}><input type="hidden" name="line_id" value={j.line_id} /><input type="hidden" name="kind" value="clock_out" /><button className="btn ghost big">Clock out (work finished)</button></form>}
+          <ExtraWorkButton id={`extra-${j.line_id}`} jobId={j.job_id} lineId={j.line_id} back="/my-jobs" className="btn ghost big" />
           <Link className="btn ghost big" href={`/jobs/${j.job_id}#parts`} style={{ textAlign: "center", lineHeight: "54px", padding: 0 }}>Need part</Link>
         </div>
       ))}

@@ -197,7 +197,11 @@ export async function jobTime(c: PoolClient, ctx: Ctx, jobId: string, branchId: 
   const requests = (await c.query(
     `SELECT pr.*, i.part_no, u.full_name requested_name FROM part_request pr LEFT JOIN item i ON i.id = pr.item_id LEFT JOIN app_user u ON u.id = pr.requested_by
       WHERE pr.job_card_id = $1 ORDER BY pr.requested_at DESC`, [jobId])).rows;
-  return { events: can(ctx, "workshop", "edit", branchId) || can(ctx, "jobs", "view", branchId) ? ev : [], byLine, assignments, amber, qc, delivery, requests };
+  const extra = (await c.query(
+    `SELECT x.*, u.full_name reported_name, h.full_name handled_name, l.description line_description FROM extra_work_report x
+       LEFT JOIN app_user u ON u.id = x.reported_by LEFT JOIN app_user h ON h.id = x.handled_by LEFT JOIN job_line l ON l.id = x.job_line_id
+      WHERE x.job_card_id = $1 ORDER BY x.status <> 'open', x.reported_at DESC`, [jobId])).rows;
+  return { events: can(ctx, "workshop", "edit", branchId) || can(ctx, "jobs", "view", branchId) ? ev : [], byLine, assignments, amber, qc, delivery, requests, extra };
 }
 
 /** Workshop panel data for the job card page; the caller's job access is checked by getJob first. */
@@ -235,6 +239,47 @@ export async function requestPart(ctx: Ctx, jobId: string, f: Record<string, unk
       [j.branch_id, jobId, line?.id ?? null, itemId, desc, qty.toFixed(3), optStr(f.note), status, ctx.userId]);
     await audit(c, ctx, "part_request", jobId, status, { item_id: itemId, qty: qty.toFixed(3) }, j.branch_id);
     return status;
+  });
+}
+
+// ---------- extra work found (UAT, 29 Nov) ----------
+
+/**
+ * "Found extra work" from the technician: what they found, for the advisor to quote. Only a report and an alert:
+ * no job line is added and nothing about the job changes, so the approved work, the store, clocking and the
+ * invoice carry on as before. The advisor adds the work under Job lines and sends the revised quotation.
+ */
+export async function reportExtraWork(ctx: Ctx, jobId: string, f: Record<string, unknown>) {
+  const what = str(f.description);
+  if (!what) throw invalid("Say what extra work you found.", { field: "description" });
+  if (what.length > 500) throw invalid("Keep the description under 500 characters; put more in the note.", { field: "description" });
+  return withTx(ctx, async (c) => {
+    const j = (await c.query("SELECT * FROM job_card WHERE id = $1", [jobId])).rows[0];
+    if (!j) throw notFound("Job card");
+    const mine = (await c.query(`SELECT 1 FROM job_line l WHERE l.job_card_id = $1 AND (l.technician_id = $2 OR EXISTS (SELECT 1 FROM job_assignment a WHERE a.job_line_id = l.id AND a.technician_id = $2))`, [jobId, ctx.userId])).rowCount;
+    if (!mine && !can(ctx, "jobs", "edit", j.branch_id) && !can(ctx, "workshop", "edit", j.branch_id)) throw forbidden();
+    if (!ACTIVE_JOB.includes(j.status)) throw invalid("The job is closed. Tell the advisor directly.");
+    const lineId = optStr(f.line_id);
+    if (lineId && !(await c.query("SELECT 1 FROM job_line WHERE id = $1 AND job_card_id = $2", [lineId, jobId])).rowCount) throw invalid("That line is not on this job.");
+    const r = await c.query("INSERT INTO extra_work_report (branch_id, job_card_id, job_line_id, description, note, reported_by) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
+      [j.branch_id, jobId, lineId, what, optStr(f.note), ctx.userId]);
+    await audit(c, ctx, "extra_work_report", r.rows[0].id, "create", { job: j.doc_no, description: what }, j.branch_id);
+    return r.rows[0].id as string;
+  });
+}
+
+/** The advisor closes a report: quoted (the work is on the job lines now) or dismissed (with a reason). */
+export async function closeExtraWork(ctx: Ctx, id: string, status: string, note?: unknown) {
+  if (!["quoted", "dismissed"].includes(status)) throw invalid("Choose quoted or not needed.");
+  return withTx(ctx, async (c) => {
+    const x = (await c.query("SELECT * FROM extra_work_report WHERE id = $1 FOR UPDATE", [id])).rows[0];
+    if (!x) throw notFound("Extra work report");
+    if (!can(ctx, "jobs", "edit", x.branch_id)) throw forbidden();
+    if (x.status !== "open") throw invalid("This report is already closed.");
+    const n = optStr(note);
+    if (status === "dismissed" && !n) throw invalid("Say why the extra work is not needed.", { field: "handled_note" });
+    await c.query("UPDATE extra_work_report SET status = $2, handled_by = $3, handled_at = now(), handled_note = $4 WHERE id = $1", [id, status, ctx.userId, n]);
+    await audit(c, ctx, "extra_work_report", id, status, { note: n }, x.branch_id);
   });
 }
 

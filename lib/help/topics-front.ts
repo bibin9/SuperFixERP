@@ -463,6 +463,11 @@ export const FRONT: HelpTopic[] = [
         "Choose the part, or tick **Part not in the list** and describe it. Type the quantity.",
         "Save. The stock keeper sees it in the store queue. If the part was not quoted, the advisor asks the customer first.",
       ] },
+      { h: "Found more work on the car", steps: [
+        "Press **Found extra work** on the job.",
+        "Type **What did you find?** and, if useful, a **Note for the advisor**. Press **Send to the advisor**.",
+        "The advisor gets an alert, quotes it and asks the customer. Do not start it yet: it appears in My jobs only after the customer approves. Carry on with the approved work.",
+      ] },
       { h: "Finish", steps: [
         "When the work is done, press **Clock out (work finished)**.",
         "The job goes to the foreman's quality check.",
