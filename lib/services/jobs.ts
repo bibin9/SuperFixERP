@@ -264,8 +264,27 @@ export async function removeLine(ctx: Ctx, lineId: string) {
     if (line.approval_status === "approved") throw invalid("The customer approved this line. Create a revised quotation instead.");
     await c.query("UPDATE job_line SET removed = true, version = version + 1 WHERE id = $1", [lineId]);
     await releaseCommitment(c, lineId);
-    await audit(c, ctx, "job_line", lineId, "remove", { ref: o.ref }, o.branchId);
+    const cancelled = await supersedeQuotesWith(c, [lineId]);
+    await audit(c, ctx, "job_line", lineId, "remove", { ref: o.ref, quotations_cancelled: cancelled }, o.branchId);
+    return { cancelled };
   });
+}
+
+/**
+ * A line taken off the work must not stay on a quotation the customer can still answer: the open quotation
+ * that lists it (draft, waiting for the manager, ready or sent) is cancelled, and its discount approval
+ * recalled, so the advisor saves and sends a new revision without the line. Returns the cancelled numbers.
+ */
+async function supersedeQuotesWith(c: PoolClient, lineIds: string[]) {
+  const qs = (await c.query(
+    `SELECT q.id, q.doc_no FROM quotation q
+      WHERE q.status IN ('draft','pending_internal_approval','ready_to_send','sent')
+        AND EXISTS (SELECT 1 FROM quotation_line ql WHERE ql.quotation_id = q.id AND ql.job_line_id = ANY($1::uuid[])) FOR UPDATE`, [lineIds])).rows;
+  if (!qs.length) return [] as string[];
+  const ids = qs.map((q) => q.id);
+  await c.query("UPDATE quotation SET status = 'superseded', updated_at = now(), version = version + 1 WHERE id = ANY($1::uuid[])", [ids]);
+  await c.query("UPDATE approval_request SET status = 'recalled', decided_at = now() WHERE doc_type = 'discount' AND status = 'pending' AND doc_id = ANY($1::uuid[])", [ids]);
+  return qs.map((q) => q.doc_no as string);
 }
 export const removeJobLine = removeLine;
 
@@ -290,7 +309,8 @@ export async function removeBundleGroup(ctx: Ctx, group: string) {
       await releaseCommitment(c, l.id);
       await audit(c, ctx, "job_line", l.id, "remove", { ref: o.ref, bundle_group: group }, o.branchId);
     }
-    return lines.length;
+    const cancelled = await supersedeQuotesWith(c, lines.map((l) => l.id));
+    return { count: lines.length, cancelled };
   });
 }
 
