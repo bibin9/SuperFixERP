@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { saveCustomerAction } from "@/app/actions";
+import { cleanIdNumber, idRule } from "@/lib/id-rules";
 
 type Opt = { code: string; name: string; id_types?: string[] };
 
@@ -14,6 +15,10 @@ export function CustomerForm({ back, countries, titles, lookups = [], c, dups }:
   const idTypes = countries.find((x) => x.code === country)?.id_types ?? [];
   const savedId = v("id_type");
   const idOptions = savedId && !idTypes.includes(savedId) ? [...idTypes, savedId] : idTypes;
+  // ID type and number are optional; the number is limited to what its type allows (Emirates ID: 15 digits).
+  const [idType, setIdType] = useState<string>(idOptions.includes(savedId) ? savedId : "");
+  const [idNo, setIdNo] = useState<string>(() => cleanIdNumber(savedId, v("id_number")));
+  const rule = idRule(idType);
   return (
     <form action={saveCustomerAction}>
       <input type="hidden" name="$back" value={back} />
@@ -34,7 +39,7 @@ export function CustomerForm({ back, countries, titles, lookups = [], c, dups }:
             <option value="individual">Individual</option><option value="corporate">Corporate / fleet</option><option value="government">Government</option>
           </select></div>
         <div className="field"><label>Country</label>
-          <select name="country_code" required value={country} onChange={(e) => setCountry(e.target.value)}>{countries.map((x) => <option key={x.code} value={x.code}>{x.name}</option>)}</select></div>
+          <select name="country_code" required value={country} onChange={(e) => { setCountry(e.target.value); setIdType(""); setIdNo(""); }}>{countries.map((x) => <option key={x.code} value={x.code}>{x.name}</option>)}</select></div>
         <div className="field"><label>Mobile (with or without country code)</label><input name="mobile" defaultValue={v("mobile")} required placeholder="050 123 4567" /></div>
       </div>
       <div className="row">
@@ -42,7 +47,7 @@ export function CustomerForm({ back, countries, titles, lookups = [], c, dups }:
           <div className="field shrink" style={{ minWidth: 110 }}><label>Title</label>
             <select name="title" required defaultValue={v("title")}><option value="">—</option>{titles.map((t) => <option key={t.code} value={t.code}>{t.name_en}</option>)}</select></div>
           <div className="field"><label>First name</label><input name="first_name" defaultValue={v("first_name")} required /></div>
-          <div className="field"><label>Last name</label><input name="last_name" defaultValue={v("last_name")} required /></div>
+          <div className="field"><label>Last name (optional)</label><input name="last_name" defaultValue={v("last_name")} /></div>
         </>) : (<>
           <div className="field"><label>Company name</label><input name="company_name" defaultValue={v("company_name")} required /></div>
         </>)}
@@ -51,8 +56,9 @@ export function CustomerForm({ back, countries, titles, lookups = [], c, dups }:
         <div className="field"><label>Name in Arabic</label><input name="name_ar" dir="rtl" defaultValue={v("name_ar")} /></div>
         <div className="field"><label>Email</label><input name="email" type="email" defaultValue={v("email")} /></div>
         <div className="field"><label>ID type</label>
-          <select name="id_type" key={country} required={isPerson} defaultValue={idOptions.includes(savedId) ? savedId : ""}><option value="">—</option>{idOptions.map((t) => <option key={t}>{t}</option>)}</select></div>
-        <div className="field"><label>ID number</label><input name="id_number" defaultValue={v("id_number")} required={isPerson} /></div>
+          <select name="id_type" value={idType} onChange={(e) => { setIdType(e.target.value); setIdNo((n) => cleanIdNumber(e.target.value, n)); }}><option value="">—</option>{idOptions.map((t) => <option key={t}>{t}</option>)}</select></div>
+        <div className="field"><label>ID number</label><input name="id_number" value={idNo} required={!!idType} maxLength={rule.max} inputMode={rule.digits ? "numeric" : undefined}
+          onChange={(e) => setIdNo(cleanIdNumber(idType, e.target.value))} placeholder={idType ? rule.hint : "Choose the ID type first"} disabled={!idType && !idNo} /></div>
       </div>
       <div className="row">
         <div className="field"><label>TRN (VAT-registered business)</label><input name="trn" defaultValue={v("trn")} /></div>

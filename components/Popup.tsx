@@ -52,8 +52,12 @@ export function Popup({ label, title, children, className, wide, id }: {
     <>
       <dialog ref={ref} className={`popup${wide ? " wide" : ""}`} aria-label={title} aria-busy={busy}
         onClick={(e) => { if (e.target === ref.current && !busy) close(); }}
-        onSubmit={() => {
+        onSubmit={(e) => {
+          // A second press (or Enter) while the first save is still running would save the same thing twice.
+          if (saving.current) { e.preventDefault(); return; }
           saving.current = true; setBusy(true); setErr(null);
+          // If the page never answers (network lost), let the user try again after a while; the server ignores a repeat of the same form.
+          setTimeout(() => { if (saving.current) { saving.current = false; setBusy(false); } }, 20_000);
           try { if (id) sessionStorage.setItem(KEY, JSON.stringify({ id, path: location.pathname, at: Date.now() })); } catch { /* blocked */ }
         }}>
         <div className="popup-head"><div className="popup-title" role="heading" aria-level={2}>{title}</div>

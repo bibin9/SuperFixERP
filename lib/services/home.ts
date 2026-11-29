@@ -129,6 +129,14 @@ async function branchAlerts(ctx: Ctx): Promise<Alert[]> {
           AND NOT EXISTS (SELECT 1 FROM time_event t WHERE t.job_line_id = l.id AND t.technician_id = $1)
         GROUP BY j.id, j.doc_no, v.make, v.model, l.id, l.description ORDER BY min(a.assigned_at) LIMIT 8`, [ctx.userId])).rows)
       out.push({ group: "New work for you", text: `${r.doc_no} · ${r.car}`, sub: `${r.description}: open My jobs and clock in`, href: "/my-jobs", tone: "b" });
+    // Extra work a technician found, waiting for the advisor to quote it to the customer.
+    if (b && canAnywhere(ctx, "jobs", "edit")) {
+      for (const r of (await c.query(
+        `SELECT j.id, j.doc_no, v.make || ' ' || v.model car, x.description, u.full_name tech
+           FROM extra_work_report x JOIN job_card j ON j.id = x.job_card_id JOIN vehicle v ON v.id = j.vehicle_id LEFT JOIN app_user u ON u.id = x.reported_by
+          WHERE x.branch_id = $1 AND x.status = 'open' ORDER BY x.reported_at LIMIT 8`, [b])).rows)
+        out.push({ group: "Extra work found", text: `${r.doc_no} · ${r.car}`, sub: `${r.tech ?? "Technician"}: ${String(r.description).slice(0, 80)}. Quote it to the customer`, href: `/jobs/${r.id}#extra`, tone: "a" });
+    }
     // Assigned work nobody has clocked in on after the set minutes: the advisor and foreman should check.
     if (b && (canAnywhere(ctx, "workshop", "edit") || canAnywhere(ctx, "jobs", "edit"))) {
       const mins = Number(await getSetting(c, "workshop.start_alert_minutes", b, 30));

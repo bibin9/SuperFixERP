@@ -9,7 +9,7 @@ import { allow } from "@/lib/rate-limit";
 import { COOKIE, requireCtx, requestMeta } from "@/lib/session";
 import { login, logout, switchBranch, disableUser } from "@/lib/services/auth";
 import { createCustomer, updateCustomer, createVehicle, addDriver, setDriverActive } from "@/lib/services/customers";
-import { addJobLine, addEnquiryLine, removeLine, changeStatus, assignTechnician, setNewTime, saveCheckin, addCheckinPhoto } from "@/lib/services/jobs";
+import { addJobLine, addEnquiryLine, removeLine, removeBundleGroup, changeStatus, assignTechnician, setNewTime, saveCheckin, addCheckinPhoto } from "@/lib/services/jobs";
 import { createEnquiry, updateEnquiry, markEnquiryLost, createJobCard } from "@/lib/services/enquiries";
 import { saveQuotation, sendQuotation, recordDecisionsByStaff, submitPublicDecisions, type StaffChannel } from "@/lib/services/quotations";
 import { act } from "@/lib/services/workflow";
@@ -157,6 +157,12 @@ export async function saveBundleAction(fd: FormData) {
 export async function removeLineAction(fd: FormData) {
   const ctx = await requireCtx();
   await run(String(fd.get("$back")), () => removeLine(ctx, String(fd.get("line_id"))), "Line removed");
+}
+
+export async function removeBundleAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const back = String(fd.get("$back"));
+  await run(back, async () => withQ(back, "ok", `Bundle removed: ${await removeBundleGroup(ctx, String(fd.get("bundle_group")))} lines`));
 }
 
 export async function saveQuotationAction(fd: FormData) {

@@ -4,6 +4,8 @@ import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { quickAddAction } from "@/app/actions-quick";
 import type { QuickSpec, QField } from "@/lib/services/quick-add";
+import { VinField } from "./VinField";
+import { cleanIdNumber, idRule } from "@/lib/id-rules";
 
 const initial = (fields: QField[]) => Object.fromEntries(fields.map((f) => [f.name, f.def ?? ""]));
 
@@ -37,7 +39,11 @@ export function QuickAdd({ spec, target, ownerFrom, owner, label = "+ New", go, 
   };
   const close = () => dlg.current?.close();
   // A change clears the fields whose options depend on it (the ID type follows the country, the plate code the emirate).
-  const set = (name: string, v: string) => setVals((cur) => ({ ...cur, [name]: v, ...Object.fromEntries(spec.fields.filter((x) => x.dep?.on === name).map((x) => [x.name, ""])) }));
+  const set = (name: string, v: string) => setVals((cur) => ({ ...cur, [name]: v,
+    ...Object.fromEntries(spec.fields.filter((x) => x.dep?.on === name).map((x) => [x.name, ""])),
+    // A change of ID type trims the ID number to what the new type allows.
+    ...Object.fromEntries(spec.fields.filter((x) => x.idOf === name).map((x) => [x.name, cleanIdNumber(v, cur[x.name] ?? "")])) }));
+  const [resetKey, setResetKey] = useState(0);
   const shown = (f: QField) => !f.showIf || f.showIf[1].includes(vals[f.showIf[0]] ?? "");
   const opts = (f: QField) => (f.dep ? f.dep.map[vals[f.dep.on]] ?? [] : f.options ?? []);
 
@@ -45,6 +51,7 @@ export function QuickAdd({ spec, target, ownerFrom, owner, label = "+ New", go, 
     const fd = new FormData(form);
     const values: Record<string, string> = {};
     for (const f of spec.fields) if (shown(f)) values[f.name] = f.type === "bool" ? (fd.get(f.name) ? "on" : "") : String(fd.get(f.name) ?? "");
+    if (fd.get("vin_scanned")) values.vin_scanned = "1";
     const reason = fd.get("duplicate_reason"); if (reason) values.duplicate_reason = String(reason);
     if (ownerFrom || owner) values.owner_customer_id = ownerId();
     start(async () => {
@@ -59,7 +66,7 @@ export function QuickAdd({ spec, target, ownerFrom, owner, label = "+ New", go, 
         sel.value = r.id;
         sel.dispatchEvent(new Event("change", { bubbles: true }));
       }
-      setVals(initial(spec.fields)); setDups(null); setErr(null);
+      setVals(initial(spec.fields)); setDups(null); setErr(null); setResetKey((k) => k + 1);
       close();
     });
   };
@@ -78,12 +85,16 @@ export function QuickAdd({ spec, target, ownerFrom, owner, label = "+ New", go, 
             </div>}
             <div className="popup-grid">
               {spec.fields.filter(shown).map((f) => (
+                f.vin ? <VinField key={`${f.name}-${resetKey}`} name={f.name} id={`qa-${spec.kind}-${f.name}`} label={f.label} /> :
                 <div key={f.name} className={`field${f.type === "bool" ? " checkf" : ""}`}>
                   {f.type === "bool" ? <label className="check"><input type="checkbox" name={f.name} /> {f.label}</label> : <>
                     <label htmlFor={`qa-${spec.kind}-${f.name}`}>{f.label}</label>
                     {f.type === "select" || (f.dep && opts(f).length > 0)
                       ? <select id={`qa-${spec.kind}-${f.name}`} name={f.name} required={f.required} value={vals[f.name] ?? ""} onChange={(e) => set(f.name, e.target.value)}>
                           <option value="">Choose</option>{opts(f).map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select>
+                      : f.idOf ? (() => { const t = vals[f.idOf] ?? ""; const r = idRule(t); return (
+                        <input id={`qa-${spec.kind}-${f.name}`} name={f.name} required={!!t} disabled={!t && !vals[f.name]} maxLength={r.max} inputMode={r.digits ? "numeric" : undefined}
+                          placeholder={t ? r.hint : "Choose the ID type first"} value={vals[f.name] ?? ""} onChange={(e) => set(f.name, cleanIdNumber(t, e.target.value))} />); })()
                       : <input id={`qa-${spec.kind}-${f.name}`} name={f.name} required={f.required} type={f.type === "date" ? "date" : "text"} inputMode={f.type === "number" ? "decimal" : undefined}
                           pattern={f.pattern} value={vals[f.name] ?? ""} onChange={(e) => set(f.name, e.target.value)} />}
                     {f.hint && <div className="small muted">{f.hint}</div>}

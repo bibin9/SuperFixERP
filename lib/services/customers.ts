@@ -4,6 +4,7 @@ import { Ctx, assertCan, canSee } from "../access";
 import { withTx } from "../db";
 import { invalid, notFound, conflict } from "../errors";
 import { audit, diff } from "./audit";
+import { idRule } from "../id-rules";
 import { normaliseMobile, normaliseVin, normaliseTrn, normaliseEmiratesId, optStr, required, str, optInt, int } from "../validate";
 
 /** M02. Customers and vehicles are shared by every branch (CV-12). */
@@ -78,15 +79,17 @@ async function buildCustomer(c: PoolClient, f: CustomerInput) {
     customer_type: type,
     title: type === "individual" ? required(f.title, "Title") : null,
     first_name: type === "individual" ? required(f.first_name, "First name") : null,
-    last_name: type === "individual" ? required(f.last_name, "Last name") : null,
+    // Last name is optional: many customers give one name only.
+    last_name: type === "individual" ? optStr(f.last_name) : null,
     company_name: type === "individual" ? null : required(f.company_name, "Company name"),
     name_ar: optStr(f.name_ar),
     country_code: ctry.code,
     mobile,
     whatsapp: f.whatsapp_shown === "1" ? f.whatsapp === "on" : f.whatsapp === undefined ? true : f.whatsapp === "on" || f.whatsapp === true || f.whatsapp === "true",
     email: optStr(f.email),
-    id_type: type === "individual" && !f.imported ? required(f.id_type, "ID type") : optStr(f.id_type),
-    id_number: type === "individual" && !f.imported ? required(f.id_number, "ID number") : optStr(f.id_number),
+    // The ID is optional for an individual; if one part is given, the other is needed too.
+    id_type: optStr(f.id_type),
+    id_number: optStr(f.id_number),
     nationality: optStr(f.nationality),
     trn: normaliseTrn(f.trn),
     address: optStr(f.address),
@@ -116,7 +119,15 @@ async function buildCustomer(c: PoolClient, f: CustomerInput) {
   for (const [k, list, lab] of [["licence_authority", "licence_authority", "Licence authority"], ["emirate", "emirate", "Emirate"]] as const)
     if (row[k] && !(await c.query("SELECT 1 FROM lookup_value WHERE list = $1 AND code = $2", [list, row[k]])).rowCount) throw invalid(`${lab}: choose from the list.`);
   if (row.id_type && !ctry.id_types.includes(row.id_type)) throw invalid(`ID type ${row.id_type} is not used for ${ctry.name}.`);
-  if (row.id_type === "Emirates ID" && row.id_number) row.id_number = normaliseEmiratesId(row.id_number);
+  if (!f.imported && row.id_number && !row.id_type) throw invalid("Choose the ID type for this ID number.", { field: "id_type" });
+  if (!f.imported && row.id_type && !row.id_number) throw invalid("Enter the ID number, or leave the ID type empty.", { field: "id_number" });
+  if (row.id_number && row.id_type) {
+    const rule = idRule(String(row.id_type));
+    const raw = String(row.id_number).replace(/[\s-]/g, "");
+    if (raw.length > rule.max || (rule.digits && !/^\d+$/.test(raw)) || (!rule.digits && !/^[A-Za-z0-9]+$/.test(raw)))
+      throw invalid(`${row.id_type} number: ${rule.hint.toLowerCase()}.`, { field: "id_number" });
+    row.id_number = row.id_type === "Emirates ID" ? normaliseEmiratesId(raw) : raw.toUpperCase();
+  }
   if (!/^\d+(\.\d{1,2})?$/.test(String(row.credit_limit))) throw invalid("Credit limit must be an amount.");
   if (!/^\d+(\.\d{1,4})?$/.test(String(row.fleet_discount_pct)) || Number(row.fleet_discount_pct) > 100) throw invalid("Fleet discount must be between 0 and 100.");
   return row;
@@ -212,7 +223,7 @@ export async function createVehicle(ctx: Ctx, f: Record<string, unknown>): Promi
         optStr(f.transmission), optStr(f.colour), optStr(f.mulkiya_expiry), optInt(f.odometer, "Odometer", 0, 5_000_000), owner, dups.length ? reason : null, ctx.userId],
     ).catch((e) => { if (e.code === "23505") throw invalid("A vehicle with this VIN already exists."); throw e; });
     await c.query("INSERT INTO vehicle_customer (vehicle_id, customer_id, relation) VALUES ($1,$2,'owner')", [r.rows[0].id, owner]);
-    await audit(c, ctx, "vehicle", r.rows[0].id, "create", { plate: plate.key, vin });
+    await audit(c, ctx, "vehicle", r.rows[0].id, "create", { plate: plate.key, vin, vin_scanned: vin ? f.vin_scanned === "1" : undefined });
     return { id: r.rows[0].id };
   });
 }

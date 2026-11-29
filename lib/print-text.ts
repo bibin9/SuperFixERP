@@ -54,6 +54,7 @@ export const PT = {
   against: ["Against", "مقابل"],
   invoice: ["Invoice", "فاتورة"],
   complaints: ["Customer complaints", "شكوى العميل"],
+  asked: ["Customer asked for", "طلب العميل"],
   work: ["Work to be done", "الأعمال المطلوبة"],
   valuables: ["Valuables in the vehicle", "المقتنيات في المركبة"],
   labour: ["Labour", "عمالة"],

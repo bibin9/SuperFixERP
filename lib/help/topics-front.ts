@@ -157,9 +157,9 @@ export const FRONT: HelpTopic[] = [
       { h: "Add an individual customer", steps: [
         "Open **Front office, Customers & vehicles** and press **New customer**.",
         "Choose **Customer type: Individual**.",
-        "Choose the **Title** and type the **First name** and **Last name**. **Name in Arabic** is optional.",
+        "Choose the **Title** and type the **First name**. **Last name (optional)** and **Name in Arabic** can be left empty.",
         "Type the **Mobile (with or without country code)**, for example 050 123 4567.",
-        "Add the email, emirate and ID if the customer gives them.",
+        "Add the email, emirate and ID if the customer gives them. The **ID type** is optional; once chosen, the **ID number** stops at the right length (Emirates ID: 15 digits).",
         "Choose the **Price level** (Retail for most customers).",
         "Press **Save customer**.",
         "If the mobile or ID already belongs to someone, the page warns **Possible duplicate found in another record**. Open the existing customer instead of making a second one.",
@@ -174,7 +174,7 @@ export const FRONT: HelpTopic[] = [
         "Open the customer and find **Add vehicle**.",
         "Choose **Registered in** (emirate), type the **Plate code** (for example 5 or K) and **Plate number**.",
         "Choose the **Make**, **Model** and **Year**, and type the **Colour**.",
-        "Type the **VIN (17 characters)** from the Mulkiya. If you cannot get it, fill in **If no VIN, reason**.",
+        "Type the **VIN (17 characters)** from the Mulkiya, or press **Scan** and scan its barcode (scanner or phone camera). A scanned VIN is locked; press **Retype** to type it instead. If you cannot get it, fill in **If no VIN, reason**.",
         "Add the **Mulkiya expiry** and the current **Odometer**.",
         "Press **Add vehicle**. If the plate already belongs to another car, the page shows **Matches an existing vehicle**. Plates can move between cars, so you may save anyway with a reason.",
       ] },
@@ -462,6 +462,11 @@ export const FRONT: HelpTopic[] = [
         "Press **Need part** on the job.",
         "Choose the part, or tick **Part not in the list** and describe it. Type the quantity.",
         "Save. The stock keeper sees it in the store queue. If the part was not quoted, the advisor asks the customer first.",
+      ] },
+      { h: "Found more work on the car", steps: [
+        "Press **Found extra work** on the job.",
+        "Type **What did you find?** and, if useful, a **Note for the advisor**. Press **Send to the advisor**.",
+        "The advisor gets an alert, quotes it and asks the customer. Do not start it yet: it appears in My jobs only after the customer approves. Carry on with the approved work.",
       ] },
       { h: "Finish", steps: [
         "When the work is done, press **Clock out (work finished)**.",

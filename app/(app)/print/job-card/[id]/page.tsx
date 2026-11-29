@@ -34,6 +34,7 @@ export default async function JobCardPrint({ params }: { params: Promise<{ id: s
           {j.promised_at && <div><span className="k"><Bi k="promised" lang={L} /></span><span>{dt(j.promised_at)}</span></div>}
           {j.lpo_no && <div><span className="k"><Bi k="lpo" lang={L} /></span><span>{j.lpo_no}</span></div>}
         </div>
+        {j.enquiry_asked && !String(j.enquiry_no ?? "").startsWith("LEGACY-") && <><h3 style={{ marginTop: 12 }}><Bi k="asked" lang={L} inline /></h3><p style={{ margin: 0 }}>{j.enquiry_asked}</p></>}
         {j.complaints && <><h3 style={{ marginTop: 12 }}><Bi k="complaints" lang={L} inline /></h3><p style={{ whiteSpace: "pre-wrap", margin: 0 }}>{j.complaints}</p></>}
         <h3 style={{ marginTop: 12 }}><Bi k="work" lang={L} inline /></h3>
         <table>

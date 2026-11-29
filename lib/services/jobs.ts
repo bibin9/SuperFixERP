@@ -4,6 +4,7 @@ import { Ctx, assertCan, can, canSee, roleAt, redact, fieldLevel } from "../acce
 import { withTx } from "../db";
 import { forbidden, invalid, notFound, conflict } from "../errors";
 import { audit } from "./audit";
+import { claimRequest, finishRequest } from "./requests";
 import { nextDocNo } from "./numbering";
 import { getSetting } from "./settings";
 import { D, r2, parseDec } from "../money";
@@ -81,9 +82,12 @@ export async function getJob(ctx: Ctx, id: string) {
   return withTx(ctx, async (c) => {
     const j = await c.query(
       `SELECT j.*, b.code branch_code, b.name_en branch_name, v.make, v.model, v.model_year, v.registered_in, v.plate_code, v.plate_number, v.vin,
-              c.customer_type, c.title, c.first_name, c.last_name, c.company_name, c.mobile, c.whatsapp, c.trn, u.full_name advisor_name, e.doc_no enquiry_no
+              c.customer_type, c.title, c.first_name, c.last_name, c.company_name, c.mobile, c.whatsapp, c.trn, u.full_name advisor_name, e.doc_no enquiry_no,
+              e.service_asked enquiry_asked, e.notes enquiry_notes, e.doc_date::text enquiry_date, e.source enquiry_source, e.contact_name enquiry_contact,
+              e.contact_mobile enquiry_contact_mobile, e.follow_up_at enquiry_follow_up, e.odometer_in enquiry_odometer, e.fuel_level enquiry_fuel,
+              e.complaints enquiry_complaints, e.valuables enquiry_valuables, ea.full_name enquiry_advisor
          FROM job_card j JOIN branch b ON b.id = j.branch_id JOIN vehicle v ON v.id = j.vehicle_id JOIN customer c ON c.id = j.customer_id
-         LEFT JOIN app_user u ON u.id = j.advisor_id LEFT JOIN enquiry e ON e.id = j.enquiry_id WHERE j.id = $1`, [id]);
+         LEFT JOIN app_user u ON u.id = j.advisor_id LEFT JOIN enquiry e ON e.id = j.enquiry_id LEFT JOIN app_user ea ON ea.id = e.assigned_to WHERE j.id = $1`, [id]);
     if (!j.rowCount) throw notFound("Job card");
     const job = j.rows[0];
     const ownOnly = !can(ctx, "jobs", "view", job.branch_id);
@@ -173,11 +177,23 @@ async function lockOwner(c: PoolClient, ctx: Ctx, owner: Owner, atBilling = fals
 }
 
 async function addLine(ctx: Ctx, owner: Owner, f: Record<string, unknown>) {
-  return withTx(ctx, (c) => addLineIn(c, ctx, owner, f));
+  return withTx(ctx, async (c) => {
+    // A double press or a resend of the same form adds the line once (UAT: outside work came twice).
+    if (f.request_key) {
+      const prior = await claimRequest<{ id: string; belowMargin: boolean }>(c, ctx, f.request_key, "add_line", formPayload(owner, f));
+      if (prior) return prior;
+      return finishRequest(c, f.request_key, await addLineIn(c, ctx, owner, f));
+    }
+    return addLineIn(c, ctx, owner, f);
+  });
 }
 
+/** What the request key protects: the form's own fields, without the key and the page fields. */
+export const formPayload = (owner: Owner, f: Record<string, unknown>) =>
+  [owner, Object.entries(f).filter(([k]) => k !== "request_key" && !k.startsWith("$")).sort(([a], [b]) => a.localeCompare(b))];
+
 /** Adds one work line inside the caller's transaction (also used to add a whole service bundle). */
-export async function addLineIn(c: PoolClient, ctx: Ctx, owner: Owner, f: Record<string, unknown>, atBilling = false) {
+export async function addLineIn(c: PoolClient, ctx: Ctx, owner: Owner, f: Record<string, unknown>, atBilling = false, bundle?: { id: string; group: string }) {
   {
     const o = await lockOwner(c, ctx, owner, atBilling);
     const type = required(f.line_type, "Line type");
@@ -223,10 +239,10 @@ export async function addLineIn(c: PoolClient, ctx: Ctx, owner: Owner, f: Record
     const no = (await c.query("SELECT coalesce(max(line_no),0)+1 n FROM job_line WHERE enquiry_id = $1", [o.enquiryId])).rows[0].n;
     const r = await c.query(
       `INSERT INTO job_line (enquiry_id, job_card_id, branch_id, line_no, line_type, service_id, item_id, description, qty, standard_hours, unit_price, discount_amount, vat_code,
-                             technician_id, extra_work, below_margin, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
+                             technician_id, extra_work, below_margin, created_by, bundle_id, bundle_group)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id`,
       [o.enquiryId, o.jobId, o.branchId, no, type, serviceId, itemId, description, q.toFixed(3), stdHours, unitPrice, discount.toFixed(2), vatCode,
-        o.jobId ? optStr(f.technician_id) : null, o.extra, below, ctx.userId],
+        o.jobId ? optStr(f.technician_id) : null, o.extra, below, ctx.userId, bundle?.id ?? null, bundle?.group ?? null],
     );
     await audit(c, ctx, "job_line", r.rows[0].id, "create", { ref: o.ref, description, qty: q.toFixed(3), unit_price: unitPrice, discount: discount.toFixed(2), below_margin: below, extra_work: o.extra }, o.branchId);
     return { id: r.rows[0].id as string, belowMargin: below };
@@ -252,6 +268,31 @@ export async function removeLine(ctx: Ctx, lineId: string) {
   });
 }
 export const removeJobLine = removeLine;
+
+/**
+ * Removes every line of one added bundle (UAT: "bundle remove"). Only while none of them is approved by the
+ * customer or has parts issued; single lines of the bundle can still be removed one by one with Remove.
+ */
+export async function removeBundleGroup(ctx: Ctx, group: string) {
+  if (!/^[0-9a-f-]{36}$/i.test(group)) throw invalid("Bundle not found.");
+  return withTx(ctx, async (c) => {
+    // Lines first, then the owner: the same lock order as removing a single line.
+    const lines = (await c.query("SELECT * FROM job_line WHERE bundle_group = $1 AND NOT removed ORDER BY line_no FOR UPDATE", [group])).rows;
+    if (!lines.length) throw notFound("Bundle");
+    const first = lines[0];
+    const o = await lockOwner(c, ctx, first.job_card_id ? { kind: "job", id: first.job_card_id } : { kind: "enquiry", id: first.enquiry_id });
+    for (const l of lines) {
+      if (D(l.issued_qty).gt(0)) throw invalid(`Parts were issued on line ${l.line_no}. Return them to the store first, or remove the other lines one by one.`);
+      if (l.approval_status === "approved") throw invalid(`The customer approved line ${l.line_no}. Remove the other lines one by one, or make a revised quotation.`);
+    }
+    for (const l of lines) {
+      await c.query("UPDATE job_line SET removed = true, version = version + 1 WHERE id = $1", [l.id]);
+      await releaseCommitment(c, l.id);
+      await audit(c, ctx, "job_line", l.id, "remove", { ref: o.ref, bundle_group: group }, o.branchId);
+    }
+    return lines.length;
+  });
+}
 
 /** Manual status change, limited to the allowed next steps (JC-06), with the late-job rule (DL-02). */
 export async function changeStatus(ctx: Ctx, jobId: string, to: string, f: { reason?: string; delay_reason?: string; delay_note?: string; version?: string } = {}) {

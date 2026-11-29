@@ -174,6 +174,20 @@ export async function correctClockAction(fd: FormData) {
   const at = String(fd.get("at"));
   await run(back(fd), () => ws.correctEvent(ctx, String(fd.get("event_id")), at.length === 16 ? `${at}:00+04:00` : at, String(fd.get("reason") ?? "")), "Clock event corrected");
 }
+export async function extraWorkAction(fd: FormData) {
+  const ctx = await requireCtx();
+  await run(back(fd), async () => {
+    await ws.reportExtraWork(ctx, String(fd.get("job_id")), obj(fd));
+    return `${back(fd)}${back(fd).includes("?") ? "&" : "?"}ok=${encodeURIComponent("Extra work reported. The advisor is alerted and will quote it to the customer; carry on with the approved work")}`;
+  });
+}
+
+export async function closeExtraWorkAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const st = String(fd.get("status"));
+  await run(back(fd), () => ws.closeExtraWork(ctx, String(fd.get("report_id")), st, fd.get("handled_note")), st === "quoted" ? "Marked as quoted" : "Marked as not needed");
+}
+
 export async function partRequestAction(fd: FormData) {
   const ctx = await requireCtx();
   await run(back(fd), async () => {

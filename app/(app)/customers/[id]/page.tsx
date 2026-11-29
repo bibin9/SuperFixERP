@@ -1,3 +1,4 @@
+import { VinField } from "@/components/VinField";
 import { requireCtx } from "@/lib/session";
 import { getCustomer } from "@/lib/services/customers";
 import { masters } from "@/lib/services/masters";
@@ -42,7 +43,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
               <div className="field"><label>Registered in</label><select name="registered_in" required defaultValue={vf.registered_in ?? "AUH"}>{m.plates.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}</select></div>
               <div className="field"><label>Plate code</label><input name="plate_code" defaultValue={vf.plate_code} placeholder="e.g. 5 or K" required /></div>
               <div className="field"><label>Plate number</label><input name="plate_number" defaultValue={vf.plate_number} required /></div>
-              <div className="field"><label>VIN (17 characters)</label><input name="vin" defaultValue={vf.vin} /></div>
+              <VinField defaultValue={vf.vin} />
               <div className="field"><label>If no VIN, reason</label><input name="vin_missing_reason" defaultValue={vf.vin_missing_reason} /></div>
             </div>
             <div className="row">

@@ -4,12 +4,12 @@ import { can } from "@/lib/access";
 import { jobWorkshop, minutesText, lineColour } from "@/lib/services/workshop";
 import { jobRelease } from "@/lib/services/billing";
 import { creditReleaseAction } from "@/app/actions-billing";
-import { assignAction, correctClockAction, partRequestAction, qcAction, deliverAction } from "@/app/actions-ops";
+import { assignAction, correctClockAction, partRequestAction, qcAction, deliverAction, closeExtraWorkAction } from "@/app/actions-ops";
+import { ExtraWorkButton } from "@/components/ExtraWorkButton";
 import { SignaturePad } from "@/components/SignaturePad";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Status, dt, label } from "@/components/ui";
 import { Popup } from "@/components/Popup";
-import { QuickAdd } from "@/components/QuickAdd";
 import type { QuickSpec } from "@/lib/services/quick-add";
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -18,7 +18,7 @@ const KIND: Record<string, string> = { clock_in: "Clock in", pause: "Pause", res
 const local = (v: string | Date) => new Date(new Date(v).getTime() + 4 * 3600_000).toISOString().slice(0, 16);
 
 /** Workshop floor on the job card: who works on what, clocked time, part requests, quality check and delivery. */
-export async function WorkshopPanel({ ctx, job, lines, m, back, quick, canAddUsers }: { ctx: Ctx; job: Row; lines: Row[]; m: { technicians: Row[]; bays: Row[]; items: Row[] }; back: string; quick?: { items?: QuickSpec | null }; canAddUsers?: boolean }) {
+export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: { ctx: Ctx; job: Row; lines: Row[]; m: { technicians: Row[]; bays: Row[]; items: Row[] }; back: string; quick?: { items?: QuickSpec | null }; canAddUsers?: boolean }) {
   const w = await jobWorkshop(ctx, job.id);
   const rel = !w.delivery && can(ctx, "jobs", "view", job.branch_id) && (job.status === "ready" || (job.status === "invoiced" && !job.delivered_at)) ? await jobRelease(ctx, job.id) : null;
   const b = job.branch_id;
@@ -69,6 +69,29 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, quick, canAddUse
           </tbody></table></details>}
       </div>
 
+      {(w.extra.length > 0 || active) && <div className="card" id="extra"><h2>Extra work found</h2>
+        {w.extra.map((x) => (
+          <div key={x.id} className="small" style={{ padding: "6px 0", borderBottom: "1px solid var(--line, #eee)" }}>
+            <b>{x.description}</b> · {x.reported_name} <span className="muted">{dt(x.reported_at)}</span>{x.line_description && <span className="muted"> · while doing {x.line_description}</span>}
+            {" "}{x.status === "open" ? <span className="pill amber">To quote</span> : x.status === "quoted" ? <span className="pill green">Quoted</span> : <span className="pill">Not needed</span>}
+            {x.note && <div className="muted">{x.note}</div>}
+            {x.status !== "open" && <div className="muted">{x.handled_name}, {dt(x.handled_at)}{x.handled_note ? `: ${x.handled_note}` : ""}</div>}
+            {x.status === "open" && can(ctx, "jobs", "edit", b) && (
+              <div className="row" style={{ marginTop: 4, alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                <a className="btn sm shrink" href="#lines">Add it under Job lines</a>
+                <form action={closeExtraWorkAction} className="shrink"><input type="hidden" name="report_id" value={x.id} /><input type="hidden" name="status" value="quoted" /><input type="hidden" name="$back" value={`${back}#extra`} />
+                  <button className="btn ghost sm">Mark as quoted</button></form>
+                <form action={closeExtraWorkAction} className="row shrink" style={{ gap: 4 }}><input type="hidden" name="report_id" value={x.id} /><input type="hidden" name="status" value="dismissed" /><input type="hidden" name="$back" value={`${back}#extra`} />
+                  <input name="handled_note" required placeholder="Why not needed" aria-label="Why not needed" style={{ minWidth: 140 }} /><button className="btn ghost sm shrink">Not needed</button></form>
+              </div>
+            )}
+          </div>
+        ))}
+        {!w.extra.length && <p className="muted small">Nothing reported. A technician who finds more work on the car presses Found extra work; the advisor is alerted to quote it.</p>}
+        {active && <div className="popbtns"><ExtraWorkButton id="extra-work" jobId={job.id} back={`${back}#extra`} lines={labour.map((l) => ({ id: l.id, description: l.description }))} /></div>}
+        <p className="small muted">A report adds nothing to the job: the work is done only after it is added under Job lines and the customer approves the revised quotation.</p>
+      </div>}
+
       <div className="grid2">
         <div className="card"><h2>Part requests</h2>
           {w.requests.map((r) => <div key={r.id} className="small">{r.part_no ?? r.description} × {Number(r.qty)} · {r.requested_name} · <Status s={r.status} /> <span className="muted">{dt(r.requested_at)}</span>{r.note && <> · {r.note}</>}</div>)}
@@ -78,10 +101,11 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, quick, canAddUse
               <input type="hidden" name="job_id" value={job.id} /><input type="hidden" name="$back" value={back} />
               <p className="small muted">For a part the customer already approved on this job. A new part has to be added under Job lines with + Add part and approved by the customer before the store gives it out.</p>
               <ScanBox />
-              <div className="field"><label>Part</label><div className="picker"><select name="item_id" defaultValue=""><option value="">Part not in the list (describe it)</option>{m.items.map((i) => <option key={i.id} value={i.id} data-codes={i.codes}>{i.part_no} · {i.description}</option>)}</select>
-                {quick?.items && <QuickAdd spec={quick.items} target="item_id" label="+ New part" />}</div></div>
+              {/* No "+ New part" here: that form asks for the list price, VAT and stock settings, which are not the technician's job (UAT).
+                  A part not in the list is described in words; the advisor or store adds it to the part list and the quotation. */}
+              <div className="field"><label>Part</label><select name="item_id" defaultValue=""><option value="">Part not in the list (describe it)</option>{m.items.map((i) => <option key={i.id} value={i.id} data-codes={i.codes}>{i.part_no} · {i.description}</option>)}</select></div>
               <div className="row"><div className="field"><label>Quantity</label><input name="qty" defaultValue="1" inputMode="decimal" /></div>
-                <div className="field"><label>Description (if not in the list)</label><input name="description" /></div></div>
+                <div className="field"><label>Part needed (if not in the list)</label><input name="description" placeholder="For example: rear wiper blade, 16 inch" /></div></div>
               <div className="field"><label>Note</label><input name="note" /></div>
               <button className="btn green">Send the request</button>
             </form>

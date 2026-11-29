@@ -19,7 +19,7 @@ import { ManualMessage } from "@/components/ManualMessage";
 import { messagesFor } from "@/lib/services/messaging";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { WorkshopPanel } from "@/components/WorkshopPanel";
-import { Flash, Link, Money, PageHead, Status, custName, plate, dt } from "@/components/ui";
+import { Flash, Link, Money, PageHead, Status, custName, plate, dt, label } from "@/components/ui";
 import { D } from "@/lib/money";
 import { withTx } from "@/lib/db";
 import { Popup } from "@/components/Popup";
@@ -160,7 +160,26 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           <div className="small">Odometer <b>{job.odometer_in?.toLocaleString() ?? "—"} km</b> · fuel <b>{job.fuel_level ?? "—"}/8</b></div>
           <div className="small">Promised <b>{dt(job.promised_at) || "—"}</b> · advisor {job.advisor_name}</div>
           {job.lpo_no && <div className="small">LPO {job.lpo_no}</div>}
-          <p className="small"><b>Complaints:</b> {job.complaints || "—"}</p>
+          {job.enquiry_asked && <p className="small"><b>Customer asked for:</b> {job.enquiry_asked}</p>}
+          <p className="small" style={{ whiteSpace: "pre-wrap" }}><b>Complaints:</b> {job.complaints || "—"}</p>
+          {job.valuables && <p className="small"><b>Valuables in the car:</b> {job.valuables}</p>}
+          {/* Everything entered on the enquiry stays visible on the job card (UAT, 29 Nov). */}
+          {job.enquiry_id && !String(job.enquiry_no ?? "").startsWith("LEGACY-") && (
+            <details className="more" open style={{ marginTop: 8 }}><summary className="small"><b>From enquiry {job.enquiry_no}</b></summary>
+              <table className="kv small"><tbody>
+                <tr><th>Enquiry date</th><td>{job.enquiry_date ? job.enquiry_date.split("-").reverse().join("/") : "—"}</td></tr>
+                <tr><th>Customer asked for</th><td>{job.enquiry_asked || "—"}</td></tr>
+                <tr><th>Source</th><td>{label(job.enquiry_source) || "—"}</td></tr>
+                <tr><th>Enquiry advisor</th><td>{job.enquiry_advisor ?? "—"}</td></tr>
+                {(job.enquiry_contact || job.enquiry_contact_mobile) && <tr><th>Contact</th><td>{[job.enquiry_contact, job.enquiry_contact_mobile].filter(Boolean).join(" · ")}</td></tr>}
+                <tr><th>Follow up at</th><td>{dt(job.enquiry_follow_up) || "—"}</td></tr>
+                <tr><th>Odometer and fuel at the enquiry</th><td>{job.enquiry_odometer != null ? `${Number(job.enquiry_odometer).toLocaleString()} km` : "—"} · {job.enquiry_fuel != null ? `${job.enquiry_fuel}/8` : "—"}</td></tr>
+                <tr><th>Complaints at the enquiry</th><td style={{ whiteSpace: "pre-wrap" }}>{job.enquiry_complaints || "—"}</td></tr>
+                <tr><th>Valuables at the enquiry</th><td>{job.enquiry_valuables || "—"}</td></tr>
+                <tr><th>Notes</th><td style={{ whiteSpace: "pre-wrap" }}>{job.enquiry_notes || "—"}</td></tr>
+              </tbody></table>
+            </details>
+          )}
           {job.delay_reason && <p className="small"><b>Delay reason:</b> {job.delay_reason} {job.delay_note}</p>}
           {canEdit && !["ready", "delivered", "invoiced", "closed", "cancelled"].includes(job.status) && (
             <div className="popbtns"><Popup id="newtime" title={late ? "Running late: send the customer a new time" : "Change the promised time"} label={late ? "Running late: send a new time" : "Change the promised time"} className={late ? "btn amber sm" : "btn ghost sm"}>
