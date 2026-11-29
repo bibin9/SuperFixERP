@@ -160,7 +160,11 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           <div className="small">Odometer <b>{job.odometer_in?.toLocaleString() ?? "—"} km</b> · fuel <b>{job.fuel_level ?? "—"}/8</b></div>
           <div className="small">Promised <b>{dt(job.promised_at) || "—"}</b> · advisor {job.advisor_name}</div>
           {job.lpo_no && <div className="small">LPO {job.lpo_no}</div>}
-          <p className="small"><b>Complaints:</b> {job.complaints || "—"}</p>
+          {/* What the customer told us at the enquiry stays visible on the job card (UAT). */}
+          {job.enquiry_asked && <p className="small"><b>Customer asked for:</b> {job.enquiry_asked}</p>}
+          <p className="small" style={{ whiteSpace: "pre-wrap" }}><b>Complaints:</b> {job.complaints || "—"}</p>
+          {job.enquiry_notes && <p className="small" style={{ whiteSpace: "pre-wrap" }}><b>Enquiry notes:</b> {job.enquiry_notes}</p>}
+          {job.valuables && <p className="small"><b>Valuables in the car:</b> {job.valuables}</p>}
           {job.delay_reason && <p className="small"><b>Delay reason:</b> {job.delay_reason} {job.delay_note}</p>}
           {canEdit && !["ready", "delivered", "invoiced", "closed", "cancelled"].includes(job.status) && (
             <div className="popbtns"><Popup id="newtime" title={late ? "Running late: send the customer a new time" : "Change the promised time"} label={late ? "Running late: send a new time" : "Change the promised time"} className={late ? "btn amber sm" : "btn ghost sm"}>

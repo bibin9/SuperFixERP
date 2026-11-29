@@ -87,8 +87,10 @@ export async function myJobs(ctx: Ctx) {
   return withTx(ctx, async (c) => {
     const rows = (await c.query(
       `SELECT l.id line_id, l.description, l.standard_hours, l.line_no, j.id job_id, j.doc_no, j.status job_status, j.promised_at, j.branch_id,
-              v.make, v.model, v.registered_in, v.plate_code, v.plate_number, b.code bay_code
+              v.make, v.model, v.registered_in, v.plate_code, v.plate_number, b.code bay_code,
+              j.complaints, e.service_asked enquiry_asked
          FROM job_line l JOIN job_card j ON j.id = l.job_card_id JOIN vehicle v ON v.id = j.vehicle_id LEFT JOIN bay b ON b.id = j.bay_id
+         LEFT JOIN enquiry e ON e.id = j.enquiry_id
         WHERE NOT l.removed AND l.approval_status = 'approved' AND j.status = ANY($2::text[])
           AND (l.technician_id = $1 OR EXISTS (SELECT 1 FROM job_assignment a WHERE a.job_line_id = l.id AND a.technician_id = $1))
         ORDER BY j.promised_at NULLS LAST, j.doc_no, l.line_no`, [ctx.userId, ACTIVE_JOB])).rows;

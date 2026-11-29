@@ -9,7 +9,6 @@ import { SignaturePad } from "@/components/SignaturePad";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Status, dt, label } from "@/components/ui";
 import { Popup } from "@/components/Popup";
-import { QuickAdd } from "@/components/QuickAdd";
 import type { QuickSpec } from "@/lib/services/quick-add";
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -18,7 +17,7 @@ const KIND: Record<string, string> = { clock_in: "Clock in", pause: "Pause", res
 const local = (v: string | Date) => new Date(new Date(v).getTime() + 4 * 3600_000).toISOString().slice(0, 16);
 
 /** Workshop floor on the job card: who works on what, clocked time, part requests, quality check and delivery. */
-export async function WorkshopPanel({ ctx, job, lines, m, back, quick, canAddUsers }: { ctx: Ctx; job: Row; lines: Row[]; m: { technicians: Row[]; bays: Row[]; items: Row[] }; back: string; quick?: { items?: QuickSpec | null }; canAddUsers?: boolean }) {
+export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: { ctx: Ctx; job: Row; lines: Row[]; m: { technicians: Row[]; bays: Row[]; items: Row[] }; back: string; quick?: { items?: QuickSpec | null }; canAddUsers?: boolean }) {
   const w = await jobWorkshop(ctx, job.id);
   const rel = !w.delivery && can(ctx, "jobs", "view", job.branch_id) && (job.status === "ready" || (job.status === "invoiced" && !job.delivered_at)) ? await jobRelease(ctx, job.id) : null;
   const b = job.branch_id;
@@ -78,10 +77,11 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, quick, canAddUse
               <input type="hidden" name="job_id" value={job.id} /><input type="hidden" name="$back" value={back} />
               <p className="small muted">For a part the customer already approved on this job. A new part has to be added under Job lines with + Add part and approved by the customer before the store gives it out.</p>
               <ScanBox />
-              <div className="field"><label>Part</label><div className="picker"><select name="item_id" defaultValue=""><option value="">Part not in the list (describe it)</option>{m.items.map((i) => <option key={i.id} value={i.id} data-codes={i.codes}>{i.part_no} · {i.description}</option>)}</select>
-                {quick?.items && <QuickAdd spec={quick.items} target="item_id" label="+ New part" />}</div></div>
+              {/* No "+ New part" here: that form asks for the list price, VAT and stock settings, which are not the technician's job (UAT).
+                  A part not in the list is described in words; the advisor or store adds it to the part list and the quotation. */}
+              <div className="field"><label>Part</label><select name="item_id" defaultValue=""><option value="">Part not in the list (describe it)</option>{m.items.map((i) => <option key={i.id} value={i.id} data-codes={i.codes}>{i.part_no} · {i.description}</option>)}</select></div>
               <div className="row"><div className="field"><label>Quantity</label><input name="qty" defaultValue="1" inputMode="decimal" /></div>
-                <div className="field"><label>Description (if not in the list)</label><input name="description" /></div></div>
+                <div className="field"><label>Part needed (if not in the list)</label><input name="description" placeholder="For example: rear wiper blade, 16 inch" /></div></div>
               <div className="field"><label>Note</label><input name="note" /></div>
               <button className="btn green">Send the request</button>
             </form>

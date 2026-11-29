@@ -68,7 +68,7 @@ export function ScanBox({ mode = "select", onCode, label = "Scan or type a barco
 
 type Detector = { detect: (src: HTMLVideoElement) => Promise<{ rawValue: string }[]> };
 
-function CameraScan({ onCode, onClose }: { onCode: (c: string) => void; onClose: () => void }) {
+export function CameraScan({ onCode, onClose }: { onCode: (c: string) => void; onClose: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const [err, setErr] = useState("");
   const cb = useRef(onCode);

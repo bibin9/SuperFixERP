@@ -29,6 +29,7 @@ export default async function MyJobs({ searchParams }: { searchParams: Promise<R
           <div className="row"><Plate v={j} />{j.state === "not_started" && <span className="pill blue">New</span>}<span className={`pill ${j.colour}`}>{minutesText(j.minutes)}{j.standard_hours ? ` / ${Number(j.standard_hours)} h` : ""}</span></div>
           <div className="small">{j.make} {j.model} · <Link href={`/jobs/${j.job_id}`}>{j.doc_no}</Link>{j.bay_code ? ` · bay ${j.bay_code}` : ""}</div>
           <div style={{ marginTop: 4 }}>{j.description}</div>
+          {(j.complaints || j.enquiry_asked) && <div className="small" style={{ whiteSpace: "pre-wrap" }}>{j.enquiry_asked && <><b>Customer asked for:</b> {j.enquiry_asked}. </>}{j.complaints && <><b>Complaints:</b> {j.complaints}</>}</div>}
           <div className="small muted">{j.state === "working" ? "Working" : j.state === "paused" ? `Paused: ${label(j.pauseReason)}` : j.state === "done" ? "Clocked out" : "Not started yet: tap Clock in when you begin"}</div>
           {j.qcFailed.length > 0 && <div className="small" style={{ color: "var(--late)" }}>Quality check failed: {j.qcFailed.map((q: { label: string; note?: string }) => `${q.label}${q.note ? ` (${q.note})` : ""}`).join(", ")}</div>}
           {askSwitch === j.line_id && <div className="flash err">{sp.err}

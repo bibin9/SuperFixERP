@@ -18,6 +18,10 @@ export type QField = {
   showIf?: [string, string[]];
   /** Options that depend on another field's value. */
   dep?: { on: string; map: Record<string, [string, string][]> };
+  /** An ID number: limited to the length and characters of the ID type in this other field. */
+  idOf?: string;
+  /** A VIN: 17 characters, with a scan button; a scanned VIN cannot be typed over. */
+  vin?: boolean;
 };
 export type QuickSpec = { kind: QuickKind; title: string; fields: QField[] };
 export type QuickResult = { ok: true; id: string; label: string } | { ok: false; err: string; field?: string; dups?: { kind: string; id: string; label: string }[]; blocked?: boolean };
@@ -53,13 +57,13 @@ export async function quickSpec(ctx: Ctx, kind: QuickKind): Promise<QuickSpec | 
         { name: "customer_type", label: "Customer type", type: "select", required: true, def: "individual", options: [["individual", "Individual"], ["corporate", "Company"], ["government", "Government"]] },
         { name: "title", label: "Title", type: "select", required: true, showIf: person, options: titles.map((t) => [t.code, t.name_en]) },
         { name: "first_name", label: "First name", type: "text", required: true, showIf: person },
-        { name: "last_name", label: "Last name", type: "text", required: true, showIf: person },
+        { name: "last_name", label: "Last name (optional)", type: "text", showIf: person },
         { name: "company_name", label: "Company name", type: "text", required: true, showIf: firm },
         { name: "trade_licence_no", label: "Trade licence no.", type: "text", required: true, showIf: firm },
         { name: "country_code", label: "Country", type: "select", required: true, def: "AE", options: countries.map((x) => [x.code, x.name]) },
         { name: "mobile", label: "Mobile", type: "text", required: true, hint: "For example 050 123 4567" },
-        { name: "id_type", label: "ID type", type: "select", required: true, showIf: person, dep: { on: "country_code", map: ids } },
-        { name: "id_number", label: "ID number", type: "text", required: true, showIf: person },
+        { name: "id_type", label: "ID type (optional)", type: "select", showIf: person, dep: { on: "country_code", map: ids } },
+        { name: "id_number", label: "ID number", type: "text", showIf: person, idOf: "id_type" },
         { name: "email", label: "Email", type: "text" },
       ] };
     }
@@ -72,7 +76,7 @@ export async function quickSpec(ctx: Ctx, kind: QuickKind): Promise<QuickSpec | 
         { name: "plate_number", label: "Plate number", type: "text", required: true },
         { name: "make", label: "Make", type: "text", required: true }, { name: "model", label: "Model", type: "text", required: true },
         { name: "model_year", label: "Year", type: "number", required: true },
-        { name: "vin", label: "VIN (17 characters)", type: "text" },
+        { name: "vin", label: "VIN (17 characters)", type: "text", vin: true },
         { name: "vin_missing_reason", label: "If no VIN, why", type: "text", hint: "Needed when the VIN is left empty" },
         { name: "colour", label: "Colour", type: "text" }, { name: "odometer", label: "Odometer (km)", type: "number" },
       ] };

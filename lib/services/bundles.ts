@@ -4,7 +4,9 @@ import { invalid, notFound, conflict, forbidden } from "../errors";
 import { audit } from "./audit";
 import { optStr, required } from "../validate";
 import { D, parseDec } from "../money";
-import { addLineIn, Owner } from "./jobs";
+import crypto from "node:crypto";
+import { addLineIn, formPayload, Owner } from "./jobs";
+import { claimRequest, finishRequest } from "./requests";
 
 /** Service bundles (QT-05): a named set of labour and parts added to a quotation in one tap. */
 
@@ -42,14 +44,22 @@ export async function addBundle(ctx: Ctx, owner: Owner, bundleId: string, f: Rec
     const lines = (await c.query(
       `SELECT l.*, s.standard_hours FROM service_bundle_line l LEFT JOIN service s ON s.id = l.service_id WHERE l.bundle_id = $1 ORDER BY l.line_no`, [bundleId])).rows;
     if (!lines.length) throw invalid("This bundle has no lines yet.");
+    // A double press of "Add bundle" adds it once.
+    if (f.request_key) {
+      const prior = await claimRequest<{ name: string; count: number; belowMargin: boolean }>(c, ctx, f.request_key, "add_bundle", formPayload(owner, { bundle_id: bundleId }));
+      if (prior) return prior;
+    }
+    // The lines remember the bundle they came from, so the whole bundle can be removed in one go.
+    const tag = { id: bundleId, group: crypto.randomUUID() };
     let below = false;
     for (const l of lines) {
       const r = l.service_id
-        ? await addLineIn(c, ctx, owner, { line_type: "labour", service_id: l.service_id, qty: D(l.qty).mul(l.standard_hours ?? 0).gt(0) ? D(l.qty).mul(l.standard_hours).toFixed(3) : "", technician_id: f.technician_id })
-        : await addLineIn(c, ctx, owner, { line_type: "part", item_id: l.item_id, qty: D(l.qty).toString() });
+        ? await addLineIn(c, ctx, owner, { line_type: "labour", service_id: l.service_id, qty: D(l.qty).mul(l.standard_hours ?? 0).gt(0) ? D(l.qty).mul(l.standard_hours).toFixed(3) : "", technician_id: f.technician_id }, false, tag)
+        : await addLineIn(c, ctx, owner, { line_type: "part", item_id: l.item_id, qty: D(l.qty).toString() }, false, tag);
       below ||= r.belowMargin;
     }
-    return { name: b.rows[0].name_en as string, count: lines.length, belowMargin: below };
+    const out = { name: b.rows[0].name_en as string, count: lines.length, belowMargin: below };
+    return f.request_key ? finishRequest(c, f.request_key, out) : out;
   });
 }
 
