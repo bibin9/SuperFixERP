@@ -94,4 +94,7 @@ test("Add outside work pressed twice with the same form adds one line; a bundle 
   const j = await getJob(priya, job.id);
   assert.equal(j.job.enquiry_asked, "Brake noise and tyres");
   assert.equal(j.job.enquiry_notes, "Customer waits in the lounge");
+  assert.equal(j.job.enquiry_source, "walk_in");
+  assert.equal(j.job.enquiry_follow_up !== null, true);
+  assert.ok(j.job.enquiry_date && j.job.enquiry_advisor);
 });

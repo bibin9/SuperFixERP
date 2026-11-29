@@ -83,9 +83,11 @@ export async function getJob(ctx: Ctx, id: string) {
     const j = await c.query(
       `SELECT j.*, b.code branch_code, b.name_en branch_name, v.make, v.model, v.model_year, v.registered_in, v.plate_code, v.plate_number, v.vin,
               c.customer_type, c.title, c.first_name, c.last_name, c.company_name, c.mobile, c.whatsapp, c.trn, u.full_name advisor_name, e.doc_no enquiry_no,
-              e.service_asked enquiry_asked, e.notes enquiry_notes
+              e.service_asked enquiry_asked, e.notes enquiry_notes, e.doc_date::text enquiry_date, e.source enquiry_source, e.contact_name enquiry_contact,
+              e.contact_mobile enquiry_contact_mobile, e.follow_up_at enquiry_follow_up, e.odometer_in enquiry_odometer, e.fuel_level enquiry_fuel,
+              e.complaints enquiry_complaints, e.valuables enquiry_valuables, ea.full_name enquiry_advisor
          FROM job_card j JOIN branch b ON b.id = j.branch_id JOIN vehicle v ON v.id = j.vehicle_id JOIN customer c ON c.id = j.customer_id
-         LEFT JOIN app_user u ON u.id = j.advisor_id LEFT JOIN enquiry e ON e.id = j.enquiry_id WHERE j.id = $1`, [id]);
+         LEFT JOIN app_user u ON u.id = j.advisor_id LEFT JOIN enquiry e ON e.id = j.enquiry_id LEFT JOIN app_user ea ON ea.id = e.assigned_to WHERE j.id = $1`, [id]);
     if (!j.rowCount) throw notFound("Job card");
     const job = j.rows[0];
     const ownOnly = !can(ctx, "jobs", "view", job.branch_id);
