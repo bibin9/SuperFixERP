@@ -168,6 +168,9 @@ async function applyDecisions(c: PoolClient, actorId: string | null, qid: string
   const lines = (await c.query("SELECT * FROM quotation_line WHERE quotation_id = $1 ORDER BY line_no", [qid])).rows;
   const pending = lines.filter((l) => l.decision === "pending");
   for (const l of pending) if (!decisions[l.id]) throw invalid("Approve or decline every line.");
+  // Belt and braces: a line taken off the work since the quotation was sent cannot be approved on it.
+  const gone = (await c.query("SELECT 1 FROM job_line WHERE id = ANY($1::uuid[]) AND removed", [pending.map((l) => l.job_line_id)])).rowCount;
+  if (gone) throw conflict("This quotation is out of date: some work on it was removed. The advisor will send a new one.");
   const followDays = Number(await getSetting(c, "quotation.deferred_follow_up_days", qt.branch_id, 30));
   let backOrdered = false;
   for (const l of pending) {
