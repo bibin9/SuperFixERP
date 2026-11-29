@@ -8,7 +8,7 @@ import { getSetting } from "./settings";
 import { submitForApproval, categoriesOf, registerHandler } from "./workflow";
 import { calcDocument, D, Decimal } from "../money";
 import { addDaysLocal, commitForLine, releaseCommitment, today } from "./stock";
-import { setStatus, ENQUIRY_QUOTABLE, JOB_EDITABLE } from "./jobs";
+import { setStatus, ENQUIRY_QUOTABLE, JOB_EDITABLE, STATUS_LABEL } from "./jobs";
 import { optInt, str } from "../validate";
 
 /** M04 quotations, customer approval and discount limits. */
@@ -165,6 +165,14 @@ async function applyDecisions(c: PoolClient, actorId: string | null, qid: string
   if (channel === "whatsapp_reply" && !note) throw invalid("A WhatsApp reply needs a note of what the customer wrote.");
   const enq = (await c.query("SELECT * FROM enquiry WHERE id = $1 FOR UPDATE", [qt.enquiry_id])).rows[0];
   const job = qt.job_card_id ? (await c.query("SELECT * FROM job_card WHERE id = $1 FOR UPDATE", [qt.job_card_id])).rows[0] : null;
+  // A revised quotation answered after the job has moved on would add approved work to a car that is
+  // already handed over, billed, closed or cancelled. The customer's link stops working once the car has
+  // left or been billed; staff can still record an answer (usually a decline) until the job is closed.
+  if (job) {
+    const linkClosed = ["delivered", "invoiced", "closed", "cancelled"];
+    if (["closed", "cancelled"].includes(job.status) || (channel === "whatsapp_link" && linkClosed.includes(job.status)))
+      throw conflict(`This quotation can no longer be answered: job ${job.doc_no} is ${STATUS_LABEL[job.status] ?? job.status}. Please contact the workshop.`);
+  }
   const lines = (await c.query("SELECT * FROM quotation_line WHERE quotation_id = $1 ORDER BY line_no", [qid])).rows;
   const pending = lines.filter((l) => l.decision === "pending");
   for (const l of pending) if (!decisions[l.id]) throw invalid("Approve or decline every line.");

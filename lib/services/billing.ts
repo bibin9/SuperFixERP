@@ -88,10 +88,13 @@ export async function invoiceBasis(c: PoolClient, jobId: string, lineIds?: strin
   const strayIssue = (await c.query(
     `SELECT DISTINCT i.part_no FROM stock_move m JOIN job_line l ON l.id = m.job_line_id JOIN item i ON i.id = m.item_id
       WHERE l.job_card_id = $1 AND m.move_type = 'issue' AND (l.removed OR l.approval_status <> 'approved')`, [jobId])).rows.map((r) => r.part_no);
+  const waiting = (await c.query("SELECT description FROM job_line WHERE job_card_id = $1 AND NOT removed AND approval_status = 'pending' ORDER BY line_no", [jobId])).rows.map((r) => r.description as string);
   const late = job.promised_at && new Date(job.promised_at) < new Date(job.ready_at ?? Date.now()) && !job.delay_reason;
   const checks: Check[] = [
     { ok: BILLABLE_STATUS.includes(job.status), text: "Job is Ready, Delivered or already part-invoiced" },
     { ok: lines.length > 0, text: "There are approved lines not yet invoiced" },
+    // Superfix rule (29 Nov): extra work waiting for the customer's answer stops invoicing.
+    { ok: waiting.length === 0, text: waiting.length ? `Extra work is still waiting for the customer's answer: ${waiting.join(", ")}` : "No extra work is waiting for the customer's answer" },
     { ok: notIssued.length === 0, text: notIssued.length ? `Parts not issued from the store: ${notIssued.map((l) => l.description).join(", ")}` : "All approved parts on these lines are issued to the job" },
     { ok: strayIssue.length === 0, text: strayIssue.length ? `Parts issued to the job but not on an approved line: ${strayIssue.join(", ")}` : "Every part issued to the job is on an approved line" },
     { ok: !!latestApproved && invoicedBefore.plus(total).lte(latestApproved.approved_total), text: "Not above the approved quotation total" },
@@ -264,14 +267,24 @@ async function postWarrantyClaim(ctx: Ctx, jobId: string, opts: InvoiceOptions) 
   });
 }
 
+/** What still stops an invoiced job from closing: empty when it is handed over, fully billed and settled. */
+export async function closeBlockers(c: PoolClient, jobId: string) {
+  const job = (await c.query("SELECT * FROM job_card WHERE id = $1", [jobId])).rows[0];
+  if (!job) throw notFound("Job card");
+  const why: string[] = [];
+  if (job.status !== "invoiced") why.push("it is not invoiced");
+  if (!job.delivered_at) why.push("the car has not been handed over");
+  if ((await invoiceBasis(c, jobId)).allLines.length) why.push("approved work is not billed yet");
+  const open = (await c.query(`SELECT count(*) n FROM sales_invoice i WHERE ${invOfJob("i", "$1")} AND i.paid_amount + i.credited_amount < i.grand_total`, [jobId])).rows[0].n;
+  if (Number(open)) why.push("an invoice is not fully paid");
+  return why;
+}
+
 /** A job closes when it is invoiced, handed over, nothing is left to bill and every invoice is settled. */
 export async function maybeCloseJob(c: PoolClient, ctx: Ctx, jobId: string) {
   const job = (await c.query("SELECT * FROM job_card WHERE id = $1 FOR UPDATE", [jobId])).rows[0];
   if (!job || job.status !== "invoiced" || !job.delivered_at) return false;
-  const rest = await invoiceBasis(c, jobId);
-  if (rest.allLines.length) return false;
-  const open = (await c.query(`SELECT count(*) n FROM sales_invoice i WHERE ${invOfJob("i", "$1")} AND i.paid_amount + i.credited_amount < i.grand_total`, [jobId])).rows[0].n;
-  if (Number(open)) return false;
+  if ((await closeBlockers(c, jobId)).length) return false;
   await setStatus(c, ctx, job, "closed", "Paid and delivered");
   await clearClosedJobPhotos(c, ctx, job.branch_id);
   return true;

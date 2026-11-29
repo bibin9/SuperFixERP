@@ -114,6 +114,11 @@ export async function reviseAtBilling(ctx: Ctx, jobId: string, edits: Record<str
     if (!BILLABLE.includes(job.status)) throw invalid("Lines can be changed on the invoice once the job is Ready.");
     const priceEdit = fieldLevel(ctx, "selling_price", job.branch_id) === "edit";
     const discEdit = fieldLevel(ctx, "discount", job.branch_id) === "edit";
+    // Saving changes here writes a revision approved in person, which would also approve any extra work
+    // still waiting for the customer's answer on a sent quotation. That answer must come from the customer.
+    const waiting = (await c.query(
+      "SELECT description FROM job_line WHERE job_card_id = $1 AND NOT removed AND approval_status = 'pending' ORDER BY line_no", [jobId])).rows;
+    if (waiting.length) throw invalid(`Extra work is still waiting for the customer's answer: ${waiting.map((w) => w.description).join(", ")}. Record their answer on the job card first.`);
     const basis = await invoiceBasis(c, jobId);
     const reprice = new Set<string>();
     const changes: Record<string, unknown>[] = [];

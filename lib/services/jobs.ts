@@ -26,7 +26,7 @@ function currentBranch(ctx: Ctx) {
 const TRANSITIONS: Record<string, string[]> = {
   approved: ["in_progress", "awaiting_parts", "cancelled"],
   awaiting_parts: ["in_progress", "cancelled"],
-  in_progress: ["quality_check"],
+  in_progress: ["quality_check", "cancelled"],
   quality_check: ["ready", "in_progress"],
   ready: ["delivered", "invoiced"],
   delivered: ["invoiced"],
@@ -254,6 +254,60 @@ export const addEnquiryLine = (ctx: Ctx, enquiryId: string, f: Record<string, un
 /** Extra work found on an open job card; it needs a revised quotation approved before work or billing (JC-07). */
 export const addJobLine = (ctx: Ctx, jobId: string, f: Record<string, unknown>) => addLine(ctx, { kind: "job", id: jobId }, f);
 
+/** Descriptions of extra work on the job that the customer has not answered yet. */
+export async function pendingExtraWork(c: PoolClient, jobId: string) {
+  return (await c.query("SELECT description FROM job_line WHERE job_card_id = $1 AND NOT removed AND approval_status = 'pending' ORDER BY line_no", [jobId])).rows.map((r) => r.description as string);
+}
+
+/** Clocks out every technician still clocked in (or paused) on the job, with the reason the job moved on. */
+export async function clockOutEveryone(c: PoolClient, jobId: string, reason: string) {
+  await c.query(
+    `INSERT INTO time_event (branch_id, job_card_id, job_line_id, technician_id, kind, reason, device)
+     SELECT e.branch_id, e.job_card_id, e.job_line_id, e.technician_id, 'clock_out', $2, 'auto'
+       FROM (SELECT DISTINCT ON (technician_id, job_line_id) * FROM time_event WHERE job_card_id = $1 ORDER BY technician_id, job_line_id, at DESC, created_at DESC) e
+      WHERE e.kind IN ('clock_in','resume','pause')`, [jobId, reason]);
+}
+
+/**
+ * "Customer withdrew" (Superfix rule, 29 Nov): a manager drops a line the customer had approved, with a reason,
+ * because the customer changed their mind or the work is not needed. Its parts commitment is released and it
+ * becomes deferred work on the vehicle, so it is neither done nor billed and no longer stops the job closing.
+ * Parts already issued go back to the store first; a line already billed needs a credit note instead.
+ */
+export async function withdrawLine(ctx: Ctx, lineId: string, reason: string) {
+  const why = str(reason);
+  if (why.length < 3) throw invalid("Say why the customer withdrew this work.", { field: "reason" });
+  return withTx(ctx, async (c) => {
+    const l = await c.query("SELECT * FROM job_line WHERE id = $1 FOR UPDATE", [lineId]);
+    if (!l.rowCount || !l.rows[0].job_card_id) throw notFound("Line");
+    const line = l.rows[0];
+    const job = await lockJob(c, ctx, line.job_card_id, "cancel");
+    if (["closed", "cancelled"].includes(job.status)) throw invalid("This job is closed.");
+    if (line.removed || line.approval_status !== "approved") throw invalid("Only a line the customer approved can be withdrawn.");
+    if ((await c.query("SELECT 1 FROM sales_invoice_line WHERE job_line_id = $1", [lineId])).rowCount || line.warranty_claim_id) throw invalid("This line is billed already. Use a credit note instead.");
+    if (D(line.issued_qty).gt(0)) throw invalid("Parts were issued on this line. Return them to the store first.");
+    if (D(line.direct_cost).gt(0)) throw invalid("A part was bought for this line. It cannot be withdrawn.");
+    const left = await c.query("SELECT count(*)::int n FROM job_line WHERE job_card_id = $1 AND NOT removed AND approval_status = 'approved' AND id <> $2", [job.id, lineId]);
+    if (!left.rows[0].n) throw invalid("This is the last approved line. Cancel the job instead.");
+    await c.query("UPDATE job_line SET approval_status = 'deferred', version = version + 1 WHERE id = $1", [lineId]);
+    await releaseCommitment(c, lineId);
+    await c.query("UPDATE part_request SET status = 'cancelled', closed_by = $2, closed_at = now() WHERE job_line_id = $1 AND status IN ('open','needs_quote')", [lineId, ctx.userId]);
+    // Anyone still clocked on this line is clocked out.
+    await c.query(
+      `INSERT INTO time_event (branch_id, job_card_id, job_line_id, technician_id, kind, reason, device)
+       SELECT e.branch_id, e.job_card_id, e.job_line_id, e.technician_id, 'clock_out', 'line_withdrawn', 'auto'
+         FROM (SELECT DISTINCT ON (technician_id) * FROM time_event WHERE job_line_id = $1 ORDER BY technician_id, at DESC, created_at DESC) e
+        WHERE e.kind IN ('clock_in','resume','pause')`, [lineId]);
+    const followDays = Number(await getSetting(c, "quotation.deferred_follow_up_days", job.branch_id, 30));
+    await c.query("INSERT INTO deferred_work (vehicle_id, branch_id, enquiry_id, job_card_id, description, follow_up_date) VALUES ($1,$2,$3,$4,$5, current_date + $6::int)",
+      [job.vehicle_id, job.branch_id, job.enquiry_id, job.id, line.description, followDays]);
+    await audit(c, ctx, "job_line", lineId, "customer_withdrew", { ref: job.doc_no, reason: why }, job.branch_id);
+    // The withdrawn line may have been the last thing left to bill.
+    const { maybeCloseJob } = await import("./billing");
+    await maybeCloseJob(c, ctx, job.id);
+  });
+}
+
 export async function removeLine(ctx: Ctx, lineId: string) {
   return withTx(ctx, async (c) => {
     const l = await c.query("SELECT * FROM job_line WHERE id = $1 FOR UPDATE", [lineId]);
@@ -324,6 +378,12 @@ export async function changeStatus(ctx: Ctx, jobId: string, to: string, f: { rea
     if (to === "ready") throw invalid("A job becomes Ready when it passes the quality check.");
     if (to === "delivered") throw invalid("Use the delivery form to hand the car over.");
     if (to === "closed" && !str(f.reason)) throw invalid("Give a reason for closing.");
+    if (to === "closed") {
+      // The same conditions as closing by itself: handed over, nothing left to bill, every invoice settled.
+      const { closeBlockers } = await import("./billing");
+      const why = await closeBlockers(c, jobId);
+      if (why.length) throw invalid(`This job cannot be closed yet: ${why.join("; ")}.`);
+    }
     if (f.delay_reason) {
       await c.query("UPDATE job_card SET delay_reason = $2, delay_note = $3 WHERE id = $1", [jobId, f.delay_reason, optStr(f.delay_note)]);
       job.delay_reason = f.delay_reason;
@@ -334,16 +394,27 @@ export async function changeStatus(ctx: Ctx, jobId: string, to: string, f: { rea
       // JC rule 7: only with no clocked time, no issued parts and no posted invoice.
       const issued = await c.query("SELECT 1 FROM job_line WHERE job_card_id = $1 AND (issued_qty > 0 OR direct_cost > 0)", [jobId]);
       const inv = await c.query("SELECT 1 FROM sales_invoice WHERE job_card_id = $1 UNION ALL SELECT 1 FROM sales_invoice_job WHERE job_card_id = $1", [jobId]);
-      if (issued.rowCount || inv.rowCount) throw invalid("A job with issued parts or an invoice cannot be cancelled.");
+      if (inv.rowCount) throw invalid("A job with an invoice cannot be cancelled.");
+      if ((await c.query("SELECT 1 FROM job_line WHERE job_card_id = $1 AND direct_cost > 0", [jobId])).rowCount) throw invalid("A part was bought for this job, so it cannot be cancelled.");
+      if (issued.rowCount) throw invalid("Parts were issued to this job. Return them to the store first, then cancel.");
       if (!str(f.reason)) throw invalid("Give a reason for cancelling.");
       for (const l of (await c.query("SELECT id FROM job_line WHERE job_card_id = $1", [jobId])).rows) await releaseCommitment(c, l.id);
       await c.query("UPDATE quotation SET status = 'superseded' WHERE job_card_id = $1 AND status NOT IN ('superseded','declined','expired')", [jobId]);
+      // Nothing more is to be fetched or quoted for a cancelled job: its open part requests leave the store
+      // queue and open "found extra work" reports are closed, so nobody chases parts for a car that is not being done.
+      await c.query("UPDATE part_request SET status = 'cancelled', closed_by = $2, closed_at = now() WHERE job_card_id = $1 AND status IN ('open','needs_quote')", [jobId, ctx.userId]);
+      await c.query("UPDATE extra_work_report SET status = 'dismissed', handled_by = $2, handled_at = now(), handled_note = 'Job cancelled' WHERE job_card_id = $1 AND status = 'open'", [jobId, ctx.userId]);
       await c.query("UPDATE job_card SET cancel_reason = $2 WHERE id = $1", [jobId, f.reason]);
     }
     if (to === "quality_check") {
       const open = await c.query("SELECT 1 FROM job_line WHERE job_card_id = $1 AND NOT removed AND approval_status = 'approved' AND line_type IN ('part','consumable') AND issued_qty < qty", [jobId]);
       if (open.rowCount) throw invalid("Some approved parts have not been issued from the store yet.");
+      // Superfix rule (29 Nov): extra work still waiting for the customer's answer stops the job at this point.
+      const waiting = await pendingExtraWork(c, jobId);
+      if (waiting.length) throw invalid(`Extra work is still waiting for the customer's answer: ${waiting.join(", ")}. Record the answer, or remove the line, first.`);
     }
+    // Superfix rule (29 Nov): nobody stays clocked in on a job that has gone to Quality check or was cancelled.
+    if (to === "quality_check" || to === "cancelled") await clockOutEveryone(c, jobId, to === "quality_check" ? "quality_check" : "job_cancelled");
     await setStatus(c, ctx, job, to, optStr(f.reason));
     await audit(c, ctx, "job_card", jobId, "status", { status: { old: job.status, new: to }, reason: f.reason ?? null, delay_reason: f.delay_reason ?? null }, job.branch_id);
   });

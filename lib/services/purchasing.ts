@@ -4,6 +4,7 @@ import { Ctx, assertCan, can, canSee, redact } from "../access";
 import { withTx } from "../db";
 import { conflict, forbidden, invalid, notFound } from "../errors";
 import { audit } from "./audit";
+import { claimRequest, finishRequest } from "./requests";
 import { nextDocNo } from "./numbering";
 import { postJournal } from "./ledger";
 import { D, Decimal, r2, parseDec } from "../money";
@@ -228,8 +229,21 @@ export async function getPo(ctx: Ctx, id: string) {
 // Goods received (PU-04) — stock at the order's unit cost; job-linked lines are committed first (PC-08)
 // =====================================================================================
 
-export async function receiveGoods(ctx: Ctx, poId: string, f: { delivery_note?: string; qty: Record<string, unknown>; damaged?: Record<string, unknown>; dot?: Record<string, unknown> }) {
-  return withTx(ctx, async (c) => {
+export async function receiveGoods(ctx: Ctx, poId: string, f: { delivery_note?: string; qty: Record<string, unknown>; damaged?: Record<string, unknown>; dot?: Record<string, unknown>; request_key?: string }) {
+  type Out = { id: string; docNo: string };
+  return withTx(ctx, async (c): Promise<Out> => {
+    // A double press or a resend of the same receipt form receives the goods once (a part receipt would otherwise be booked twice).
+    if (f.request_key) {
+      const replay = await claimRequest<Out>(c, ctx, f.request_key, "grn", { poId, qty: f.qty, damaged: f.damaged ?? {}, dot: f.dot ?? {}, note: f.delivery_note ?? "" });
+      if (replay) return replay;
+      return finishRequest<Out>(c, f.request_key, await receiveGoodsIn(c, ctx, poId, f));
+    }
+    return receiveGoodsIn(c, ctx, poId, f);
+  });
+}
+
+async function receiveGoodsIn(c: PoolClient, ctx: Ctx, poId: string, f: { delivery_note?: string; qty: Record<string, unknown>; damaged?: Record<string, unknown>; dot?: Record<string, unknown> }) {
+  {
     const po = (await c.query("SELECT * FROM purchase_order WHERE id = $1 FOR UPDATE", [poId])).rows[0];
     if (!po) throw notFound("Purchase order");
     if (!can(ctx, "stock", "create", po.branch_id) && !can(ctx, "purchasing", "edit", po.branch_id)) throw forbidden();
@@ -265,8 +279,8 @@ export async function receiveGoods(ctx: Ctx, poId: string, f: { delivery_note?: 
     const open = (await c.query("SELECT count(*) n FROM po_line WHERE po_id = $1 AND item_id IS NOT NULL AND received_qty < qty", [poId])).rows[0].n;
     await c.query("UPDATE purchase_order SET status = $2, version = version + 1 WHERE id = $1", [poId, Number(open) ? "partly_received" : "received"]);
     await audit(c, ctx, "grn", g.id, "received", { po: po.doc_no, value: total.toFixed(2) }, po.branch_id);
-    return { id: g.id as string, docNo };
-  });
+    return { id: g.id as string, docNo: docNo as string };
+  }
 }
 
 // =====================================================================================
