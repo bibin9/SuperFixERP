@@ -83,7 +83,7 @@ test("Add outside work pressed twice with the same form adds one line; a bundle 
   assert.equal(new Set(lines.map((l) => l.bundle_group)).size, 1);
   // One line of the bundle can go on its own, then the rest of the bundle in one go.
   await removeLine(priya, lines[0].id);
-  assert.equal(await removeBundleGroup(priya, lines[0].bundle_group), 2);
+  assert.equal((await removeBundleGroup(priya, lines[0].bundle_group)).count, 2);
   assert.equal((await adminQuery("SELECT count(*)::int n FROM job_line WHERE enquiry_id = $1 AND bundle_group IS NOT NULL AND NOT removed", [e.id]))[0].n, 0);
   await assert.rejects(removeBundleGroup(priya, lines[0].bundle_group));
 
@@ -138,4 +138,44 @@ test("Found extra work: the technician's report alerts the advisor and changes n
   await ws.closeExtraWork(priya, rid, "quoted");
   await rejects(ws.closeExtraWork(priya, rid, "quoted"), /already/);
   assert.ok(!(await alertsFor(priya)).some((a) => a.group === "Extra work found"));
+});
+
+test("removing a line or bundle cancels the open quotation that lists it, so the customer cannot approve removed work", async () => {
+  const priya = await ctxFor("priya", "YAS");
+  const e = await createEnquiry(priya, { follow_up_at: "2026-12-01T10:00", customer_id: cust, vehicle_id: veh, service_asked: "tyres", source: "walk_in" });
+  const tyres = (await listBundles(priya)).find((x) => x.code === "B-TYR4")!;
+  await addBundle(priya, { kind: "enquiry", id: e.id }, tyres.id);
+  const lines = await adminQuery("SELECT id, bundle_group FROM job_line WHERE enquiry_id = $1 AND NOT removed ORDER BY line_no", [e.id]);
+  const qt = await saveQuotation(priya, e.id, {});
+  await sendQuotation(priya, qt.id);
+  const ql = await adminQuery("SELECT id FROM quotation_line WHERE quotation_id = $1", [qt.id]);
+
+  // Removing one bundle item after sending cancels the sent quotation; the customer's answer on it is refused.
+  const r = await removeLine(priya, lines[0].id);
+  assert.deepEqual(r.cancelled, [qt.docNo]);
+  assert.equal((await adminQuery("SELECT status FROM quotation WHERE id = $1", [qt.id]))[0].status, "superseded");
+  await assert.rejects(recordDecisionsByStaff(priya, qt.id, Object.fromEntries(ql.map((l) => [l.id, "approved"])), "in_person", null),
+    (x: unknown) => x instanceof AppError && x.code === "conflict");
+  assert.equal((await adminQuery("SELECT approval_status FROM job_line WHERE id = $1", [lines[0].id]))[0].approval_status, "pending");
+
+  // A new revision has only the lines left; the customer approves it and the job card gets exactly those.
+  const q2 = await saveQuotation(priya, e.id, {});
+  const ql2 = await adminQuery("SELECT id, job_line_id FROM quotation_line WHERE quotation_id = $1", [q2.id]);
+  assert.equal(ql2.length, 2);
+  assert.ok(!ql2.some((l) => l.job_line_id === lines[0].id));
+  await sendQuotation(priya, q2.id);
+  await recordDecisionsByStaff(priya, q2.id, Object.fromEntries(ql2.map((l) => [l.id, "approved"])), "in_person", null);
+  const job = await createJobCard(priya, e.id, { odometer_in: "420000" });
+  assert.equal((await adminQuery("SELECT count(*)::int n FROM job_line WHERE job_card_id = $1 AND NOT removed", [job.id]))[0].n, 2);
+
+  // Removing with no open quotation cancels nothing; removing a whole bundle after saving a quote cancels it too.
+  const e2 = await createEnquiry(priya, { follow_up_at: "2026-12-01T10:00", customer_id: cust, vehicle_id: veh, service_asked: "tyres", source: "walk_in" });
+  await addBundle(priya, { kind: "enquiry", id: e2.id }, tyres.id);
+  await addEnquiryLine(priya, e2.id, { line_type: "outside", description: "Balancing", unit_price: "40" });
+  const l2 = await adminQuery("SELECT id, bundle_group FROM job_line WHERE enquiry_id = $1 AND NOT removed ORDER BY line_no", [e2.id]);
+  const out = l2.find((l) => !l.bundle_group)!;
+  assert.deepEqual((await removeLine(priya, out.id)).cancelled, []);
+  const q3 = await saveQuotation(priya, e2.id, {});
+  const rb = await removeBundleGroup(priya, l2[0].bundle_group);
+  assert.deepEqual(rb.cancelled, [q3.docNo]);
 });

@@ -156,13 +156,25 @@ export async function saveBundleAction(fd: FormData) {
 
 export async function removeLineAction(fd: FormData) {
   const ctx = await requireCtx();
-  await run(String(fd.get("$back")), () => removeLine(ctx, String(fd.get("line_id"))), "Line removed");
+  const back = String(fd.get("$back"));
+  await run(back, async () => {
+    const r = await removeLine(ctx, String(fd.get("line_id")));
+    return withQ(back, "ok", `Line removed${quoteNote(r.cancelled)}`);
+  });
 }
+
+/** Tells the advisor when a removal cancelled an open quotation, so a new revision is saved and sent. */
+const quoteNote = (cancelled: string[]) => cancelled.length
+  ? `. Quotation ${cancelled.join(", ")} was cancelled because it listed this work: save a new revision and send it to the customer again`
+  : "";
 
 export async function removeBundleAction(fd: FormData) {
   const ctx = await requireCtx();
   const back = String(fd.get("$back"));
-  await run(back, async () => withQ(back, "ok", `Bundle removed: ${await removeBundleGroup(ctx, String(fd.get("bundle_group")))} lines`));
+  await run(back, async () => {
+    const r = await removeBundleGroup(ctx, String(fd.get("bundle_group")));
+    return withQ(back, "ok", `Bundle removed: ${r.count} lines${quoteNote(r.cancelled)}`);
+  });
 }
 
 export async function saveQuotationAction(fd: FormData) {
