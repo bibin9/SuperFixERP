@@ -5,7 +5,8 @@ import { withTx } from "../db";
 import { invalid, notFound, conflict } from "../errors";
 import { audit, diff } from "./audit";
 import { idRule } from "../id-rules";
-import { normaliseMobile, normaliseVin, normaliseTrn, normaliseEmiratesId, optStr, required, str, optInt, int } from "../validate";
+import { normaliseMobile, normaliseVin, keptRule, optIsoDate, optStr, required, str, optInt, int, rule as fieldRule } from "../validate";
+import { defaultLabel, ruleForIdType } from "../rules";
 
 /** M02. Customers and vehicles are shared by every branch (CV-12). */
 
@@ -70,7 +71,8 @@ export async function findDuplicates(c: PoolClient, f: { mobile?: string | null;
 
 export type CustomerInput = Record<string, unknown>;
 
-async function buildCustomer(c: PoolClient, f: CustomerInput) {
+/** `before`: the stored customer when editing; a value saved before a rule existed is kept while it is not changed. */
+async function buildCustomer(c: PoolClient, f: CustomerInput, before?: Record<string, unknown>) {
   const type = required(f.customer_type, "Customer type");
   if (!["individual", "corporate", "government"].includes(type)) throw invalid("Unknown customer type.");
   const ctry = await country(c, required(f.country_code, "Country"));
@@ -86,12 +88,12 @@ async function buildCustomer(c: PoolClient, f: CustomerInput) {
     country_code: ctry.code,
     mobile,
     whatsapp: f.whatsapp_shown === "1" ? f.whatsapp === "on" : f.whatsapp === undefined ? true : f.whatsapp === "on" || f.whatsapp === true || f.whatsapp === "true",
-    email: optStr(f.email),
+    email: keptRule("email", f.email, before?.email, "email"),
     // The ID is optional for an individual; if one part is given, the other is needed too.
     id_type: optStr(f.id_type),
     id_number: optStr(f.id_number),
     nationality: optStr(f.nationality),
-    trn: normaliseTrn(f.trn),
+    trn: keptRule("trn", f.trn, before?.trn, "trn"),
     address: optStr(f.address),
     price_level: str(f.price_level) || "retail",
     // E-invoicing details of a business buyer (PINT AE): Peppol ID, trade licence, structured address, contact.
@@ -103,7 +105,7 @@ async function buildCustomer(c: PoolClient, f: CustomerInput) {
     emirate: optStr(f.emirate),
     po_box: optStr(f.po_box),
     contact_person: type === "individual" ? null : optStr(f.contact_person),
-    contact_phone: type === "individual" ? null : optStr(String(f.contact_phone ?? "").replace(/[\s\-()]/g, "")),
+    contact_phone: type === "individual" ? null : keptRule("phone", f.contact_phone, before?.contact_phone, "contact_phone", "Contact phone"),
     preferred_channel: str(f.preferred_channel) || "whatsapp",
     marketing_consent: f.marketing_consent === "on" || f.marketing_consent === true || f.marketing_consent === "true",
     credit_limit: str(f.credit_limit) || "0",
@@ -115,18 +117,20 @@ async function buildCustomer(c: PoolClient, f: CustomerInput) {
   const level = (await c.query("SELECT 1 FROM lookup_value WHERE list = 'price_level' AND code = $1 AND active", [row.price_level])).rowCount;
   if (!level) throw invalid("Choose a price level from the list (Master forms, Pick lists, price level).");
   if (row.peppol_id && !/^[0-9]{4}:[A-Za-z0-9.\-]{1,50}$/.test(String(row.peppol_id))) throw invalid("Peppol ID is the scheme and the ID, for example 0235:100234567800003.");
-  if (row.contact_phone && !/^\+?[0-9]{7,15}$/.test(String(row.contact_phone))) throw invalid("Contact phone is not a valid number.");
   for (const [k, list, lab] of [["licence_authority", "licence_authority", "Licence authority"], ["emirate", "emirate", "Emirate"]] as const)
     if (row[k] && !(await c.query("SELECT 1 FROM lookup_value WHERE list = $1 AND code = $2", [list, row[k]])).rowCount) throw invalid(`${lab}: choose from the list.`);
   if (row.id_type && !ctry.id_types.includes(row.id_type)) throw invalid(`ID type ${row.id_type} is not used for ${ctry.name}.`);
   if (!f.imported && row.id_number && !row.id_type) throw invalid("Choose the ID type for this ID number.", { field: "id_type" });
   if (!f.imported && row.id_type && !row.id_number) throw invalid("Enter the ID number, or leave the ID type empty.", { field: "id_number" });
-  if (row.id_number && row.id_type) {
-    const rule = idRule(String(row.id_type));
+  // An ID number saved before these checks (UAT data) is kept while it is not changed; scripts/check-data.ts lists them.
+  const idUnchanged = before?.id_number && row.id_type === before.id_type && String(row.id_number) === String(before.id_number);
+  if (row.id_number && row.id_type && !idUnchanged) {
+    const lim = idRule(String(row.id_type));
     const raw = String(row.id_number).replace(/[\s-]/g, "");
-    if (raw.length > rule.max || (rule.digits && !/^\d+$/.test(raw)) || (!rule.digits && !/^[A-Za-z0-9]+$/.test(raw)))
-      throw invalid(`${row.id_type} number: ${rule.hint.toLowerCase()}.`, { field: "id_number" });
-    row.id_number = row.id_type === "Emirates ID" ? normaliseEmiratesId(raw) : raw.toUpperCase();
+    if (raw.length > lim.max || (lim.digits && !/^\d+$/.test(raw)) || (!lim.digits && !/^[A-Za-z0-9]+$/.test(raw)))
+      throw invalid(`${row.id_type} number: ${lim.hint.toLowerCase()}.`, { field: "id_number" });
+    const r = ruleForIdType(String(row.id_type));
+    row.id_number = r ? fieldRule(r, raw, "id_number", r === "national_id" ? `${row.id_type} number` : defaultLabel(r)) : raw.toUpperCase();
   }
   if (!/^\d+(\.\d{1,2})?$/.test(String(row.credit_limit))) throw invalid("Credit limit must be an amount.");
   if (!/^\d+(\.\d{1,4})?$/.test(String(row.fleet_discount_pct)) || Number(row.fleet_discount_pct) > 100) throw invalid("Fleet discount must be between 0 and 100.");
@@ -166,7 +170,7 @@ export async function updateCustomer(ctx: Ctx, id: string, f: CustomerInput) {
     if (!cur.rowCount) throw notFound("Customer");
     const before = cur.rows[0];
     if (Number(f.version) !== before.version) throw conflict();
-    const row = await buildCustomer(c, f);
+    const row = await buildCustomer(c, f, before);
     if (row.mobile !== before.mobile) {
       const dups = await findDuplicates(c, { mobile: row.mobile as string, excludeCustomer: id });
       if (dups.length && !optStr(f.duplicate_reason)) return { duplicates: dups };
@@ -220,7 +224,7 @@ export async function createVehicle(ctx: Ctx, f: Record<string, unknown>): Promi
                             mulkiya_expiry, odometer, owner_customer_id, duplicate_reason, created_by, updated_by)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17) RETURNING id`,
       [f.registered_in, plate.code, plate.number, vin, vinMissing, required(f.make, "Make"), required(f.model, "Model"), year, optStr(f.engine), optStr(f.fuel),
-        optStr(f.transmission), optStr(f.colour), optStr(f.mulkiya_expiry), optInt(f.odometer, "Odometer", 0, 5_000_000), owner, dups.length ? reason : null, ctx.userId],
+        optStr(f.transmission), optStr(f.colour), optIsoDate(f.mulkiya_expiry, "mulkiya_expiry", "Mulkiya expiry"), optInt(f.odometer, "Odometer", 0, 5_000_000), owner, dups.length ? reason : null, ctx.userId],
     ).catch((e) => { if (e.code === "23505") throw invalid("A vehicle with this VIN already exists."); throw e; });
     await c.query("INSERT INTO vehicle_customer (vehicle_id, customer_id, relation) VALUES ($1,$2,'owner')", [r.rows[0].id, owner]);
     await audit(c, ctx, "vehicle", r.rows[0].id, "create", { plate: plate.key, vin, vin_scanned: vin ? f.vin_scanned === "1" : undefined });

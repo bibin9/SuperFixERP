@@ -4,7 +4,7 @@ import { withTx } from "../db";
 import { invalid, notFound, conflict } from "../errors";
 import { audit, diff } from "./audit";
 import { hashPassword } from "./auth";
-import { optStr, required, str } from "../validate";
+import { optStr, required, str, optRule, keptRule } from "../validate";
 import { csvCell } from "../csv";
 
 /** M01 administration: branches, users, roles, permissions, field permissions, numbering, settings, audit. */
@@ -24,6 +24,9 @@ export async function saveBranch(ctx: Ctx, f: Record<string, unknown>) {
       whatsapp_number: optStr(f.whatsapp_number), whatsapp_mode: "manual", opening_hours: optStr(f.opening_hours), cost_centre: optStr(f.cost_centre),
     };
     if (!/^[A-Z0-9]{2,6}$/.test(row.code)) throw invalid("Code must be 2 to 6 capital letters or digits.");
+    const stored = f.id ? (await c.query("SELECT phone, whatsapp_number FROM branch WHERE id = $1", [f.id])).rows[0] : undefined;
+    row.phone = keptRule("phone", row.phone, stored?.phone, "phone", "Phone");
+    row.whatsapp_number = keptRule("phone", row.whatsapp_number, stored?.whatsapp_number, "whatsapp_number", "WhatsApp number");
     if (f.id) {
       const cur = await c.query("SELECT * FROM branch WHERE id = $1 FOR UPDATE", [f.id]);
       if (!cur.rowCount) throw notFound("Branch");
@@ -95,7 +98,7 @@ export async function createUser(ctx: Ctx, f: Record<string, unknown>) {
   return withTx(ctx, async (c) => {
     const r = await c.query(
       "INSERT INTO app_user (username, full_name, mobile, email, password_hash, language, default_branch_id, created_by, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8) RETURNING id",
-      [required(f.username, "User name").toLowerCase(), required(f.full_name, "Name"), optStr(f.mobile), optStr(f.email), hashPassword(pw), str(f.language) || "en", optStr(f.default_branch_id), ctx.userId],
+      [required(f.username, "User name").toLowerCase(), required(f.full_name, "Name"), optRule("mobile", f.mobile, "mobile"), optRule("email", f.email, "email"), hashPassword(pw), str(f.language) || "en", optStr(f.default_branch_id), ctx.userId],
     ).catch((e) => { if (e.code === "23505") throw invalid("That user name is taken."); throw e; });
     await audit(c, ctx, "app_user", r.rows[0].id, "create", { username: f.username });
     return { id: r.rows[0].id };

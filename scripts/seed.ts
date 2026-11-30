@@ -6,6 +6,7 @@ import { dbConfig } from "../lib/env";
 import { hashPassword } from "../lib/services/auth";
 import { ctxFor } from "../lib/ctx-helper";
 import { closePool } from "../lib/db";
+import { ibanWithCheck } from "../lib/rules";
 import { receiveStock, issueToJobLine } from "../lib/services/stock";
 import { createCustomer, createVehicle } from "../lib/services/customers";
 import { addEnquiryLine, changeStatus } from "../lib/services/jobs";
@@ -220,7 +221,7 @@ async function seedHr(adminUrl: string) {
       branch_id: await br(b), first_name: fn, last_name: ln, nationality: nat, date_of_birth: `19${80 + (n % 15)}-0${1 + (n % 9)}-1${n % 9}`, gender: ["priya", "sara", "maryam", "fatima.hr"].includes(u ?? "") ? "female" : "male",
       department_id: await dep(dp), designation_id: await des(dg), joining_date: join, contract_type: "unlimited", probation_end: probation,
       line_manager_id: lm ? empIds[lm] : "", mohre_person_code: String(10000000000000 + n * 7919), labour_card_no: `LC${100200 + n}`,
-      wps_agent_id: agent, pay_method: method, iban: method === "iban" ? `AE07033123456789012${String(n).padStart(4, "0")}` : "", wps_card_no: method === "wps_card" ? `4012000011${String(n).padStart(6, "0")}` : "",
+      wps_agent_id: agent, pay_method: method, iban: method === "iban" ? ibanWithCheck("AE", `033123456789012${String(n).padStart(4, "0")}`) : "", wps_card_no: method === "wps_card" ? `4012000011${String(n).padStart(6, "0")}` : "",
       shift_id: shift, weekly_off: "5", user_id: u ? await user(u) : "", mobile: `+97150${String(1000000 + n * 1371).slice(0, 7)}`,
     });
     empIds[key] = e.id;

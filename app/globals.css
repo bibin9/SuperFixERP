@@ -149,6 +149,7 @@ fieldset.einv legend { font-size: 12px; color:var(--muted, #5b6b80); padding: 0 
 .overwarn{border:1px solid var(--late);background:var(--late-soft);color:#9b1c13;padding:10px 12px;border-radius:10px;margin:8px 0}
 /* Inline field errors */
 .field-err{color:var(--late);font-size:12.5px;font-weight:600;margin-top:4px}
+.field-warn{color:#9a6700;font-size:12.5px;font-weight:600;margin-top:4px}
 [aria-invalid="true"]{border-color:var(--late)!important;box-shadow:0 0 0 2px var(--late-soft)!important}
 .custhead .kv{display:flex;gap:18px;flex-wrap:wrap;color:var(--ink2)}.late{color:var(--late)}.amberText{color:var(--amber)}
 ul.org{list-style:none;margin:0;padding-left:18px;border-left:1px dashed var(--line)}ul.org li{margin:6px 0}.card>ul.org{border-left:none;padding-left:0}

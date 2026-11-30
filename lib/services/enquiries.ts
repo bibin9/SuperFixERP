@@ -4,7 +4,7 @@ import { withTx } from "../db";
 import { forbidden, invalid, notFound } from "../errors";
 import { audit } from "./audit";
 import { nextDocNo } from "./numbering";
-import { optStr, required, optInt, str } from "../validate";
+import { optStr, required, optInt, str, optRule } from "../validate";
 import { commitForLine } from "./stock";
 import { history as approvalHistory } from "./workflow";
 import { ENQUIRY_QUOTABLE, LINE_FIELDS, QLINE_FIELDS, Q_FIELDS, setStatus } from "./jobs";
@@ -48,7 +48,7 @@ export async function createEnquiry(ctx: Ctx, f: Record<string, unknown>) {
       `INSERT INTO enquiry (branch_id, doc_no, customer_id, vehicle_id, contact_name, contact_mobile, service_asked, source, assigned_to, follow_up_at, notes,
                             odometer_in, fuel_level, complaints, valuables, created_by, updated_by)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$16) RETURNING id`,
-      [branchId, docNo, customerId, vehicleId, optStr(f.contact_name), optStr(f.contact_mobile), required(f.service_asked, "Service asked about"),
+      [branchId, docNo, customerId, vehicleId, optStr(f.contact_name), optRule("phone", f.contact_mobile, "contact_mobile", "Contact mobile"), required(f.service_asked, "Service asked about"),
         source, optStr(f.assigned_to) ?? ctx.userId, optStr(f.follow_up_at), optStr(f.notes),
         optInt(f.odometer_in, "Odometer", 0, 5_000_000), optInt(f.fuel_level, "Fuel level", 0, 8), optStr(f.complaints), optStr(f.valuables), ctx.userId],
     );

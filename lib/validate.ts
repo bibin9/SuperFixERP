@@ -1,4 +1,5 @@
 import { invalid } from "./errors";
+import { checkRule, isIsoDate, type RuleName } from "./rules";
 
 export const str = (v: unknown) => (v === undefined || v === null ? "" : String(v).trim());
 export const optStr = (v: unknown) => str(v) || null;
@@ -16,30 +17,54 @@ export function normaliseMobile(input: unknown, country: { dial_code: string; mo
   else if (s.startsWith("00")) s = s.slice(2);
   if (s.startsWith(country.dial_code)) s = s.slice(country.dial_code.length);
   if (s.startsWith("0")) s = s.slice(1);
-  if (!new RegExp(country.mobile_regex).test(s)) throw invalid(`Mobile number is not valid for ${country.name}.`);
+  if (!new RegExp(country.mobile_regex).test(s)) throw invalid(`Mobile number is not valid for ${country.name}.${country.dial_code === "971" ? " Type it like 050 123 4567." : ""}`, { field: "mobile" });
   return `+${country.dial_code}${s}`;
 }
 
 /** VIN: 17 letters and digits, no I, O or Q (FSD 3.8). */
 export function normaliseVin(input: unknown) {
-  const v = str(input).toUpperCase().replace(/\s/g, "");
-  if (!v) return null;
-  if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(v)) throw invalid("VIN must be 17 letters and digits, without I, O or Q.");
-  return v;
+  return optRule("vin", input, "vin");
 }
 
-export function normaliseTrn(input: unknown) {
-  const v = str(input).replace(/[\s-]/g, "");
-  if (!v) return null;
-  if (!/^[0-9]{15}$/.test(v)) throw invalid("TRN must be 15 digits.");
-  return v;
+/** TRN: 15 digits starting 100. */
+export function normaliseTrn(input: unknown, field = "trn") {
+  return optRule("trn", input, field, "TRN");
 }
 
-/** Emirates ID: 15 digits starting 784, shown 784-YYYY-NNNNNNN-C. */
-export function normaliseEmiratesId(input: unknown) {
-  const v = str(input).replace(/[\s-]/g, "");
-  if (!/^784[0-9]{12}$/.test(v)) throw invalid("Emirates ID must be 15 digits starting with 784.");
-  return `${v.slice(0, 3)}-${v.slice(3, 7)}-${v.slice(7, 14)}-${v.slice(14)}`;
+/** Emirates ID: 15 digits starting 784, stored 784-YYYY-NNNNNNN-C. */
+export function normaliseEmiratesId(input: unknown, field = "id_number") {
+  return rule("emirates_id", input, field);
+}
+
+/** Checks a value against a shared field rule (lib/rules.ts) and returns it cleaned up; the message names the field. */
+export function rule(name: RuleName, input: unknown, field?: string, label?: string): string {
+  const r = checkRule(name, input, label);
+  if (!r.ok) throw invalid(r.error, field ? { field } : undefined);
+  return r.value;
+}
+
+/** As rule(), but an empty value is allowed (null). */
+export function optRule(name: RuleName, input: unknown, field?: string, label?: string): string | null {
+  return str(input) ? rule(name, input, field, label) : null;
+}
+
+/**
+ * As optRule(), but a value that is the same as the one already stored is kept as it is. Records saved
+ * before a rule was added (UAT and migrated data) can still be edited for other reasons; the value is
+ * checked as soon as someone changes it. scripts/check-data.ts lists the stored values that fail.
+ */
+export function keptRule(name: RuleName, input: unknown, stored: unknown, field?: string, label?: string): string | null {
+  const s = str(input);
+  if (stored !== undefined && stored !== null && s !== "" && s === String(stored).trim()) return String(stored);
+  return optRule(name, input, field, label);
+}
+
+/** A calendar date YYYY-MM-DD, or null when empty. */
+export function optIsoDate(input: unknown, field: string, label: string) {
+  const s = str(input);
+  if (!s) return null;
+  if (!isIsoDate(s)) throw invalid(`${label} is not a valid date.`, { field });
+  return s;
 }
 
 export function int(v: unknown, field: string, min?: number, max?: number) {

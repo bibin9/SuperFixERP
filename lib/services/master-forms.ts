@@ -3,6 +3,8 @@ import { withTx } from "../db";
 import { AppError, invalid, notFound } from "../errors";
 import { audit, diff } from "./audit";
 import { parseDec } from "../money";
+import { keptRule } from "../validate";
+import type { RuleName } from "../rules";
 
 /**
  * Master forms (FSD v0.10, section 3.10): every list of business values that the system uses has an
@@ -16,6 +18,8 @@ export type MField = {
   name: string; label: string;
   type: "text" | "number" | "bool" | "textarea" | "select" | "list" | "date" | "time";
   required?: boolean; pattern?: string; dp?: number; min?: number; max?: number; hint?: string;
+  /** A shared field rule (lib/rules.ts): checked and cleaned up the same way on the screen and here. */
+  rule?: RuleName;
   /** select options: from an admin list (lookup_value), from fixed system values, or from SQL returning (value, label). */
   lookup?: string; values?: [string, string][]; sql?: string;
 };
@@ -82,13 +86,13 @@ export const MASTERS: MDef[] = [
     fields: [
       { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9-]{2,20}$", hint: "Capitals, digits and dashes" },
       { name: "name_en", label: "Name (English)", type: "text", required: true }, { name: "name_ar", label: "Name (Arabic)", type: "text" },
-      { name: "trn", label: "TRN", type: "text", pattern: "^[0-9]{15}$", hint: "15 digits" },
+      { name: "trn", label: "TRN", type: "text", rule: "trn", hint: "15 digits starting 100" },
       { name: "trade_licence", label: "Trade licence", type: "text" },
       { name: "country_code", label: "Country", type: "select", required: true, sql: "SELECT code, name FROM country WHERE active ORDER BY name" },
-      { name: "phone", label: "Phone", type: "text" }, { name: "email", label: "Email", type: "text" },
+      { name: "phone", label: "Phone", type: "text", rule: "phone" }, { name: "email", label: "Email", type: "text", rule: "email" },
       { name: "payment_terms_days", label: "Payment terms (days)", type: "number", dp: 0, min: 0, required: true },
       { name: "credit_limit", label: "Credit limit (AED)", type: "number", dp: 2, min: 0, required: true },
-      { name: "iban", label: "IBAN", type: "text" }, { name: "brands", label: "Brands supplied", type: "text" },
+      { name: "iban", label: "IBAN", type: "text", rule: "iban", hint: "AE followed by 21 digits" }, { name: "brands", label: "Brands supplied", type: "text" },
     ] },
   { key: "tax-codes", title: "Tax codes and VAT rates", group: "Accounts", table: "tax_code", pk: ["code"], hasActive: true, order: "code",
     note: "VAT rate as a fraction (0.05 = 5%). A quotation or invoice keeps the rate it was made with.",
@@ -168,7 +172,7 @@ export const MASTERS: MDef[] = [
     note: "Bank accounts for payments, card settlements and statement reconciliation. Each one posts to its own bank ledger.",
     fields: [
       { name: "name", label: "Name", type: "text", required: true }, { name: "bank_name", label: "Bank", type: "text", required: true },
-      { name: "account_no", label: "Account no.", type: "text" }, { name: "iban", label: "IBAN", type: "text", pattern: "^AE[0-9]{21}$", hint: "AE followed by 21 digits" },
+      { name: "account_no", label: "Account no.", type: "text" }, { name: "iban", label: "IBAN", type: "text", rule: "iban", hint: "AE followed by 21 digits" },
       { name: "currency", label: "Currency", type: "text", required: true, pattern: "^[A-Z]{3}$" },
       { name: "account_id", label: "Bank ledger", type: "select", required: true, sql: "SELECT id::text, code || ' · ' || name FROM account WHERE active AND sub_type = 'bank' ORDER BY code" },
     ] },
@@ -293,7 +297,7 @@ export async function getMaster(ctx: Ctx, key: string) {
   });
 }
 
-function parse(_d: MDef, f: MField, raw: unknown) {
+function parse(_d: MDef, f: MField, raw: unknown, stored?: unknown) {
   const s = raw === undefined || raw === null ? "" : String(raw).trim();
   const bad = (msg: string) => invalid(msg, { field: f.name });
   if (f.type === "bool") return s === "on" || s === "true";
@@ -309,6 +313,7 @@ function parse(_d: MDef, f: MField, raw: unknown) {
   if (f.type === "date" && (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(`${s}T00:00:00Z`)))) throw bad(`${f.label}: pick a date.`);
   if (f.type === "time" && !/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(s)) throw bad(`${f.label}: give a time like 08:00.`);
   if (f.type === "list") return s.split(",").map((x) => x.trim()).filter(Boolean);
+  if (f.rule) return keptRule(f.rule, s, stored, f.name, f.label);
   if (f.pattern && !new RegExp(f.pattern).test(s)) throw bad(`${f.label} is not in the right format.${f.hint ? ` ${f.hint}.` : ""}`);
   if (f.name.endsWith("_regex")) { try { new RegExp(s); } catch { throw bad(`${f.label} is not a valid pattern.`); } }
   return s;
@@ -321,9 +326,11 @@ export async function saveMaster(ctx: Ctx, mkey: string, form: Record<string, un
   if (!editKey && d.noCreate) throw invalid(`New ${d.title.toLowerCase()} are added by the system, not here.`);
   return withTx(ctx, async (c) => {
     const values: Record<string, unknown> = {};
+    const where0 = d.pk.map((k, i) => `${q(k)} = $${i + 1}`).join(" AND ");
+    const stored = editKey ? (await c.query(`SELECT * FROM ${q(d.table)} WHERE ${where0}`, JSON.parse(editKey))).rows[0] ?? {} : {};
     for (const f of d.fields) {
       if (editKey && d.pk.includes(f.name)) continue; // keys are fixed once created
-      const v = parse(d, f, form[f.name]);
+      const v = parse(d, f, form[f.name], stored[f.name]);
       const opts = f.values ?? null;
       if (opts && v !== null && !opts.some(([o]) => o === v)) throw invalid(`Choose a valid ${f.label.toLowerCase()}.`, { field: f.name });
       if (f.lookup && v !== null && !(await c.query("SELECT 1 FROM lookup_value WHERE list = $1 AND code = $2 AND active", [f.lookup, v])).rowCount) throw invalid(`Choose a valid ${f.label.toLowerCase()}.`, { field: f.name });

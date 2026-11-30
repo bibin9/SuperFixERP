@@ -569,7 +569,7 @@ export async function pettyCashSpend(ctx: Ctx, f: Record<string, unknown>, photo
   assertCan(ctx, "purchasing", "create", b);
   const net = parseDec(f.net_amount, "Amount before VAT", { min: "0.01", dp: 2 });
   const vat = str(f.vat_amount) ? parseDec(f.vat_amount, "VAT", { min: 0, dp: 2 }) : D(0);
-  const trn = normaliseTrn(f.supplier_trn);
+  const trn = normaliseTrn(f.supplier_trn, "supplier_trn");
   if (vat.gt(0) && !trn) throw invalid("VAT can be claimed only with the supplier's TRN from the tax invoice. Enter the TRN or set VAT to 0.");
   if (vat.gt(r2(net.mul("0.05")).plus("0.01"))) throw invalid("VAT is more than 5% of the amount.");
   const type = required(f.expense_type, "Expense type");
@@ -619,7 +619,7 @@ export async function directPurchase(ctx: Ctx, f: Record<string, unknown>, photo
   assertCan(ctx, "purchasing", "create", b);
   const net = parseDec(f.net_amount, "Cost before VAT", { min: "0.01", dp: 2 });
   const vat = str(f.vat_amount) ? parseDec(f.vat_amount, "VAT", { min: 0, dp: 2 }) : D(0);
-  const trn = normaliseTrn(f.supplier_trn);
+  const trn = normaliseTrn(f.supplier_trn, "supplier_trn");
   if (vat.gt(0) && !trn) throw invalid("VAT can be claimed only with the shop's TRN from the tax invoice. Enter the TRN or set VAT to 0.");
   if (vat.gt(r2(net.mul("0.05")).plus("0.01"))) throw invalid("VAT is more than 5% of the cost.");
   const what = required(f.description, "Part bought");

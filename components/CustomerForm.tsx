@@ -61,7 +61,7 @@ export function CustomerForm({ back, countries, titles, lookups = [], c, dups }:
           onChange={(e) => setIdNo(cleanIdNumber(idType, e.target.value))} placeholder={idType ? rule.hint : "Choose the ID type first"} disabled={!idType && !idNo} /></div>
       </div>
       <div className="row">
-        <div className="field"><label>TRN (VAT-registered business)</label><input name="trn" defaultValue={v("trn")} /></div>
+        <div className="field"><label>TRN (VAT-registered business)</label><input name="trn" defaultValue={v("trn")} inputMode="numeric" maxLength={20} placeholder="15 digits starting 100" /></div>
         <div className="field"><label>Credit limit (AED)</label><input name="credit_limit" defaultValue={v("credit_limit") || "0"} /></div>
         <div className="field"><label>Payment terms (days)</label><input name="payment_terms_days" defaultValue={v("payment_terms_days") || "0"} /></div>
         <div className="field"><label>Fleet discount %</label><input name="fleet_discount_pct" defaultValue={v("fleet_discount_pct") || "0"} /></div>
