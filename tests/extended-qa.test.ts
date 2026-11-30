@@ -27,7 +27,7 @@ after(async () => { await closePool(); });
 test("SEC-01: an employee file opens for HR and the employee, never for a technician or another branch", async () => {
   const hr = await ctxFor("fatima.hr");
   const emp = await one("SELECT e.id, e.user_id FROM employee e JOIN app_user u ON u.id = e.user_id WHERE u.username = 'yousef'");
-  const docType = (await one("SELECT code FROM lookup_value WHERE list = 'hr_document_type' ORDER BY code LIMIT 1")).code;
+  const docType = (await one("SELECT code FROM lookup_value WHERE list = 'hr_document_type' AND code = 'trade_certificate'")).code;
   await saveRecord(hr, emp.id, "document", { doc_type: docType, number: "P-PRIVATE-1" }, { name: "passport.png", type: "image/png", bytes: PNG });
   const att = (await one("SELECT attachment_id FROM employee_record WHERE employee_id = $1 AND data->>'number' = 'P-PRIVATE-1'", [emp.id])).attachment_id;
   assert.ok(att);
@@ -47,7 +47,7 @@ test("FILE-02: a file must really be the type it claims", async () => {
   assert.ok(!contentMatches("image/png", Buffer.from([0xff, 0xd8, 0xff, 0xe0])));
   const hr = await ctxFor("fatima.hr");
   const emp = await one("SELECT e.id FROM employee e JOIN app_user u ON u.id = e.user_id WHERE u.username = 'ramesh'");
-  const docType = (await one("SELECT code FROM lookup_value WHERE list = 'hr_document_type' ORDER BY code LIMIT 1")).code;
+  const docType = (await one("SELECT code FROM lookup_value WHERE list = 'hr_document_type' AND code = 'trade_certificate'")).code;
   await rejects(saveRecord(hr, emp.id, "document", { doc_type: docType, number: "X-1" }, { name: "x.pdf", type: "application/pdf", bytes: Buffer.from("<html>hello</html>") }), "validation", /content does not match/);
 });
 

@@ -19,6 +19,7 @@ import { HelpTour } from "@/components/HelpTour";
 import { Icon } from "@/components/Icon";
 import { PHONE_TABLES_INLINE } from "@/lib/phone-tables";
 import { FormErrors } from "@/components/FormErrors";
+import { FieldRules } from "@/components/FieldRules";
 import { AutoLabels } from "@/components/AutoLabels";
 import { Suspense } from "react";
 import { cookies } from "next/headers";
@@ -184,7 +185,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </header>
         <main className="main">{children}</main>
         {/* Labels the phone card lists before first paint, so nothing shifts when the page hydrates. */}
-        <script dangerouslySetInnerHTML={{ __html: PHONE_TABLES_INLINE }} /><PhoneTables /><ListPager user={ctx.userId} defaultSize={pageSize} /><RecentSearch user={ctx.userId} /><AutoLabels /><FileSizeGuard /><Suspense fallback={null}><FormErrors /></Suspense>
+        <script dangerouslySetInnerHTML={{ __html: PHONE_TABLES_INLINE }} /><PhoneTables /><ListPager user={ctx.userId} defaultSize={pageSize} /><RecentSearch user={ctx.userId} /><AutoLabels /><FileSizeGuard /><Suspense fallback={null}><FormErrors /></Suspense><FieldRules />
       </div>
     </div>
   );
