@@ -18,10 +18,11 @@ const KIND: Record<string, string> = { clock_in: "Clock in", pause: "Pause", res
 const local = (v: string | Date) => new Date(new Date(v).getTime() + 4 * 3600_000).toISOString().slice(0, 16);
 
 /** Workshop floor on the job card: who works on what, clocked time, part requests, quality check and delivery. */
-export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: { ctx: Ctx; job: Row; lines: Row[]; m: { technicians: Row[]; bays: Row[]; items: Row[] }; back: string; quick?: { items?: QuickSpec | null }; canAddUsers?: boolean }) {
+export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: { ctx: Ctx; job: Row; lines: Row[]; m: { technicians: Row[]; bays: Row[]; items: Row[]; lookups?: Row[] }; back: string; quick?: { items?: QuickSpec | null }; canAddUsers?: boolean }) {
   const w = await jobWorkshop(ctx, job.id);
   const rel = !w.delivery && can(ctx, "jobs", "view", job.branch_id) && (job.status === "ready" || (job.status === "invoiced" && !job.delivered_at)) ? await jobRelease(ctx, job.id) : null;
   const b = job.branch_id;
+  const lateNoReason = job.status === "quality_check" && !job.delay_reason && !!job.promised_at && new Date(job.promised_at) < new Date();
   const active = ACTIVE.includes(job.status);
   const canAssign = active && (w.canSupervise || can(ctx, "jobs", "edit", b));
   const labour = lines.filter((l) => l.line_type === "labour" || l.line_type === "outside").filter((l) => l.approval_status === "approved");
@@ -121,6 +122,8 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: {
               <table><tbody>{w.qcList.map((i) => <tr key={i.code}><td>{i.name_en}</td><td>
                 <select name={`qc[${i.code}]`} defaultValue="" required aria-label={i.name_en}><option value="" disabled>Choose</option><option value="done">Done</option><option value="na">N/A</option><option value="failed">Failed</option></select></td>
                 <td><input name={`qcnote[${i.code}]`} placeholder="What failed" /></td></tr>)}</tbody></table>
+              {lateNoReason && <div className="field"><label>Delay reason (the job is past its promised time)</label>
+                <select name="delay_reason" defaultValue=""><option value="">Choose a reason (needed for a pass)</option>{(m.lookups ?? []).filter((l) => l.list === "delay_reason").map((r) => <option key={r.code}>{r.name_en}</option>)}</select></div>}
               <div className="row"><input name="note" placeholder="Note" /><button className="btn green sm shrink">Record check</button></div>
             </form>
             </Popup></div>

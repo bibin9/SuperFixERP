@@ -285,7 +285,7 @@ export async function closeExtraWork(ctx: Ctx, id: string, status: string, note?
 
 // ---------- quality check (WS-09) and delivery (WS-10) ----------
 
-export async function recordQc(ctx: Ctx, jobId: string, results: Record<string, string>, notes: Record<string, string>, note?: string) {
+export async function recordQc(ctx: Ctx, jobId: string, results: Record<string, string>, notes: Record<string, string>, note?: string, delayReason?: string) {
   return withTx(ctx, async (c) => {
     const j = (await c.query("SELECT * FROM job_card WHERE id = $1 FOR UPDATE", [jobId])).rows[0];
     if (!j) throw notFound("Job card");
@@ -302,9 +302,14 @@ export async function recordQc(ctx: Ctx, jobId: string, results: Record<string, 
     if (pass) {
       // Superfix rule (29 Nov): unanswered extra work stops the job before it becomes Ready.
       const waiting = await pendingExtraWork(c, jobId);
-      if (waiting.length) throw invalid(`Extra work is still waiting for the customer's answer: ${waiting.join(", ")}. Record the answer, or remove the line, first.`);
-      // DL-02: a late job needs a delay reason before it moves on.
-      if (j.promised_at && new Date(j.promised_at) < new Date() && !j.delay_reason) throw invalid("This job is late. Enter a delay reason on the job card first.");
+      if (waiting.length) throw invalid(`Extra work has no answer from the customer yet: ${waiting.join(", ")}. Quote it and record the customer's answer, or remove the line, first. The Next step box at the top of the job card shows where it is.`);
+      // DL-02: a late job needs a delay reason before it moves on. It can be given in the quality check form itself.
+      if (j.promised_at && new Date(j.promised_at) < new Date() && !j.delay_reason) {
+        const why = str(delayReason);
+        if (!why) throw invalid("This job is past its promised time. Choose the delay reason in the quality check form.");
+        if (!(await c.query("SELECT 1 FROM lookup_value WHERE list = 'delay_reason' AND name_en = $1", [why])).rowCount) throw invalid("Choose a delay reason from the list.");
+        await c.query("UPDATE job_card SET delay_reason = $2 WHERE id = $1", [jobId, why]);
+      }
     }
     await c.query("INSERT INTO qc_check (branch_id, job_card_id, result, items, note, checked_by) VALUES ($1,$2,$3,$4,$5,$6)",
       [j.branch_id, jobId, pass ? "pass" : "fail", JSON.stringify(items), optStr(note), ctx.userId]);

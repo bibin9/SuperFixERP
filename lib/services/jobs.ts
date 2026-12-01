@@ -411,7 +411,7 @@ export async function changeStatus(ctx: Ctx, jobId: string, to: string, f: { rea
       if (open.rowCount) throw invalid("Some approved parts have not been issued from the store yet.");
       // Superfix rule (29 Nov): extra work still waiting for the customer's answer stops the job at this point.
       const waiting = await pendingExtraWork(c, jobId);
-      if (waiting.length) throw invalid(`Extra work is still waiting for the customer's answer: ${waiting.join(", ")}. Record the answer, or remove the line, first.`);
+      if (waiting.length) throw invalid(`Extra work has no answer from the customer yet: ${waiting.join(", ")}. Quote it and record the customer's answer, or remove the line, first. The Next step box at the top of the job card shows where it is.`);
     }
     // Superfix rule (29 Nov): nobody stays clocked in on a job that has gone to Quality check or was cancelled.
     if (to === "quality_check" || to === "cancelled") await clockOutEveryone(c, jobId, to === "quality_check" ? "quality_check" : "job_cancelled");

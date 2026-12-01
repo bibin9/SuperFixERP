@@ -24,13 +24,15 @@ const step = async (id, name, fn) => {
 };
 const must = (c, m) => { if (!c) throw new Error(m); };
 const uniq = String(Date.now()).slice(-7);
+// A valid Emirates ID (the form checks the last digit since the field validations of 30 Nov).
+const eid = (() => { const b = "7841990" + uniq; let sum = 0; for (let i = 0; i < b.length; i++) { let d = Number(b[b.length - 1 - i]); if (i % 2 === 0) { d *= 2; if (d > 9) d -= 9; } sum += d; } return b + ((10 - (sum % 10)) % 10); })();
 
 const yousef = await as("yousef"); let enqUrl = "", jobUrl = "";
 
 await step("TC-POP-01", "+ New customer from a new enquiry opens the enquiry for that customer", async () => {
   await yousef.goto(B + "/enquiries/new"); const d = await pop(yousef, "+ New customer");
   await d.locator("select[name=title]").selectOption({ index: 1 }); await d.locator("input[name=first_name]").fill("Popup"); await d.locator("input[name=last_name]").fill("Tester");
-  await d.locator("input[name=mobile]").fill("050" + uniq); await d.locator("select[name=id_type]").selectOption({ index: 1 }); await d.locator("input[name=id_number]").fill("784-1990-" + uniq + "-1");
+  await d.locator("input[name=mobile]").fill("050" + uniq); await d.locator("select[name=id_type]").selectOption({ index: 1 }); await d.locator("input[name=id_number]").fill(eid);
   await yousef.screenshot({ path: `${EV}/POP-01-new-customer.png` });
   await d.locator("button:has-text('Save and use it')").click(); await yousef.waitForURL(/customer=/);
   return yousef.url();

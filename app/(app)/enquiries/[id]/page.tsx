@@ -6,7 +6,7 @@ import { getEnquiry } from "@/lib/services/enquiries";
 import { listCustomers } from "@/lib/services/customers";
 import { masters } from "@/lib/services/masters";
 import { messagesFor } from "@/lib/services/messaging";
-import { can, canSee, fieldLevel } from "@/lib/access";
+import { can, canAnywhere, canSee, fieldLevel } from "@/lib/access";
 import { updateEnquiryAction, lostEnquiryAction, createJobAction, whatsappAction } from "@/app/actions";
 import { Flash, Link, Money, PageHead, Status, custName, plate, dt, label } from "@/components/ui";
 import { WorkLines, QuotationPanel } from "@/components/WorkPanel";
@@ -20,6 +20,8 @@ import { RunForm, RunsTable } from "@/components/RunsPanel";
 import { bookAction, closeBookingAction } from "@/app/actions-front";
 import { bookingOptions } from "@/lib/services/bookings";
 import { runOptions, runsFor, canEditRuns } from "@/lib/services/runs";
+import { quoteStep } from "@/lib/next-step";
+import { StepLinks } from "@/components/StepLinks";
 import { Popup } from "@/components/Popup";
 import { withTx } from "@/lib/db";
 import { QuickAdd } from "@/components/QuickAdd";
@@ -75,7 +77,8 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
       <ManualMessage ctx={ctx} id={sp.msg} back={`${back}?msg=${sp.msg ?? ""}`} />
       {(() => {
         // One clear next step for where the enquiry is; the rest of the page is folded or below.
-        const pendingLines = lines.filter((l: { removed?: boolean; approval_status?: string }) => !l.removed && l.approval_status === "pending").length;
+        const pending = lines.filter((l: { removed?: boolean; approval_status?: string }) => !l.removed && l.approval_status === "pending") as { id: string; description: string }[];
+        const step = quoteStep({ q, quoteLines: quotationLines, pending, approvals, canEdit: canQuote, canApprove: canAnywhere(ctx, "approvals", "view"), isJob: false, canSave: true });
         const go = (href: string, text: string) => <Link className="btn green" href={href}>{text}</Link>;
         let title = "", hint = "", action: React.ReactNode = null;
         if (e.status === "lost") { title = "This enquiry is closed"; hint = `Lost: ${e.lost_reason ?? ""}`; }
@@ -100,12 +103,8 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
 </form>
           </Popup>;
         }
-        else if (pendingLines === 0 && (!q || ["superseded", "declined", "expired"].includes(q.status))) { title = "Add the work to quote"; hint = "Add services and parts, or tick the suggestions from the complaints."; action = go("#lines", "Add work"); }
-        else if (pendingLines > 0 && (!q || !["draft", "pending_internal_approval", "ready_to_send", "sent"].includes(q.status) || q.status === "superseded")) { title = "Save the quotation"; hint = `${pendingLines} line${pendingLines > 1 ? "s" : ""} to quote. Check the prices, then save the quotation.`; action = go("#quote", "Save the quotation"); }
-        else if (q?.status === "pending_internal_approval") { title = "Waiting for manager approval"; hint = `${q.doc_no} has a discount or price that needs a manager. It can be sent once approved.`; }
-        else if (q?.status === "ready_to_send" || q?.status === "draft") { title = "Send the quotation"; hint = `${q.doc_no} is ready. Send it on WhatsApp, or record the answer if the customer is here.`; action = go("#quote", "Send the quotation"); }
-        else if (q?.status === "sent") { title = "Wait for the customer's answer"; hint = `Sent ${q.doc_no}. If they answer in person or by phone, record it.`; action = go("#quote", "Record the answer"); }
-        else { title = "Add the work to quote"; action = go("#lines", "Add work"); }
+        else if (step) { title = step.title; hint = step.hint; action = <StepLinks links={step.links} />; }
+        else { title = "Add the work to quote"; hint = "Add services and parts, or tick the suggestions from the complaints."; action = go("#lines", "Add work"); }
         return (
           <div className="card nextstep">
             <div className="steps" aria-label="Enquiry stages">{STEPS.map(([n], i) => <span key={n} className={e.status === "lost" ? "" : i < stepAt ? "done" : i === stepAt ? "on" : ""}>{i < stepAt && e.status !== "lost" ? "✓ " : ""}{n}</span>)}{e.status === "lost" && <span className="on">Lost</span>}</div>

@@ -199,7 +199,7 @@ export async function qcAction(fd: FormData) {
   const ctx = await requireCtx();
   const id = String(fd.get("job_id"));
   await run(`/jobs/${id}`, async () => {
-    const pass = await ws.recordQc(ctx, id, keyed(fd, "qc"), keyed(fd, "qcnote"), String(fd.get("note") ?? ""));
+    const pass = await ws.recordQc(ctx, id, keyed(fd, "qc"), keyed(fd, "qcnote"), String(fd.get("note") ?? ""), String(fd.get("delay_reason") ?? ""));
     return `/jobs/${id}?ok=${pass ? "Quality check passed: the car is Ready" : "Quality check failed: sent back to the technician"}`;
   });
 }

@@ -165,10 +165,10 @@ export function QuotationPanel(p: {
               <div className="small muted">You send the message yourself from WhatsApp; nothing is sent automatically.</div>
             </form>
           )}
-          {(p.canAnswer ?? p.canEdit) && q.status === "sent" && (<div className="popbtns">
-            <Popup id="record-answer" wide title="Record the customer's answer" label="Record the customer's answer" className="btn green sm">
+          {(p.canAnswer ?? p.canEdit) && ["ready_to_send", "sent"].includes(q.status) && (<div className="popbtns">
+            <Popup id="record-answer" wide title="Record the customer's answer" label={q.status === "sent" ? "Record the customer's answer" : "Customer is here: record their answer"} className={q.status === "sent" ? "btn green sm" : "btn ghost sm"}>
             <form action={staffDecisionAction}>
-              <p className="small muted">Use this when the customer answered in person, by phone, by email or as a WhatsApp reply.</p>
+              <p className="small muted">Use this when the customer answered in person, by phone, by email or as a WhatsApp reply.{q.status !== "sent" && " You do not need to send the WhatsApp message first."}</p>
               <input type="hidden" name="quotation_id" value={q.id} /><input type="hidden" name="$back" value={p.back} />
               <table><tbody>{p.quotationLines.filter((l) => l.decision === "pending").map((l) => (
                 <tr key={l.id}><td>{l.description}</td><td style={{ whiteSpace: "nowrap" }}>
