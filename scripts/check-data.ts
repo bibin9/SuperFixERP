@@ -8,7 +8,9 @@
  *   npm run data:check                 table on screen
  *   npm run data:check -- --csv out.csv   also writes a CSV (record, field, value, problem)
  *
- * It reads the database named in .env (DB_NAME on PG_ADMIN_URL), or APP_DATABASE_URL / DATABASE_URL when set.
+ * It reads the database named in .env (DB_NAME on PG_ADMIN_URL), or CHECK_DATABASE_URL when set. Use the database
+ * owner's connection, never the app role (superfix_app): row-level security hides every branch's rows from
+ * the app role outside a signed-in request, so the check would find nothing.
  */
 import fs from "node:fs";
 import { Client } from "pg";
@@ -91,7 +93,7 @@ const csvCell = (s: string) => {
 };
 
 async function main() {
-  const url = process.env.APP_DATABASE_URL || process.env.DATABASE_URL || dbConfig().adminUrl;
+  const url = process.env.CHECK_DATABASE_URL || dbConfig().adminUrl;
   const rows = await checkData(url);
   const errors = rows.filter((r) => r.severity === "error").length;
   if (!rows.length) { console.log("All stored values pass the field rules."); return; }
