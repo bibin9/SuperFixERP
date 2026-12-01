@@ -159,7 +159,13 @@ async function applyDecisions(c: PoolClient, actorId: string | null, qid: string
   const q = await c.query("SELECT * FROM quotation WHERE id = $1 FOR UPDATE", [qid]);
   if (!q.rowCount) throw notFound("Quotation");
   const qt = q.rows[0];
-  if (qt.status !== "sent") throw conflict("This quotation is no longer waiting for the customer's answer.");
+  // Staff may record an answer given at the counter or by phone before the quotation was sent on WhatsApp:
+  // the customer has seen it, so it counts as sent from now (UAT, 1 Dec: walk-in customers said yes at the desk).
+  const unsent = qt.status === "ready_to_send" && (STAFF_CHANNELS as readonly string[]).includes(channel);
+  if (qt.status !== "sent" && !unsent) {
+    if (qt.status === "pending_internal_approval") throw invalid("This quotation is waiting for manager approval. Record the customer's answer once it is approved.");
+    throw conflict("This quotation is no longer waiting for the customer's answer.");
+  }
   if (qt.valid_until < today()) throw invalid("This quotation has expired.");
   if (channel === "phone" && !note) throw invalid("A phone approval needs a note.");
   if (channel === "whatsapp_reply" && !note) throw invalid("A WhatsApp reply needs a note of what the customer wrote.");
@@ -200,7 +206,7 @@ async function applyDecisions(c: PoolClient, actorId: string | null, qid: string
   const approved = after.filter((l) => l.decision === "approved");
   const approvedTotal = approved.reduce((s, l) => s.plus(l.line_total), D(0));
   const status = approved.length === after.length ? "approved" : approved.length ? "partly_approved" : "declined";
-  await c.query("UPDATE quotation SET status = $2, approved_total = $3, updated_at = now(), version = version + 1 WHERE id = $1", [qid, status, approvedTotal.toFixed(2)]);
+  await c.query("UPDATE quotation SET status = $2, approved_total = $3, sent_at = coalesce(sent_at, now()), updated_at = now(), version = version + 1 WHERE id = $1", [qid, status, approvedTotal.toFixed(2)]);
   if (!job) {
     // The job card is created by the advisor from the approved quotation (FSD v0.10).
     if (approved.length) await c.query("UPDATE enquiry SET status = 'approved', approved_at = now(), updated_at = now(), version = version + 1 WHERE id = $1", [enq.id]);

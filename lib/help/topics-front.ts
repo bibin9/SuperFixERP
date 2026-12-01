@@ -215,7 +215,8 @@ export const FRONT: HelpTopic[] = [
         "The customer opens the link on their phone, sees each line with its price, and ticks what they approve. Their answer appears on the enquiry by itself.",
       ] },
       { h: "Record an answer given in person or by phone", steps: [
-        "If the customer answers at the counter or on the phone, tick the lines they approve.",
+        "If the customer is at the counter or on the phone, you do not need to send the WhatsApp message first. Press **Customer is here: record their answer** (or **Record the customer's answer** once it was sent).",
+        "Tick the lines they approve.",
         "Choose how they answered: **In person**, **Phone**, **WhatsApp reply** or **Email**.",
         "For phone or WhatsApp, type a note in the note box (for example \"Approved by phone, spoke to Mr Faisal 10:15\").",
         "Press **Record answer**.",

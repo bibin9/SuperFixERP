@@ -6,7 +6,10 @@ import { headers } from "next/headers";
 import { requireCtx } from "@/lib/session";
 import { getJob, nextStatuses, STATUS_LABEL } from "@/lib/services/jobs";
 import { masters } from "@/lib/services/masters";
-import { can, fieldLevel } from "@/lib/access";
+import { can, canAnywhere, fieldLevel } from "@/lib/access";
+import { quoteStep } from "@/lib/next-step";
+import { StepLinks } from "@/components/StepLinks";
+import { jobRelease } from "@/lib/services/billing";
 import { statusAction, whatsappAction, newTimeAction, checkinAction, checkinPhotoAction } from "@/app/actions";
 import { checkinPhotos } from "@/lib/services/jobs";
 import { askFeedbackAction } from "@/app/actions-front";
@@ -66,6 +69,9 @@ export default async function JobPage({ params, searchParams }: { params: Promis
       `SELECT count(*) n FROM job_card j WHERE j.customer_id = $1 AND j.branch_id = $2 AND j.id <> $3 AND j.status IN ('ready','delivered','invoiced')
           AND EXISTS (SELECT 1 FROM job_line l WHERE l.job_card_id = j.id AND NOT l.removed AND l.approval_status = 'approved' AND l.warranty_claim_id IS NULL
                         AND NOT EXISTS (SELECT 1 FROM sales_invoice_line sil WHERE sil.job_line_id = l.id))`, [job.customer_id, b, id])).rows[0].n)) : 0;
+  // The latest quality check (to say what failed) and whether the car may leave before the invoice is paid.
+  const lastQc = await withTx(ctx, async (c) => (await c.query("SELECT result, items, note FROM qc_check WHERE job_card_id = $1 ORDER BY checked_at DESC LIMIT 1", [id])).rows[0] ?? null);
+  const release = !job.delivered_at && can(ctx, "jobs", "view", b) && ["ready", "delivered", "invoiced"].includes(job.status) ? await jobRelease(ctx, id) : null;
   return (
     <>
       <PageHead title={`Job card ${job.doc_no}`} sub={`${plate(job)} · ${job.make} ${job.model} ${job.model_year ?? ""} · ${custName(job)} · ${job.mobile} · ${job.branch_name}`}>
@@ -87,45 +93,81 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           ["Approved", rank >= 0], ["Work", rank >= 2], ["Quality check", rank >= 3], ["Ready", rank >= 3],
           ["Invoiced", invoices.length > 0 && unbilled === 0], ["Paid", invoices.length > 0 && !openInv], ["Handed over", delivered],
         ];
-        const current = steps.findIndex(([, done]) => !done);
-        let title = "", hint = "", primary: React.ReactNode = null, primaryTo = "";
+        // Someone who only works on the floor (technician): their buttons are on My jobs, not here.
+        const floorOnly = !canEdit && !canAssignTech;
+        const pendingLines = lines.filter((l) => !l.removed && l.approval_status === "pending") as { id: string; description: string }[];
+        const qstep = ["in_progress", "quality_check", "ready"].includes(job.status)
+          ? quoteStep({ q: quotations[0], quoteLines: quotationLines, pending: pendingLines, approvals, canEdit, canApprove: canAnywhere(ctx, "approvals", "view"), isJob: true, canSave: open })
+          : null;
+        let title = "", hint = "", primary: React.ReactNode = null, primaryTo = "", who = "", at = "";
         const go = (href: string, text: string) => <Link className="btn green" href={href}>{text}</Link>;
-        if (job.status === "cancelled") { title = "This job was cancelled"; }
+        if (job.status === "cancelled") { title = "This job was cancelled"; hint = job.cancel_reason ? `Reason: ${job.cancel_reason}` : ""; }
         else if (job.status === "closed") { title = "Job finished"; hint = "Paid and handed over. Nothing left to do."; }
-        else if ((job.status === "approved" || job.status === "awaiting_parts") && unassigned > 0 && canAssignTech) {
-          title = "Assign technicians"; hint = `${unassigned} work line${unassigned > 1 ? "s have" : " has"} no technician yet. Choose who does each job, then start the work.`;
-          primary = <a className="btn green" href={`#assign-${unassignedIds[0]}`}>Assign technicians</a>;
+        else if ((job.status === "approved" || job.status === "awaiting_parts") && unassigned > 0) {
+          if (canAssignTech) {
+            title = "Assign technicians"; hint = `${unassigned} work line${unassigned > 1 ? "s have" : " has"} no technician yet. Choose who does each job, then start the work.`;
+            primary = <a className="btn green" href={`#assign-${unassignedIds[0]}`}>Assign technicians</a>;
+          } else { title = "Waiting for technicians to be assigned"; hint = `${unassigned} work line${unassigned > 1 ? "s have" : " has"} no technician yet.`; who = "The foreman or the service advisor assigns technicians."; }
         } else if (job.status === "approved" || job.status === "awaiting_parts") {
+          const back = lines.filter((l) => !l.removed && D(l.back_ordered ?? 0).gt(0)).map((l) => l.description);
           title = job.status === "awaiting_parts" ? "Waiting for parts" : "Start the work";
-          hint = job.status === "awaiting_parts" ? "Start once the parts arrive. Part requests are under Workshop below." : "Technicians are assigned. Start the job when the car is in the bay.";
+          hint = job.status === "awaiting_parts"
+            ? `${back.length ? `Still to arrive: ${back.join(", ")}. ` : ""}Start once the parts arrive. Part requests are under Workshop below.`
+            : "Technicians are assigned. Start the job when the car is in the bay. A technician clocking in on My jobs starts it too.";
           primaryTo = "in_progress";
+          if (floorOnly) who = "Technicians: tap Clock in on My jobs when you begin. The job moves to In progress by itself.";
+          else if (!canEdit) who = "The service advisor or the foreman starts the job.";
+        } else if (qstep) {
+          // Extra work waiting on its quotation stops quality check and invoicing, so it comes first.
+          title = qstep.title; hint = qstep.hint; primary = qstep.links.length ? <StepLinks links={qstep.links} /> : null;
+          if (!qstep.links.length && !canEdit) who = "The service advisor does this step.";
+          at = job.status === "in_progress" ? "Work" : job.status === "quality_check" ? "Quality check" : "";
         } else if (job.status === "in_progress") {
           const toIssue = lines.filter((l) => !l.removed && l.approval_status === "approved" && ["part", "consumable"].includes(l.line_type) && D(l.issued_qty).lt(l.qty));
-          const waiting = lines.filter((l) => !l.removed && l.approval_status === "pending");
-          if (waiting.length) { title = "Waiting for the customer's answer"; hint = `Extra work is waiting for the customer: ${waiting.map((l) => l.description).join(", ")}. Record the answer, or remove the line, before quality check.`; primary = go("#quote", "See the quotation"); }
-          else if (toIssue.length) { title = "Issue the parts"; hint = `The store still has to issue ${toIssue.map((l) => l.description).join(", ")}. Then send the job to quality check.`; primary = go("#lines", "See the parts"); }
-          else { title = "Send to quality check"; hint = "When the technicians have finished all the work."; primaryTo = "quality_check"; }
+          const failed = lastQc?.result === "fail" ? (lastQc.items as { label: string; result: string; note?: string }[]).filter((i) => i.result === "failed") : [];
+          if (toIssue.length) {
+            title = "Issue the parts"; hint = `The store still has to issue ${toIssue.map((l) => l.description).join(", ")}. Then send the job to quality check.`;
+            if (canIssue) primary = go("#lines", "Issue the parts"); else who = "The store keeper issues them from the Store queue. Ask the store if the technician is waiting.";
+          } else {
+            title = failed.length ? "Fix what failed the quality check" : "Send to quality check";
+            hint = failed.length
+              ? `Failed: ${failed.map((i) => `${i.label}${i.note ? ` (${i.note})` : ""}`).join(", ")}${lastQc?.note ? `. ${lastQc.note}` : ""}. When it is fixed, send the job to quality check again.`
+              : "When the technicians have finished all the work.";
+            primaryTo = "quality_check";
+            if (floorOnly) who = "Technicians: when your work is finished, tap Clock out on My jobs and tell the service advisor or the foreman.";
+            else if (!canEdit) who = "The service advisor or the foreman sends the job to quality check.";
+          }
         }
         else if (job.status === "quality_check") {
           title = "Record the quality check"; hint = "A pass makes the car Ready.";
-          if (can(ctx, "workshop", "edit", b)) primary = <a className="btn green" href="#qc-form">Record the quality check</a>; else hint = "Waiting for the supervisor's quality check.";
+          if (late && !job.delay_reason) hint += " The job is past its promised time: choose the delay reason in the quality check form.";
+          if (can(ctx, "workshop", "edit", b)) primary = <a className="btn green" href="#qc-form">Record the quality check</a>; else { hint = "Waiting for the quality check."; who = "The foreman or workshop supervisor records it."; }
         } else if (unbilled > 0) {
           title = job.status === "invoiced" ? "Invoice the rest" : "Prepare the invoice"; hint = "Check the lines, change them if needed, then post.";
           if (canInvoice) primary = <>{go(`/jobs/${id}/invoice`, title)}{otherJobs > 0 && <> <Link className="btn ghost" href={`/invoices/combined?customer=${job.customer_id}`}>One invoice with {otherJobs} other car{otherJobs > 1 ? "s" : ""}</Link></>}</>;
-          else hint = "Waiting for someone who can invoice.";
+          else who = "The service advisor or the cashier prepares the invoice.";
           if (canInvoice && otherJobs > 0) hint += ` This customer has ${otherJobs} other finished job card${otherJobs > 1 ? "s" : ""} waiting: you can bill them together on one invoice.`;
+        } else if (openInv && !delivered && release?.basis && release.basis !== "paid") {
+          // Credit customer (or released by a manager): the car may leave now; the invoice is paid later.
+          title = "Hand the car over"; at = "Handed over";
+          hint = `${release.basis === "credit_terms" ? "The customer is on credit terms" : "A manager released the car on credit"}, so the car can go now. Invoice ${openInv.doc_no} stays open until it is paid.`;
+          primary = <>{canEdit && go("#delivery", "Open delivery")}{canInvoice && <> <Link className="btn ghost" href={`/invoices/${openInv.id}`}>Take payment</Link></>}</>;
+          if (!canEdit) who = "The service advisor hands the car over.";
         } else if (openInv) {
           title = "Take payment"; hint = `Invoice ${openInv.doc_no} still has money owing.`;
-          if (canInvoice) primary = go(`/invoices/${openInv.id}`, "Take payment");
-        } else if (!delivered) { title = "Hand the car over"; hint = "Fill in the delivery checklist below."; if (canEdit) primary = go("#delivery", "Open delivery"); }
+          if (!delivered) hint += release?.canRelease ? " The car leaves once it is paid, or you can release it on credit under Delivery below." : " The car leaves once it is paid, or a manager can release it on credit.";
+          if (canInvoice) primary = go(`/invoices/${openInv.id}`, "Take payment"); else who = "The cashier or the service advisor takes the payment.";
+        } else if (!delivered) { title = "Hand the car over"; hint = "Fill in the delivery checklist below."; if (canEdit) primary = go("#delivery", "Open delivery"); else who = "The service advisor hands the car over."; }
         else { title = "Waiting to close"; hint = "The job closes by itself once every invoice is paid."; }
+        const current = at ? steps.findIndex(([n]) => n === at) : steps.findIndex(([, done]) => !done);
         const others = canEdit ? manual.filter((s) => s !== primaryTo) : [];
         const canCancel = can(ctx, "jobs", "cancel", b) && nextStatuses(job.status).includes("cancelled");
         return (
           <div className="card nextstep" id="move">
             <div className="steps" aria-label="Job stages">{steps.map(([n, done], k) => <span key={n} className={done ? "done" : k === current ? "on" : ""}>{done ? "✓ " : ""}{n}</span>)}</div>
             <div className="nextrow">
-              <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2>{hint && <div className="small muted">{hint}</div>}</div>
+              <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2>{hint && <div className="small muted">{hint}</div>}
+                {who && <div className="small" style={{ marginTop: 4 }}><b>Who does this:</b> {who}{floorOnly && <> <Link href="/my-jobs">Open My jobs</Link></>}</div>}</div>
               <div className="shrink">
                 {primaryTo && canEdit ? (
                   <form action={statusAction} className="row" style={{ alignItems: "flex-end" }}>

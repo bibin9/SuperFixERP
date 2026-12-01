@@ -24,6 +24,8 @@ async function tc(id, fn) {
   console.log(id, results[id].status, results[id].note);
 }
 const must = (c, m) => { if (!c) throw new Error(m); };
+// A valid Emirates ID from its first 14 digits: the form checks the last (Luhn) digit and takes digits only (30 Nov).
+const eid = (b) => { let sum = 0; for (let i = 0; i < b.length; i++) { let d = Number(b[b.length - 1 - i]); if (i % 2 === 0) { d *= 2; if (d > 9) d -= 9; } sum += d; } return b + ((10 - (sum % 10)) % 10); };
 const text = (p) => p.locator("body").innerText();
 const flash = async (p) => (await p.locator(".flash").allInnerTexts()).join(" | ");
 
@@ -62,17 +64,19 @@ await tc("TC-CV02-02", async (sp) => { sp(priya); await priya.goto(B + "/custome
   const f = await flash(priya); must(/title/i.test(f), "no title error, got: " + f);
   await priya.selectOption("select[name=title]", { index: 1 }).catch(() => {}); await priya.fill("input[name=first_name]", "Test"); await priya.fill("input[name=last_name]", "QA");
   await priya.selectOption("select[name=id_type]", "Emirates ID").catch(() => {}); await priya.fill("input[name=id_number]", "12345"); await priya.fill("input[name=mobile]", "0" + mob);
-  await act(priya, "button:has-text('Save customer')"); const f2 = await flash(priya);
-  must(/emirates id/i.test(f2), "bad Emirates ID accepted or no message: " + f2); return `Missing title: "${f}". Bad Emirates ID: "${f2}"`; });
+  // The form now flags a short Emirates ID as you type; the server must refuse it too.
+  const live = await priya.locator("input[name=id_number] ~ *, .field:has(input[name=id_number])").first().innerText().catch(() => "");
+  await priya.evaluate(() => document.querySelectorAll("form").forEach((f) => { f.noValidate = true; })); await act(priya, "button:has-text('Save customer')"); const f2 = await flash(priya);
+  must(/emirates id/i.test(f2), "bad Emirates ID accepted or no message: " + f2 + " / on the form: " + live); return `Missing title: "${f}". Bad Emirates ID: "${f2}"`; });
 let custUrl;
 await tc("TC-CV02-01", async (sp) => { sp(priya); await priya.goto(B + "/customers/new");
   await priya.selectOption("select[name=title]", { index: 1 }); await priya.fill("input[name=first_name]", "Rashid"); await priya.fill("input[name=last_name]", "QA");
-  await priya.fill("input[name=name_ar]", "راشد"); await priya.fill("input[name=mobile]", "0" + mob); await priya.selectOption("select[name=id_type]", "Emirates ID"); await priya.fill("input[name=id_number]", "784-1990-1234567-1");
+  await priya.fill("input[name=name_ar]", "راشد"); await priya.fill("input[name=mobile]", "0" + mob); await priya.selectOption("select[name=id_type]", "Emirates ID"); await priya.fill("input[name=id_number]", eid("78419901234567"));
   await priya.click("button:has-text('Save customer')"); await priya.waitForURL(/\/customers\/[0-9a-f-]{36}/); custUrl = priya.url().split("?")[0];
   const t = await text(priya); must(/Rashid/.test(t), "name not shown"); return "Saved: " + custUrl.replace(B, ""); });
 await tc("TC-CV08-01", async (sp) => { sp(priya); await priya.goto(B + "/customers/new");
   await priya.selectOption("select[name=title]", { index: 1 }); await priya.fill("input[name=first_name]", "Dup"); await priya.fill("input[name=last_name]", "QA"); await priya.fill("input[name=mobile]", "0" + mob);
-  await priya.selectOption("select[name=id_type]", "Emirates ID"); await priya.fill("input[name=id_number]", "784-1985-7654321-2");
+  await priya.selectOption("select[name=id_type]", "Emirates ID"); await priya.fill("input[name=id_number]", eid("78419857654321"));
   await priya.click("button:has-text('Save customer')"); await priya.waitForLoadState("networkidle"); const t = await text(priya);
   must(await priya.locator("input[name=duplicate_reason]").count(), "no duplicate warning for same mobile");
   return "Same mobile: duplicate list shown and a reason is required before saving as new"; });

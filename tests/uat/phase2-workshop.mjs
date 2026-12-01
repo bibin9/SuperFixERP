@@ -14,7 +14,9 @@ async function as(user, vp = { width: 1366, height: 900 }) {
 const settle = async (p) => { await p.waitForTimeout(1200); await p.waitForLoadState("networkidle"); };
 const flash = async (p) => (await p.locator(".flash").allInnerTexts()).join(" | ");
 const step = async (name, fn) => { try { const r = await fn(); console.log("PASS", name, r ?? ""); } catch (e) { console.log("FAIL", name, String(e.message).split("\n")[0]); } };
-const card = (p, text) => p.locator(".techjob", { hasText: text });
+// Match the work line itself, case-sensitive: since 29 Nov every tile also shows the customer's request
+// ("AC weak, battery weak"), so a plain "Battery" would match the AC gas tile as well.
+const card = (p, text) => p.locator(".techjob", { hasText: new RegExp(text) });
 
 const arjun = await as("arjun", { width: 390, height: 844 });
 await step("switch prompt", async () => {
