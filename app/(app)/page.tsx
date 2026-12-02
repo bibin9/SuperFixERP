@@ -14,6 +14,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
   const sp = await searchParams;
   // Owner and branch manager start on the owner dashboard; Home stays one click away (?home=1).
   if (!sp.home && !sp.scope && roleAt(ctx, null)?.homeScreen === "dashboard" && canOpenReport(ctx, { module: "jobs" })) redirect("/owner");
+  // UAT, 2 Dec: a branch user starts on a clean page with three shortcuts, nothing else.
+  if (roleAt(ctx, ctx.currentBranchId)?.roleCode === "branch_user" && !sp.scope) return <BranchHome name={ctx.fullName.split(" ")[0]} />;
   const scope = ctx.allBranches && sp.scope !== "current" ? "all" : "current";
   const [d, m] = await Promise.all([dashboard(ctx, scope), myDay(ctx, scope)]);
   const front = can(ctx, "customers", "view") || can(ctx, "jobs", "view");
@@ -115,5 +117,20 @@ function Row({ title, sub, tag, children }: { title: React.ReactNode; sub: React
       <div className="np-txt"><b>{title}</b>{tag && <span className="pill blue">{tag}</span>}<div className="muted small">{sub}</div></div>
       <div className="np-act">{children}</div>
     </div>
+  );
+}
+
+function BranchHome({ name }: { name: string }) {
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hour12: false, timeZone: "Asia/Dubai" }).format(new Date()));
+  const hello = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  return (
+    <>
+      <PageHead title={`${hello}, ${name}`} />
+      <div className="quick home-tiles">
+        <Link href="/enquiries" className="card qa"><span className="qi red"><Icon name="chat" /></span><b>Enquiry</b><span>Calls, WhatsApp and walk-ins</span></Link>
+        <Link href="/quotations" className="card qa"><span className="qi blue"><Icon name="doc" /></span><b>Quotation</b><span>Prepare, send and record the answer</span></Link>
+        <Link href="/jobs" className="card qa"><span className="qi green"><Icon name="job" /></span><b>Job cards</b><span>Cars in the workshop</span></Link>
+      </div>
+    </>
   );
 }

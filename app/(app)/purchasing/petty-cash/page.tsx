@@ -1,3 +1,4 @@
+import { Popup } from "@/components/Popup";
 import { requireCtx } from "@/lib/session";
 import { pettyCash } from "@/lib/services/purchasing";
 import { masters } from "@/lib/services/masters";
@@ -14,12 +15,8 @@ export default async function PettyCash({ searchParams }: { searchParams: Promis
   const types = m.lookups.filter((l) => l.list === "expense_type");
   return (
     <>
-      <PageHead title="Petty cash" sub="Small purchases paid in cash at this branch. A photo of the receipt is required; VAT is claimed only with the shop's TRN."><span className="pill">Balance AED <Money v={pc.balance} /></span></PageHead>
-      <PurchTabs at="/purchasing/petty-cash" />
-      <Flash sp={sp} />
-      <div className="grid2">
-        {can(ctx, "purchasing", "create", b) && (
-          <form action={pettyCashAction} className="card"><h2>Record a purchase</h2>
+      <PageHead title="Petty cash" sub="Small purchases paid in cash at this branch. A photo of the receipt is required; VAT is claimed only with the shop's TRN."><span className="pill">Balance AED <Money v={pc.balance} /></span>  {can(ctx, "purchasing", "create", b) && <Popup id="pc-spend" wide title="Record a purchase" label="Record a purchase" className="btn sm">
+          <form action={pettyCashAction}>
             <input type="hidden" name="kind" value="spend" />
             <div className="row"><div className="field"><label>Shop or supplier</label><input name="supplier_name" required /></div><div className="field"><label>Their TRN (if on the receipt)</label><input name="supplier_trn" inputMode="numeric" /></div></div>
             <div className="row"><div className="field"><label>Expense type</label><select name="expense_type">{types.map((t) => <option key={t.code} value={t.code}>{t.name_en}</option>)}</select></div><div className="field"><label>What was bought</label><input name="description" /></div></div>
@@ -27,15 +24,17 @@ export default async function PettyCash({ searchParams }: { searchParams: Promis
             <div className="field"><label>Receipt photo (required)</label><input type="file" name="photo" accept="image/*,application/pdf" capture="environment" required /></div>
             <button className="btn">Save</button>
           </form>
-        )}
-        {(can(ctx, "accounting", "create", b) || can(ctx, "purchasing", "approve", b)) && (
-          <form action={pettyCashAction} className="card"><h2>Top up the box</h2>
+        </Popup>}
+        {(can(ctx, "accounting", "create", b) || can(ctx, "purchasing", "approve", b)) && <Popup id="pc-topup" wide title="Top up the box" label="Top up" className="btn ghost sm">
+          <form action={pettyCashAction}>
             <input type="hidden" name="kind" value="top_up" />
             <div className="row"><div className="field"><label>Amount</label><input name="amount" required inputMode="decimal" /></div><div className="field"><label>Note</label><input name="note" /></div></div>
             <button className="btn ghost">Top up</button>
           </form>
-        )}
-      </div>
+        </Popup>}
+      </PageHead>
+      <PurchTabs at="/purchasing/petty-cash" />
+      <Flash sp={sp} />
       <div className="card">
         <table>
           <thead><tr><th>Entry</th><th>Type</th><th>Shop</th><th className="num">Amount</th><th className="num">VAT</th><th>Receipt</th><th>By</th></tr></thead>
