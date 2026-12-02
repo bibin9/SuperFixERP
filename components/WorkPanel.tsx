@@ -26,6 +26,8 @@ export function WorkLines(p: {
   requests?: string[];
   /** Job card: parts not in stock here, with the other branches that have them and what is under way. */
   sourcing?: { lines: Record<string, LineSourcing>; limit: number | null; suppliers: { id: string; name_en: string }[]; seeCost: boolean; canTransfer: boolean; canOrder: boolean } | null;
+  /** The Save quotation bar, shown right under the lines it saves (UAT, 2 Dec). */
+  save?: React.ReactNode;
 }) {
   const isJob = p.owner.kind === "job";
   // Technicians are assigned once the approved parts are issued (UAT, 2 Dec).
@@ -128,6 +130,7 @@ export function WorkLines(p: {
           </tr>
         )}</tbody>
       </table></div>
+      {p.save}
       {p.canEdit && p.open && groups.some((x) => x.removable) && (
         <div className="small" style={{ marginTop: 8, display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
           <span className="muted">Bundles added:</span>
@@ -203,6 +206,8 @@ export function QuotationPanel(p: {
   discountEdit: boolean; open: boolean; isJob: boolean;
   /** Recording the customer's answer stays possible after the job is Ready, so leftover extra work can be declined. */
   canAnswer?: boolean;
+  /** The Save form is shown under the line table instead (SaveQuoteForm). */
+  saveBelowLines?: boolean;
 }) {
   const q = p.quotations[0];
   return (
@@ -254,18 +259,34 @@ export function QuotationPanel(p: {
           )}
         </>
       ) : <p className="muted">No quotation yet.</p>}
-      {p.canEdit && p.open && p.lines.some((l) => l.approval_status === "pending") && (
-        <form action={saveQuotationAction} style={{ marginTop: 12 }}>
-          <input type="hidden" name="enquiry_id" value={p.enquiryId} /><input type="hidden" name="$back" value={p.back} />
-          <div className="row">
-            {p.discountEdit && <div className="field"><label>Overall discount (AED)</label><input name="doc_discount" placeholder="0.00" /></div>}
-            <div className="field"><label>Valid for (days)</label><input name="valid_days" placeholder="from settings" /></div>
-            <div className="shrink"><button className="btn">{q ? "Save new revision" : "Save quotation"}</button></div>
-          </div>
-          <p className="small muted">A discount above your limit, or a price below the minimum margin, goes to the branch manager before it can be sent.
-            {p.isJob ? " Parts for extra work are committed when the customer approves it." : " Parts are committed when the job card is created from the approved quotation."}</p>
-        </form>
+      {!p.saveBelowLines && p.canEdit && p.open && p.lines.some((l) => l.approval_status === "pending") && (
+        <SaveQuoteForm enquiryId={p.enquiryId} back={p.back} discountEdit={p.discountEdit} isJob={p.isJob} q={q} />
       )}
     </div>
+  );
+}
+
+/** Whether the Save quotation bar belongs under the lines: there is work not yet on a quotation. */
+export function needsSave(canEdit: boolean, open: boolean, lines: Row[]) {
+  return canEdit && open && lines.some((l) => l.approval_status === "pending");
+}
+
+/**
+ * Save quotation (or the next revision), under the line items it saves (UAT, 2 Dec: at the top it confused users).
+ * An empty draft made by Create quotation is saved as that quotation, not as a new revision.
+ */
+export function SaveQuoteForm(p: { enquiryId: string; back: string; discountEdit: boolean; isJob: boolean; q?: Row | null }) {
+  const label = !p.q || p.q.status === "draft" ? "Save quotation" : p.isJob ? "Save and quote the extra work" : "Save new revision";
+  return (
+    <form action={saveQuotationAction} className="savebar" id="save-quote">
+      <input type="hidden" name="enquiry_id" value={p.enquiryId} /><input type="hidden" name="$back" value={p.back} />
+      <div className="row" style={{ alignItems: "flex-end" }}>
+        {p.discountEdit && <div className="field"><label>Overall discount (AED)</label><input name="doc_discount" placeholder="0.00" inputMode="decimal" /></div>}
+        <div className="field"><label>Valid for (days)</label><input name="valid_days" placeholder="from settings" inputMode="numeric" /></div>
+        <div className="shrink"><button className="btn green">{label}</button></div>
+      </div>
+      <p className="small muted" style={{ margin: "6px 0 0" }}>Check every line above first. A discount above your limit, or a price below the minimum margin, goes to the branch manager before it can be sent.
+        {p.isJob ? " Parts for extra work are committed when the customer approves it." : " Parts are committed when the job card is created from the approved quotation."}</p>
+    </form>
   );
 }

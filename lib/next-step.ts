@@ -27,8 +27,9 @@ export function quoteStep(o: {
     const expired = q?.status === "expired" ? ` ${q.doc_no} expired without an answer, so a new quotation is needed.` : "";
     return {
       title: o.isJob ? "Quote the extra work" : "Save the quotation",
-      hint: `Not quoted yet: ${names}.${expired} Check the prices, then save the quotation so it can go to the customer.${o.canEdit ? "" : advisor}`,
-      links: o.canEdit ? [{ href: "#quote", text: "Save the quotation" }] : [],
+      // No Save button up here (UAT, 2 Dec): it is under the lines, where the prices are checked.
+      hint: `Not quoted yet: ${names}.${expired} Check the lines and prices below, then press ${o.isJob ? "Save and quote the extra work" : "Save quotation"} under them so it can go to the customer.${o.canEdit ? "" : advisor}`,
+      links: [],
     };
   }
   if (q!.status === "pending_internal_approval") {
@@ -47,7 +48,7 @@ export function quoteStep(o: {
     return {
       title: "Change the quotation and save it again",
       hint: `${who.trim()} did not approve ${q!.doc_no}${why}. Change the discount or the price, then save the quotation again.${o.canEdit ? "" : advisor}`,
-      links: o.canEdit ? [{ href: "#quote", text: "Change the quotation" }] : [],
+      links: o.canEdit ? [{ href: "#save-quote", text: "Go to the lines", ghost: true }] : [],
     };
   }
   if (q!.status === "ready_to_send") {

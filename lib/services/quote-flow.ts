@@ -225,7 +225,16 @@ export function parsePick(f: Record<string, unknown>): Record<string, unknown> {
 }
 
 /** The customer's request and each complaint as separate entries, for the "For customer request" column. */
+/** A short title for an enquiry from its complaints: the first two, at most 120 characters. */
+export function summaryOf(complaints: string) {
+  const parts = complaints.split(/\.\s+|[\n;]+/).map((x) => x.trim().replace(/\.$/, "")).filter(Boolean);
+  const t = parts.slice(0, 2).join(", ") + (parts.length > 2 ? ` +${parts.length - 2} more` : "");
+  return t.length > 120 ? `${t.slice(0, 117)}...` : t;
+}
+
 export function requestsOf(asked?: string | null, complaints?: string | null) {
+  // An enquiry made from complaints alone has its title taken from them: list the complaints, not the title too.
+  if (asked && complaints && asked === summaryOf(complaints)) asked = null;
   const out = [asked ?? "", ...(complaints ?? "").split(/\.\s+|[\n;,]+/)].map((x) => x.trim().replace(/\.$/, "")).filter(Boolean);
   return [...new Set(out)].slice(0, 30);
 }

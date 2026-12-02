@@ -210,3 +210,11 @@ test("a complaint fills in its standard work: the service and parts set up for i
   assert.equal(job.checked_in_at, null);
   assert.equal((await adminQuery("SELECT count(*)::int n FROM job_line WHERE job_card_id = $1 AND NOT removed", [job.id]))[0].n, ls.length);
 });
+
+test("an enquiry needs the customer's complaints, not a separate 'service asked about'; its title is taken from them", async () => {
+  const priya = await ctxFor("priya", "YAS");
+  await fails(createEnquiry(priya, { follow_up_at: "2026-12-05T10:00", customer_id: cust, vehicle_id: veh, source: "walk_in" }), /complaint/);
+  const e = await createEnquiry(priya, { follow_up_at: "2026-12-05T10:00", customer_id: cust, vehicle_id: veh, source: "walk_in", complaints: "Oil change due. Car pulling to one side. Bad smell from the A/C" });
+  const row = (await adminQuery("SELECT service_asked FROM enquiry WHERE id = $1", [e.id]))[0];
+  assert.equal(row.service_asked, "Oil change due, Car pulling to one side +1 more");
+});

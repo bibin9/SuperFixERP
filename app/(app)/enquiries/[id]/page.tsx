@@ -22,7 +22,7 @@ import { quoteStep } from "@/lib/next-step";
 import { Popup } from "@/components/Popup";
 import { withTx } from "@/lib/db";
 import { QuickAdd } from "@/components/QuickAdd";
-import { quickSpec } from "@/lib/services/quick-add";
+import { quickSpec, canQuickAdd } from "@/lib/services/quick-add";
 
 const STATUS_WORD: Record<string, string> = { approved: "waiting to start", awaiting_parts: "waiting for parts", in_progress: "work in progress", quality_check: "in quality check", ready: "ready" };
 // The enquiry ends when the quotation is created (UAT walkthrough, 2 Dec); the quotation screen takes it from there.
@@ -123,7 +123,7 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
                 <div className="field"><label>Fuel (0 to 8)</label><input name="fuel_level" type="number" min={0} max={8} defaultValue={e.fuel_level ?? ""} /></div>
               </div>
               <div className="row">
-                <div className="field"><label>Customer complaints</label><ComplaintPicker list={complaints} defaultValue={e.complaints ?? ""} /></div>
+                <div className="field"><label>Customer complaints</label><ComplaintPicker list={complaints} defaultValue={e.complaints ?? ""} canAdd={canQuickAdd(ctx, "complaints")} /></div>
                 <div className="field"><label>Valuables</label><textarea name="valuables" defaultValue={e.valuables ?? ""} /></div>
               </div>
               <button className="btn green">Save</button>

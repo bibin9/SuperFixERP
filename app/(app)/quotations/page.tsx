@@ -1,6 +1,7 @@
 import { OlderRows } from "@/components/OlderRows";
 import { offsetOf } from "@/lib/paging";
 import { requireCtx } from "@/lib/session";
+import { can } from "@/lib/access";
 import { listQuotations, quotationCounts, QUOTE_TABS } from "@/lib/services/quote-flow";
 import { Flash, Link, Money, PageHead, Status, custName, Plate } from "@/components/ui";
 import { ListToolbar } from "@/components/ListToolbar";
@@ -12,7 +13,9 @@ export default async function Quotations({ searchParams }: { searchParams: Promi
   const [rows, counts] = await Promise.all([listQuotations(ctx, sp.status ?? "", sp.q ?? "", offsetOf(sp)), quotationCounts(ctx)]);
   return (
     <>
-      <PageHead title="Quotations" sub="Each enquiry's quotation, from draft to job card. Ready to send means saved but not yet sent to the customer." />
+      <PageHead title="Quotations" sub="Each enquiry's quotation, from draft to job card. Ready to send means saved but not yet sent to the customer.">
+        {can(ctx, "customers", "create") && can(ctx, "jobs", "edit") && <Link className="btn green" href="/enquiries/new?quote=1">New quotation</Link>}
+      </PageHead>
       <Flash sp={sp} />
       <ListToolbar base="/quotations" sp={sp} placeholder="Search quotation no., enquiry no., customer, mobile or plate" shown={rows.length} total={counts[sp.status ?? ""] ?? 0}
         chips={QUOTE_TABS.map(([s, label]) => [s, label, counts[s] ?? 0])} />
@@ -34,7 +37,7 @@ export default async function Quotations({ searchParams }: { searchParams: Promi
                 : <Link className="btn sm ghost" href={`/quotations/${r.id}`}>{r.next}</Link>}</td>
             </tr>
           ))}
-          {!rows.length && <tr><td colSpan={8} className="muted">No quotations. A quotation starts from an enquiry: open it and press Create quotation.</td></tr>}</tbody>
+          {!rows.length && <tr><td colSpan={8} className="muted">No quotations. Press New quotation, or open an enquiry and press Create quotation.</td></tr>}</tbody>
         </table>
       </div>
       <OlderRows rows={rows} base="/quotations" sp={sp} />
