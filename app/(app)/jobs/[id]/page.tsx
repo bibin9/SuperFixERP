@@ -57,10 +57,15 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const manual = nextStatuses(job.status).filter((s) => !["approved", "ready", "delivered", "invoiced", "cancelled", "closed"].includes(s));
   const delayReasons = m.lookups.filter((l) => l.list === "delay_reason");
   // Approved labour lines nobody is assigned to yet: assigning them is the first step on a new job.
-  const unassignedIds: string[] = ["approved", "awaiting_parts"].includes(job.status) ? await withTx(ctx, async (c) => (await c.query(
+  // Approved work nobody is assigned to: before the start, or extra work the customer approved on a running job.
+  const unassignedIds: string[] = ["approved", "awaiting_parts", "in_progress", "quality_check"].includes(job.status) ? await withTx(ctx, async (c) => (await c.query(
     `SELECT l.id FROM job_line l WHERE l.job_card_id = $1 AND NOT l.removed AND l.approval_status = 'approved' AND l.line_type IN ('labour','outside')
         AND l.technician_id IS NULL AND NOT EXISTS (SELECT 1 FROM job_assignment a WHERE a.job_line_id = l.id) ORDER BY l.line_no`, [id])).rows.map((r) => r.id)) : [];
   const unassigned = unassignedIds.length;
+  // "Found extra work" reports from technicians that nobody has quoted or turned down yet.
+  const reports: { id: string; description: string; reported_name: string }[] = await withTx(ctx, async (c) => (await c.query(
+    `SELECT x.id, x.description, u.full_name reported_name FROM extra_work_report x LEFT JOIN app_user u ON u.id = x.reported_by
+      WHERE x.job_card_id = $1 AND x.status = 'open' ORDER BY x.reported_at`, [id])).rows);
   const quick = { items: await quickSpec(ctx, "items"), services: await quickSpec(ctx, "services") };
   const canAssignTech = can(ctx, "workshop", "edit", b) || canEdit;
   // Other finished job cards of the same customer at this branch: they can go on one combined invoice.
@@ -117,6 +122,23 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           primaryTo = "in_progress";
           if (floorOnly) who = "Technicians: tap Clock in on My jobs when you begin. The job moves to In progress by itself.";
           else if (!canEdit) who = "The service advisor or the foreman starts the job.";
+        } else if (["in_progress", "quality_check"].includes(job.status) && reports.length && !qstep && open) {
+          // A technician found more work: the advisor adds it so it can be quoted (UAT, 2 Dec: it was not in Next step at all).
+          const found = reports.map((r) => `${r.description}${r.reported_name ? ` (${r.reported_name})` : ""}`).join(", ");
+          title = "Quote the extra work the technician found";
+          hint = `Found: ${found}. Add it as labour or a part so it goes on a new quotation for the customer, or mark it Not needed under Extra work found.`;
+          if (canEdit) primary = <StepLinks links={[{ href: "#add-labour", text: "Add labour for it" }, { href: "#add-part", text: "Add a part for it", ghost: true }, { href: "#extra", text: "Not needed", ghost: true }]} />;
+          else who = "The service advisor does this step.";
+          at = job.status === "in_progress" ? "Work" : "Quality check";
+        } else if (["in_progress", "quality_check"].includes(job.status) && unassigned > 0 && !qstep) {
+          // Extra work the customer approved has nobody on it, so no technician sees it on My jobs.
+          const names = lines.filter((l) => unassignedIds.includes(l.id)).map((l) => l.description).join(", ");
+          title = "Assign the extra work";
+          hint = `The customer approved ${names}, but no technician is assigned, so it is not on anyone's My jobs yet. Choose who does it.`
+            + (job.status === "quality_check" ? " Then move the job back to In progress under More so the work can be done." : "");
+          if (canAssignTech) primary = <a className="btn green" href={`#assign-${unassignedIds[0]}`}>Assign technicians</a>;
+          else who = "The foreman or the service advisor assigns technicians.";
+          at = job.status === "in_progress" ? "Work" : "Quality check";
         } else if (qstep) {
           // Extra work waiting on its quotation stops quality check and invoicing, so it comes first.
           title = qstep.title; hint = qstep.hint; primary = qstep.links.length ? <StepLinks links={qstep.links} /> : null;
@@ -293,7 +315,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
       </details>
 
       <WorkLines quick={quick} owner={{ kind: "job", id }} back={back} lines={lines} m={m} canEdit={canEdit} canSeePrices={canSeePrices} canIssue={canIssue} canWithdraw={can(ctx, "jobs", "cancel", b) && !["closed", "cancelled"].includes(job.status)} billedIds={invoicedLineIds}
-        discountEdit={discountEdit} priceEdit={fieldLevel(ctx, "selling_price", b) === "edit"} open={open} />
+        discountEdit={discountEdit} priceEdit={fieldLevel(ctx, "selling_price", b) === "edit"} open={open} reports={reports} />
       <div id="parts"><WorkshopPanel ctx={ctx} job={job} lines={lines} m={m} back={back} quick={quick} canAddUsers={can(ctx, "admin", "edit")} /></div>
       <QuotationPanel enquiryId={job.enquiry_id} back={back} origin={origin} quotations={quotations} quotationLines={quotationLines} lines={lines}
         canEdit={canEdit && open} canAnswer={canEdit && !["closed", "cancelled"].includes(job.status)} canSeePrices={canSeePrices} discountEdit={discountEdit} open={open} isJob />

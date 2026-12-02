@@ -5,7 +5,7 @@ import { audit } from "./audit";
 import { optStr, required } from "../validate";
 import { D, parseDec } from "../money";
 import crypto from "node:crypto";
-import { addLineIn, formPayload, Owner } from "./jobs";
+import { addLineIn, formPayload, Owner, quoteReportIn } from "./jobs";
 import { claimRequest, finishRequest } from "./requests";
 
 /** Service bundles (QT-05): a named set of labour and parts added to a quotation in one tap. */
@@ -51,13 +51,14 @@ export async function addBundle(ctx: Ctx, owner: Owner, bundleId: string, f: Rec
     }
     // The lines remember the bundle they came from, so the whole bundle can be removed in one go.
     const tag = { id: bundleId, group: crypto.randomUUID() };
-    let below = false;
+    let below = false, first = "";
     for (const l of lines) {
       const r = l.service_id
         ? await addLineIn(c, ctx, owner, { line_type: "labour", service_id: l.service_id, qty: D(l.qty).mul(l.standard_hours ?? 0).gt(0) ? D(l.qty).mul(l.standard_hours).toFixed(3) : "", technician_id: f.technician_id }, false, tag)
         : await addLineIn(c, ctx, owner, { line_type: "part", item_id: l.item_id, qty: D(l.qty).toString() }, false, tag);
-      below ||= r.belowMargin;
+      below ||= r.belowMargin; first ||= r.id;
     }
+    await quoteReportIn(c, ctx, owner, f.report_id, first, b.rows[0].name_en);
     const out = { name: b.rows[0].name_en as string, count: lines.length, belowMargin: below };
     return f.request_key ? finishRequest(c, f.request_key, out) : out;
   });

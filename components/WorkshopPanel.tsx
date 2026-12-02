@@ -84,7 +84,7 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: {
             {x.status !== "open" && <div className="muted">{x.handled_name}, {dt(x.handled_at)}{x.handled_note ? `: ${x.handled_note}` : ""}</div>}
             {x.status === "open" && can(ctx, "jobs", "edit", b) && (
               <div className="row" style={{ marginTop: 4, alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                <a className="btn sm shrink" href="#lines">Add it under Job lines</a>
+                {!["ready", "delivered", "invoiced", "closed", "cancelled"].includes(job.status) && <><a className="btn sm shrink" href="#add-labour">Add labour for it</a><a className="btn ghost sm shrink" href="#add-part">Add a part for it</a></>}
                 <form action={closeExtraWorkAction} className="shrink"><input type="hidden" name="report_id" value={x.id} /><input type="hidden" name="status" value="quoted" /><input type="hidden" name="$back" value={`${back}#extra`} />
                   <button className="btn ghost sm">Mark as quoted</button></form>
                 <form action={closeExtraWorkAction} className="row shrink" style={{ gap: 4 }}><input type="hidden" name="report_id" value={x.id} /><input type="hidden" name="status" value="dismissed" /><input type="hidden" name="$back" value={`${back}#extra`} />

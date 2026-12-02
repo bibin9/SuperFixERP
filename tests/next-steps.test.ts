@@ -7,7 +7,7 @@ import { resetTestDb, adminQuery, id } from "./helpers";
 import { closePool } from "../lib/db";
 import { ctxFor } from "../lib/ctx-helper";
 import { AppError } from "../lib/errors";
-import { addEnquiryLine, changeStatus } from "../lib/services/jobs";
+import { addEnquiryLine, addJobLine, changeStatus } from "../lib/services/jobs";
 import { createEnquiry, createJobCard } from "../lib/services/enquiries";
 import { saveQuotation, sendQuotation, recordDecisionsByStaff } from "../lib/services/quotations";
 import * as ws from "../lib/services/workshop";
@@ -94,4 +94,26 @@ test("Next step follows the quotation: quote, manager, change, send, wait", () =
   const ro = quoteStep({ ...base, canEdit: false, q: { status: "ready_to_send", doc_no: "Q-4" }, quoteLines: ql("pending") })!;
   assert.equal(ro.links.length, 0);
   assert.match(ro.hint, /service advisor/);
+});
+
+test("extra work found: the line added for the technician's report closes it as quoted", async () => {
+  const priya = await ctxFor("priya", "YAS"), khalid = await ctxFor("khalid", "YAS"), ramesh = await ctxFor("ramesh", "YAS");
+  const e = await createEnquiry(priya, { follow_up_at: "2026-12-01T10:00", customer_id: cust, vehicle_id: veh, service_asked: "diag", source: "walk_in" });
+  await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: svc });
+  const qt = await saveQuotation(priya, e.id, {});
+  await recordDecisionsByStaff(priya, qt.id, await all(qt.id), "in_person", null);
+  const job = await createJobCard(priya, e.id, { odometer_in: "500000" });
+  const line = (await adminQuery("SELECT id FROM job_line WHERE job_card_id = $1", [job.id]))[0].id;
+  await ws.setAssignments(khalid, line, [ramesh.userId]);
+  await ws.clock(ramesh, line, "clock_in");
+  const rep = await ws.reportExtraWork(ramesh, job.id, { description: "Front brake discs worn", line_id: line });
+  // An unknown report is refused, and nothing is added.
+  await assert.rejects(addJobLine(priya, job.id, { line_type: "labour", service_id: svc, report_id: "00000000-0000-0000-0000-000000000000" }), /not on this job/);
+  await addJobLine(priya, job.id, { line_type: "labour", service_id: svc, report_id: rep });
+  const x = (await adminQuery("SELECT status, handled_note FROM extra_work_report WHERE id = $1", [rep]))[0];
+  assert.equal(x.status, "quoted");
+  assert.match(x.handled_note, /^Added under Job lines: /);
+  // Adding more for the same report later does not fail.
+  await addJobLine(priya, job.id, { line_type: "labour", service_id: svc, report_id: rep });
+  assert.equal(Number((await adminQuery("SELECT count(*) n FROM job_line WHERE job_card_id = $1 AND NOT removed", [job.id]))[0].n), 3);
 });
