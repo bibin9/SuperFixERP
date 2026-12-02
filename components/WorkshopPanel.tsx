@@ -9,7 +9,7 @@ import { assignAction, correctClockAction, partRequestAction, qcAction, deliverA
 import { ExtraWorkButton } from "@/components/ExtraWorkButton";
 import { SignaturePad } from "@/components/SignaturePad";
 import { ConfirmButton } from "@/components/ConfirmButton";
-import { Status, dt, label } from "@/components/ui";
+import { Status, dt, label, custName } from "@/components/ui";
 import { Popup } from "@/components/Popup";
 import type { QuickSpec } from "@/lib/services/quick-add";
 import type { TechnicianGap } from "@/lib/services/technicians";
@@ -150,7 +150,7 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: {
               <div>{w.deliveryList.map((i) => <label key={i.code} className="check"><input type="checkbox" name={`chk_${i.code}`} required /> {i.name_en}</label>)}
                 <div className="field"><label>Old parts</label><select name="old_parts" required defaultValue=""><option value="" disabled>Choose</option><option value="returned">Returned to the customer</option><option value="disposed">Disposed</option><option value="none">No old parts</option></select></div>
                 <div className="field"><label>Odometer out (km)</label><input name="odometer_out" inputMode="numeric" required defaultValue={job.odometer_in ?? ""} /></div>
-                <div className="field"><label>Received by</label><input name="received_by_name" required list={w.drivers.length ? "approved-drivers" : undefined} />
+                <div className="field"><label>Received by</label><input name="received_by_name" required defaultValue={job.customer_type ? custName(job) : ""} list={w.drivers.length ? "approved-drivers" : undefined} />
                   {w.drivers.length > 0 && <><datalist id="approved-drivers">{w.drivers.map((d) => <option key={d.name} value={d.name}>{d.mobile ?? ""}</option>)}</datalist>
                     <div className="small muted">Approved drivers: {w.drivers.map((d) => d.name).join(", ")}</div></>}</div></div>
               <div><label className="small">Customer signature</label><SignaturePad /></div>
@@ -174,7 +174,9 @@ export async function jobTechCells({ ctx, job, lines, m, back, canAddUsers }: { 
   const canAssign = active && (w.canSupervise || can(ctx, "jobs", "edit", job.branch_id));
   const gaps = (m.techGaps ?? []).filter((g) => !m.technicians.length || !g.foreman);
   const assigned = (lineId: string) => w.assignments.filter((a) => a.job_line_id === lineId);
-  const partsMissing = ["approved", "awaiting_parts"].includes(job.status)
+  // The technician is chosen once the job card is saved (the car is checked in) and its approved parts are issued (UAT, 2 Dec).
+  const saved = !!job.checked_in_at;
+  const partsMissing = active
     ? lines.filter((l) => !l.removed && l.approval_status === "approved" && l.item_id && l.item_type !== "service" && Number(l.issued_qty ?? 0) < Number(l.qty)) : [];
   const out: Record<string, React.ReactNode> = {};
   for (const l of lines.filter((x) => (x.line_type === "labour" || x.line_type === "outside") && x.approval_status === "approved")) {
@@ -189,7 +191,9 @@ export async function jobTechCells({ ctx, job, lines, m, back, canAddUsers }: { 
           : <span className="pill grey">Not clocked in yet</span>}</div>)
           : l.technician_name ? <div>{l.technician_name}</div> : null}
         {(has || mins > 0) && <div><span className={`pill ${lineColour(mins, l.standard_hours, w.amber)}`}>{minutesText(mins)}</span> <span className="muted">/ {l.standard_hours ? `${Number(l.standard_hours)} h` : "—"}</span></div>}
-        {canAssign && (partsMissing.length > 0 && !has
+        {canAssign && (!saved && !has
+          ? <span className="muted">After the job card is saved</span>
+          : partsMissing.length > 0 && !has
           ? <span className="muted">After the parts are issued: {partsMissing.map((x) => x.description).join(", ")}</span>
           : <Popup id={`assign-${l.id}`} title={`Technicians: ${l.description}`} label={has ? "Change" : "Choose technician"} className={has ? "linkbtn" : "btn sm"}>
             <form action={assignAction}>

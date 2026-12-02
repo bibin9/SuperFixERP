@@ -1,3 +1,5 @@
+import { AutoAddPick } from "./AutoAddPick";
+import { SaveSwitch } from "./SaveSwitch";
 import { ScanBox } from "@/components/ScanBox";
 import { addBundleAction, removeBundleAction, removeLineAction, saveQuotationAction, sendQuotationAction, staffDecisionAction, issueAction, returnToStoreAction, withdrawLineAction } from "@/app/actions";
 import { serialAction } from "@/app/actions-ops";
@@ -6,7 +8,6 @@ import type { LineSourcing } from "@/lib/services/part-sourcing";
 import { Link, Money, Status } from "./ui";
 import { D } from "@/lib/money";
 import { Popup } from "./Popup";
-import { QuickAdd } from "./QuickAdd";
 import type { QuickSpec } from "@/lib/services/quick-add";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -118,10 +119,8 @@ export function WorkLines(p: {
                 <optgroup label="Parts and service items">{p.m.items.map((i) => <option key={i.id} value={`item:${i.id}`} data-codes={i.codes}>{i.part_no} · {i.description}{i.item_type === "service" ? " (service)" : ""}{p.canSeePrices ? ` · AED ${i.list_price}` : ""}</option>)}</optgroup>
                 <optgroup label="Other"><option value="outside">Outside work (type the description)</option></optgroup>
               </select>
-              {p.quick?.services && <QuickAdd spec={p.quick.services} target="pick" prefix="svc:" label="+ Service" />}
-              {p.quick?.items && <QuickAdd spec={p.quick.items} target="pick" prefix="item:" label="+ Part" />}
-              <button form="new-line-form" className="btn green sm shrink">Add</button></div>
-              <input form="new-line-form" name="description" placeholder="Description (needed for outside work)" aria-label="Description" style={{ marginTop: 4 }} />
+              <AutoAddPick form="new-line-form" /></div>
+              <input form="new-line-form" name="description" placeholder="Description (for outside work)" aria-label="Description" style={{ marginTop: 4 }} />
               <ScanBox select="pick" label="Scan a part barcode" /></td>
             <td><input form="new-line-form" name="for_request" list={`req-${p.owner.id}`} placeholder="Which request it answers" aria-label="For which customer request" style={{ minWidth: 120 }} /></td>
             <td className="num"><input form="new-line-form" name="qty" placeholder="1 or std h" inputMode="decimal" aria-label="Quantity or hours" style={{ width: 70, minWidth: 60 }} /></td>
@@ -281,21 +280,32 @@ export function needsSave(canEdit: boolean, open: boolean, lines: Row[]) {
  * Save quotation (or the next revision), under the line items it saves (UAT, 2 Dec: at the top it confused users).
  * An empty draft made by Create quotation is saved as that quotation, not as a new revision.
  */
-export function SaveQuoteForm(p: { enquiryId: string; back: string; discountEdit: boolean; isJob: boolean; q?: Row | null }) {
+export function SaveQuoteForm(p: { enquiryId: string; back: string; discountEdit: boolean; isJob: boolean; q?: Row | null; next?: React.ReactNode; saved?: boolean }) {
   // One Save (UAT, 2 Dec): when the last quotation was already sent or answered, saving makes the next revision by
-  // itself; there is no separate "Save new revision" button.
+  // itself; there is no separate "Save new revision" button. Once saved, the same spot shows the next step.
   const label = p.isJob && p.q && p.q.status !== "draft" ? "Save and quote the extra work" : "Save quotation";
   const revises = !!p.q && p.q.status !== "draft";
+  const note = <>{revises ? `${p.q!.doc_no} was already sent, so saving makes the next revision. ` : ""}Check every line above first. A discount above your limit, or a price below the minimum margin, goes to the branch manager before it can be sent.
+    {p.isJob ? " Parts for extra work are committed when the customer approves it." : " Parts are committed when the job card is created from the approved quotation."}</>;
   return (
     <form action={saveQuotationAction} className="savebar" id="save-quote">
       <input type="hidden" name="enquiry_id" value={p.enquiryId} /><input type="hidden" name="$back" value={p.back} />
-      <div className="row" style={{ alignItems: "flex-end" }}>
+      <div className="row" style={{ alignItems: "flex-end", flexWrap: "wrap" }}>
         {p.discountEdit && <div className="field"><label>Overall discount (AED)</label><input name="doc_discount" placeholder="0.00" inputMode="decimal" /></div>}
         <div className="field"><label>Valid for (days)</label><input name="valid_days" placeholder="from settings" inputMode="numeric" /></div>
-        <div className="shrink"><button className="btn green">{label}</button></div>
+        <SaveSwitch form="save-quote" saved={!!p.next && !!p.saved} save={<button className="btn green">{label}</button>} next={p.next} saveNote={note}
+          nextNote={p.q ? `${p.q.doc_no} is saved. Change a line above and this button turns back into Save.` : undefined} />
       </div>
-      <p className="small muted" style={{ margin: "6px 0 0" }}>{revises ? `${p.q!.doc_no} was already sent, so saving makes the next revision. ` : ""}Check every line above first. A discount above your limit, or a price below the minimum margin, goes to the branch manager before it can be sent.
-        {p.isJob ? " Parts for extra work are committed when the customer approves it." : " Parts are committed when the job card is created from the approved quotation."}</p>
     </form>
   );
+}
+
+/** True when the saved quotation still matches every line waiting for an answer (nothing changed since the save). */
+export function quoteIsCurrent(lines: Row[], quoteLines: Row[]) {
+  const pending = lines.filter((l) => l.approval_status === "pending" && !l.removed);
+  if (!pending.length) return false;
+  return pending.every((l) => {
+    const ql = quoteLines.find((x) => x.job_line_id === l.id);
+    return !!ql && Number(ql.qty) === Number(l.qty) && Number(ql.unit_price) === Number(l.unit_price) && Number(ql.line_discount ?? 0) === Number(l.discount_amount ?? 0);
+  });
 }

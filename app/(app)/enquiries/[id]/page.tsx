@@ -12,7 +12,6 @@ import { Flash, Link, Money, PageHead, Status, EnquiryStatus, custName, plate, d
 import { createQuotationAction } from "@/app/actions-quote";
 import { complaintList } from "@/lib/services/bundles";
 import { ComplaintPicker } from "@/components/ComplaintPicker";
-import { ConfirmButton } from "@/components/ConfirmButton";
 import { ManualMessage } from "@/components/ManualMessage";
 import { BookingCard } from "@/components/BookingCard";
 import { RunForm, RunsTable } from "@/components/RunsPanel";
@@ -21,6 +20,7 @@ import { bookingOptions } from "@/lib/services/bookings";
 import { runOptions, runsFor, canEditRuns } from "@/lib/services/runs";
 import { quoteStep } from "@/lib/next-step";
 import { Popup } from "@/components/Popup";
+import { CancelDoc } from "@/components/CancelDoc";
 import { withTx } from "@/lib/db";
 import { QuickAdd } from "@/components/QuickAdd";
 import { quickSpec, canQuickAdd } from "@/lib/services/quick-add";
@@ -66,6 +66,9 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
         <EnquiryStatus s={e.status} />
         {e.vehicle_id && <Link className="btn ghost sm" href={`/vehicles/${e.vehicle_id}`}>Vehicle page</Link>}
         {e.converted_job_id && <Link className="btn" href={`/jobs/${e.converted_job_id}`}>Open job card {e.job_no}</Link>}
+        {open && canEditEnq && <CancelDoc id="cancel-enquiry" label="Cancel enquiry" title={`Cancel enquiry ${e.doc_no}`} action={lostEnquiryAction}
+          fields={{ id, $back: back }} reasons={lost} button="Cancel the enquiry" confirm="Cancel this enquiry? Its open quotation is withdrawn."
+          note={q && q.status !== "draft" ? `The quotation ${q.doc_no} is withdrawn with it. The enquiry stays on record as cancelled.` : "Nothing was sent to the customer yet, so this simply discards it. It stays on record as cancelled."} />}
       </PageHead>
       <Flash sp={sp} />
       {openJobs.length > 0 && <div className="flash warn">This car is already in the workshop on job card {openJobs.map((j, i) => <span key={j.id}>{i ? ", " : ""}<Link href={`/jobs/${j.id}`}>{j.doc_no}</Link> ({STATUS_WORD[j.status] ?? j.status})</span>)}. If the customer wants more work on it, open that job card and add it there as extra work instead of making a second job card.</div>}
@@ -76,7 +79,7 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
         const step = quoteStep({ q, quoteLines: quotationLines, pending, approvals, canEdit: canQuote, canApprove: canAnywhere(ctx, "approvals", "view"), isJob: false, canSave: true });
         const go = (href: string, text: string) => <Link className="btn green" href={href}>{text}</Link>;
         let title = "", hint = "", action: React.ReactNode = null, who = "";
-        if (e.status === "lost") { title = "This enquiry is closed"; hint = `Lost: ${e.lost_reason ?? ""}`; }
+        if (e.status === "lost") { title = "This enquiry was cancelled"; hint = `Reason: ${e.lost_reason ?? ""}`; }
         else if (e.status === "converted") { title = "Job card created"; hint = "The work continues on the job card."; action = go(`/jobs/${e.converted_job_id}`, `Open job card ${e.job_no}`); }
         else if (!e.customer_id || !e.vehicle_id) { title = "Pick the customer and the car"; hint = "Needed before any work can be quoted."; action = canEditEnq ? <a className="btn green" href="#details-form">Fill in customer and car</a> : null; }
         else if (!q) {
@@ -94,7 +97,7 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
         return (
           <>
           <div className="card nextstep">
-            <div className="steps" aria-label="Enquiry stages">{STEPS.map(([n], i) => <span key={n} className={e.status === "lost" ? "" : i < stepAt ? "done" : i === stepAt ? "on" : ""}>{i < stepAt && e.status !== "lost" ? "✓ " : ""}{n}</span>)}{e.status === "lost" && <span className="on">Lost</span>}</div>
+            <div className="steps" aria-label="Enquiry stages">{STEPS.map(([n], i) => <span key={n} className={e.status === "lost" ? "" : i < stepAt ? "done" : i === stepAt ? "on" : ""}>{i < stepAt && e.status !== "lost" ? "✓ " : ""}{n}</span>)}{e.status === "lost" && <span className="on">Cancelled</span>}</div>
             <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2>{hint && <div className="small muted">{hint}</div>}{who && <div className="small"><b>Who does this:</b> {who}</div>}</div>
           </div>
           {/* The button for the next step is at the bottom of the page (UAT, 2 Dec). */}
@@ -104,12 +107,6 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
               <div className="shrink">{action}</div>
             </div>
 
-            {open && canEditEnq && <div className="popbtns"><Popup id="mark-lost" title="Mark the enquiry as lost" label="Customer not going ahead? Mark as lost" className="btn ghost sm">
-              <form action={lostEnquiryAction}><input type="hidden" name="id" value={id} /><input type="hidden" name="$back" value={back} />
-                <p className="small muted">The open quotation is withdrawn. The enquiry stays on record.</p>
-                <div className="field"><label>Why it was lost</label><select name="reason" data-add="list:lost_reason" required>{lost.map((l) => <option key={l.code} value={l.name_en}>{l.name_en}</option>)}</select></div>
-                <ConfirmButton className="btn red" message="Mark this enquiry as lost? Its open quotation is withdrawn.">Mark lost</ConfirmButton></form>
-            </Popup></div>}
           </div>
           </>
         );

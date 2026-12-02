@@ -1,5 +1,5 @@
 import { NameSelect } from "@/components/CarFields";
-import { AutoUploadFile } from "@/components/AutoSubmit";
+import { PhotoUpload } from "@/components/PhotoUpload";
 import { RecordHistory } from "@/components/RecordHistory";
 import { RunForm, RunsTable } from "@/components/RunsPanel";
 import { runOptions, runsFor, canEditRuns } from "@/lib/services/runs";
@@ -12,22 +12,23 @@ import { can, canAnywhere, fieldLevel } from "@/lib/access";
 import { quoteStep } from "@/lib/next-step";
 import { StepLinks } from "@/components/StepLinks";
 import { jobRelease } from "@/lib/services/billing";
-import { statusAction, whatsappAction, newTimeAction, checkinAction, checkinPhotoAction } from "@/app/actions";
+import { statusAction, whatsappAction, newTimeAction, checkinAction } from "@/app/actions";
 import { checkinPhotos } from "@/lib/services/jobs";
 import { askFeedbackAction } from "@/app/actions-front";
 import { CarDamage } from "@/components/CarDamage";
 import { SignaturePad } from "@/components/SignaturePad";
 import { PHOTO_LABELS } from "@/lib/checkin";
-import { WorkLines, QuotationPanel, SaveQuoteForm, needsSave } from "@/components/WorkPanel";
+import { WorkLines, QuotationPanel, SaveQuoteForm, needsSave, quoteIsCurrent } from "@/components/WorkPanel";
 import { listBundles, rankForVehicle } from "@/lib/services/bundles";
 import { ManualMessage } from "@/components/ManualMessage";
 import { messagesFor } from "@/lib/services/messaging";
-import { ConfirmButton } from "@/components/ConfirmButton";
 import { WorkshopPanel, jobTechCells } from "@/components/WorkshopPanel";
 import { Flash, Link, Money, PageHead, Status, custName, plate, dt, label } from "@/components/ui";
 import { D } from "@/lib/money";
 import { withTx } from "@/lib/db";
 import { Popup } from "@/components/Popup";
+import { CancelDoc } from "@/components/CancelDoc";
+import { SaveSwitch } from "@/components/SaveSwitch";
 import { quickSpec } from "@/lib/services/quick-add";
 import { requestsOf } from "@/lib/services/quote-flow";
 import { technicianGaps, techniciansAt } from "@/lib/services/technicians";
@@ -93,6 +94,10 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const runEdit = canEditRuns(ctx, job.branch_id);
   const runsClosed = ["invoiced", "closed", "cancelled"].includes(job.status);
   const runDrivers = runEdit && !runsClosed ? (await runOptions(ctx, job.branch_id)).drivers : [];
+  // Extra work on a running job: its Send / Record answer buttons sit in the Save spot under the lines (UAT, 2 Dec).
+  const extraStep = ["in_progress", "quality_check", "ready"].includes(job.status)
+    ? quoteStep({ q: quotations[0], quoteLines: quotationLines, pending: lines.filter((l) => !l.removed && l.approval_status === "pending") as { id: string; description: string }[], approvals, canEdit, canApprove: canAnywhere(ctx, "approvals", "view"), isJob: true, canSave: open })
+    : null;
   return (
     <>
       <PageHead title={`Job card ${job.doc_no}`} sub={`${plate(job)} · ${job.make} ${job.model} ${job.model_year ?? ""} · ${custName(job)} · ${job.mobile} · ${job.branch_name}`}>
@@ -102,6 +107,10 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         {runEdit && !runsClosed && <Popup id="schedule-run" wide title="Schedule a pickup, drop-off or recovery" label="Pickup / drop-off" className="btn ghost sm">
           <RunForm back={`/jobs/${id}#runs`} drivers={runDrivers} jobId={id} canCharge={canSeePrices} defaults={{ type: "drop_off", from: job.branch_name ?? "" }}
             chargeTarget={["approved", "awaiting_parts", "in_progress", "quality_check"].includes(job.status) ? "job" : null} /></Popup>}
+        {can(ctx, "jobs", "cancel", b) && nextStatuses(job.status).includes("cancelled") && <CancelDoc id="cancel-job" label="Cancel job card" title={`Cancel job card ${job.doc_no}`} action={statusAction}
+          fields={{ job_id: id, to: "cancelled" }} reasons={m.lookups.filter((l: { list: string }) => l.list === "lost_reason")} button="Cancel the job card"
+          confirm="Cancel this job card? Reserved parts go back to stock."
+          note="Reserved parts go back to stock, open part requests and extra-work reports are closed, and anyone clocked in is clocked out. The job card stays on record as cancelled. It cannot be cancelled once parts were issued, a part was bought for it, a deposit was taken or it was invoiced." />}
       </PageHead>
       <Flash sp={sp} />
       <ManualMessage ctx={ctx} id={sp.msg} back={`${back}?msg=${sp.msg ?? ""}`} />
@@ -141,7 +150,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           // The job card can be made before the car arrives (UAT, 2 Dec); work starts only after check-in.
           title = "Draft: complete the job card when the car arrives";
           hint = `Customer, car, complaints and the approved work are already filled in from the quotation. When the car is here, enter the odometer, fuel and any missing vehicle details, mark the damage, take the photos and press Save job card. Nobody can clock in before that.${toFind.length ? ` Meanwhile, find the parts that are not in stock: ${toFind.map((l) => l.description).join(", ")}.` : ""}`;
-          if (canEdit) primary = <>{<a className="btn green" href="#checkin-form">Complete the job card</a>}{toFind.length > 0 && <> <a className="btn ghost" href={`#source-${toFind[0].id}`}>Find the missing parts</a></>}</>;
+          if (canEdit && toFind.length > 0) primary = <a className="btn ghost" href={`#source-${toFind[0].id}`}>Find the missing parts</a>;
           else who = "A branch user checks the car in.";
         }
         else if ((job.status === "approved" || job.status === "awaiting_parts") && toFind.length > 0) {
@@ -195,7 +204,9 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           at = job.status === "in_progress" ? "Work" : "Quality check";
         } else if (qstep) {
           // Extra work waiting on its quotation stops quality check and invoicing, so it comes first.
-          title = qstep.title; hint = qstep.hint; primary = qstep.links.length ? <StepLinks links={qstep.links} /> : null;
+          title = qstep.title; hint = qstep.hint;
+          // The buttons themselves are in the one action spot under the job lines.
+          primary = qstep.links.length ? (needsSave(canEdit, open, lines) ? <a className="btn green" href="#save-quote">Go to the extra work</a> : <StepLinks links={qstep.links} />) : null;
           if (!qstep.links.length && !canEdit) who = "The service advisor does this step.";
           at = job.status === "in_progress" ? "Work" : job.status === "quality_check" ? "Quality check" : "";
         } else if (job.status === "in_progress") {
@@ -240,8 +251,15 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         } else if (!delivered) { title = "Hand the car over"; hint = "Fill in the delivery checklist below."; if (canEdit) primary = go("#delivery", "Open delivery"); else who = "The service advisor hands the car over."; }
         else { title = "Waiting to close"; hint = "The job closes by itself once every invoice is paid."; }
         const current = at ? steps.findIndex(([n]) => n === at) : steps.findIndex(([, done]) => !done);
-        const others = canEdit ? manual.filter((s) => s !== primaryTo) : [];
-        const canCancel = can(ctx, "jobs", "cancel", b) && nextStatuses(job.status).includes("cancelled");
+        const others = canEdit && !draft ? manual.filter((s) => s !== primaryTo) : [];
+        const canCheckin = canEdit && !["closed", "cancelled"].includes(job.status);
+        const nextBtn = <>{primaryTo && canEdit ? (
+                  <form action={statusAction} className="row" style={{ alignItems: "flex-end" }}>
+                    <input type="hidden" name="job_id" value={id} /><input type="hidden" name="version" value={job.version} />
+                    {late && !job.delay_reason && <div className="field"><label>Delay reason (job is late)</label><select name="delay_reason" required defaultValue=""><option value="" disabled>Choose a reason</option>{delayReasons.map((r) => <option key={r.code}>{r.name_en}</option>)}</select></div>}
+                    <button name="to" value={primaryTo} className="btn green shrink">{STATUS_LABEL[primaryTo] === "In progress" ? "Start work" : "Send to quality check"}</button>
+                  </form>
+                ) : primary}</>;
         return (
           <>
           {/* The stages and what comes next stay at the top; the button for it is at the bottom of the page (UAT, 2 Dec). */}
@@ -253,31 +271,19 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           <div className="card nextstep nextact" id="move">
             <div className="nextrow">
               <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2></div>
-              <div className="shrink">
-                {primaryTo && canEdit ? (
-                  <form action={statusAction} className="row" style={{ alignItems: "flex-end" }}>
-                    <input type="hidden" name="job_id" value={id} /><input type="hidden" name="version" value={job.version} />
-                    {late && !job.delay_reason && <div className="field"><label>Delay reason (job is late)</label><select name="delay_reason" required defaultValue=""><option value="" disabled>Choose a reason</option>{delayReasons.map((r) => <option key={r.code}>{r.name_en}</option>)}</select></div>}
-                    <button name="to" value={primaryTo} className="btn green shrink">{STATUS_LABEL[primaryTo] === "In progress" ? "Start work" : "Send to quality check"}</button>
-                  </form>
-                ) : primary}
-              </div>
+              {/* One action spot (UAT, 2 Dec): the check-in is saved from here, not from a button of its own. */}
+              {canCheckin ? <SaveSwitch form="checkin-form" saved={!draft}
+                save={<div className="row" style={{ gap: 8, flexWrap: "nowrap" }}>{draft && primary}<button form="checkin-form" className="btn green">Save job card</button></div>}
+                saveNote={draft ? "Saves the odometer, fuel, vehicle details, damage, photos and signature above." : "You changed the check-in above: save it first."}
+                next={nextBtn} /> : <div className="shrink">{nextBtn}</div>}
             </div>
-            {(others.length > 0 || canCancel) && (
-              <details className="more"><summary className="small">More: other moves{canCancel ? " or cancel" : ""}</summary>
+            {others.length > 0 && (
+              <details className="more"><summary className="small">More: other moves</summary>
                 {others.length > 0 && <form action={statusAction} className="row" style={{ marginTop: 8 }}>
                   <input type="hidden" name="job_id" value={id} /><input type="hidden" name="version" value={job.version} />
                   {late && !job.delay_reason && <div className="field"><label>Delay reason</label><select name="delay_reason" required defaultValue=""><option value="" disabled>Choose</option>{delayReasons.map((r) => <option key={r.code}>{r.name_en}</option>)}</select></div>}
                   {others.map((s) => <button key={s} name="to" value={s} className="btn ghost sm shrink">Move to {STATUS_LABEL[s]}</button>)}
                 </form>}
-                {canCancel && <div style={{ marginTop: 10 }}><Popup id="cancel-job" title="Cancel this job card" label="Cancel job" className="btn ghost sm red-text">
-                  <form action={statusAction}>
-                    <input type="hidden" name="job_id" value={id} /><input type="hidden" name="to" value="cancelled" />
-                    <p className="small muted">Committed parts are released back to stock. This cannot be undone.</p>
-                    <div className="field"><label>Reason for cancelling</label><input name="reason" required /></div>
-                    <ConfirmButton className="btn red" message="Cancel this job card? Committed parts are released.">Cancel the job</ConfirmButton>
-                  </form>
-                </Popup></div>}
               </details>
             )}
           </div>
@@ -367,7 +373,6 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                   <p className="small muted">Take them now; they are saved with the job card. More can be added later on the right.</p>
                   <div className="row">{["Front", "Rear", "Left side", "Right side"].map((l) => <div key={l} className="field"><label>{l}</label><input type="file" name={`photo_${l.replace(/ /g, "_")}`} accept="image/jpeg,image/png,image/webp,image/heic" capture="environment" /></div>)}</div>
                 </>}
-                <button className={job.checked_in_at ? "btn sm" : "btn green"} style={{ marginTop: 10 }}>{job.checked_in_at ? "Save check-in" : "Save job card"}</button>
               </form>
             ) : <CarDamage initial={job.damage_marks ?? []} readOnly />}
             {job.checkin_signature && <div className="sigshow"><div className="small muted">Signed by <b>{job.checkin_signed_name}</b> · {dt(job.checkin_signed_at)}</div>
@@ -380,18 +385,16 @@ export default async function JobPage({ params, searchParams }: { params: Promis
               {!photos.length && <p className="muted small">No photos yet.</p>}
             </div>
             {canEdit && !["closed", "cancelled"].includes(job.status) && (
-              <form action={checkinPhotoAction} className="row" style={{ marginTop: 10, alignItems: "flex-end" }}>
-                <input type="hidden" name="job_id" value={id} />
-                <div className="field"><label>What it shows</label><select name="label">{PHOTO_LABELS.map((l) => <option key={l}>{l}</option>)}</select></div>
-                <div className="field"><label>Add photos (they upload when chosen)</label><AutoUploadFile name="photo" multiple accept="image/jpeg,image/png,image/webp,image/heic" /></div>
-              </form>
+              <PhotoUpload jobId={id} labels={PHOTO_LABELS} />
             )}
             <p className="small muted">JPG, PNG or HEIC, up to 5 MB each, at most 12 per job card.</p>
           </div>
         </div>
       </details>
 
-      <WorkLines techCells={await jobTechCells({ ctx, job, lines, m, back, canAddUsers: can(ctx, "admin", "edit") })} save={needsSave(canEdit, open, lines) ? <SaveQuoteForm enquiryId={job.enquiry_id} back={back} discountEdit={discountEdit} isJob q={quotations[0]} /> : null} quick={quick} sourcing={sourcing} owner={{ kind: "job", id }} back={back} lines={lines} m={m} canEdit={canEdit} canSeePrices={canSeePrices} canIssue={canIssue} canWithdraw={can(ctx, "jobs", "cancel", b) && !["closed", "cancelled"].includes(job.status)} billedIds={invoicedLineIds}
+      <WorkLines techCells={await jobTechCells({ ctx, job, lines, m, back, canAddUsers: can(ctx, "admin", "edit") })} save={needsSave(canEdit, open, lines) ? <SaveQuoteForm enquiryId={job.enquiry_id} back={back} discountEdit={discountEdit} isJob q={quotations[0]}
+        next={extraStep?.links.length ? <StepLinks links={extraStep.links} /> : undefined}
+        saved={!!quotations[0] && ["ready_to_send", "sent", "pending_internal_approval"].includes(quotations[0].status) && quoteIsCurrent(lines, quotationLines.filter((x: { quotation_id: string }) => x.quotation_id === quotations[0].id))} /> : null} quick={quick} sourcing={sourcing} owner={{ kind: "job", id }} back={back} lines={lines} m={m} canEdit={canEdit} canSeePrices={canSeePrices} canIssue={canIssue} canWithdraw={can(ctx, "jobs", "cancel", b) && !["closed", "cancelled"].includes(job.status)} billedIds={invoicedLineIds}
         discountEdit={discountEdit} priceEdit={fieldLevel(ctx, "selling_price", b) === "edit"} open={open} reports={reports} requests={requestsOf(job.enquiry_asked, job.enquiry_complaints ?? job.complaints)} />
       <div id="parts"><WorkshopPanel ctx={ctx} job={job} lines={lines} m={m} back={back} quick={quick} canAddUsers={can(ctx, "admin", "edit")} /></div>
       {/* On the job card the quotation shows only while extra work waits for the customer (UAT, 2 Dec); it is printed from the quotation screen. */}

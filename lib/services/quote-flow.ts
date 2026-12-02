@@ -46,9 +46,15 @@ export async function createQuotation(ctx: Ctx, enquiryId: string) {
     await c.query("UPDATE enquiry SET status = 'quoted', updated_at = now(), updated_by = $2, version = version + 1 WHERE id = $1 AND status IN ('open','booked')", [enquiryId, ctx.userId]);
     // The customer's complaints fill in their standard work and parts (UAT, 2 Dec); the advisor changes them in the table.
     if (!(await c.query("SELECT 1 FROM job_line WHERE enquiry_id = $1 AND NOT removed", [enquiryId])).rowCount) {
+      const complaintsOnly = requestsOf(null, e.complaints);
       for (const name of requestsOf(e.service_asked, e.complaints)) {
-        const cp = (await c.query("SELECT id FROM customer_complaint WHERE active AND lower(name_en) = lower($1) LIMIT 1", [name])).rows[0];
+        const cp = (await c.query("SELECT id, name_en FROM customer_complaint WHERE active AND lower(name_en) = lower($1) LIMIT 1", [name])).rows[0];
         if (cp) await addComplaintWorkIn(c, ctx, enquiryId, cp.id);
+        // No complaint is dropped (UAT, 2 Dec): one with no standard work gets a line to check and price.
+        const forReq = cp?.name_en ?? name;
+        if (complaintsOnly.includes(name) && !(await c.query("SELECT 1 FROM job_line WHERE enquiry_id = $1 AND NOT removed AND for_request = $2", [enquiryId, forReq])).rowCount) {
+          await addLineIn(c, ctx, { kind: "enquiry", id: enquiryId }, { line_type: "outside", description: `To check and price: ${forReq}`, qty: "1", unit_price: "0", for_request: forReq });
+        }
       }
     }
     await audit(c, ctx, "quotation", r.rows[0].id, "create", { doc_no: docNo, enquiry: e.doc_no }, e.branch_id);
@@ -70,7 +76,7 @@ const LIST_SQL = `
          c.customer_type, c.title, c.first_name, c.last_name, c.company_name, c.mobile,
          v.registered_in, v.plate_code, v.plate_number, v.make, v.model,
          (SELECT count(*) FROM quotation_line ql WHERE ql.quotation_id = q.id)::int line_count,
-         CASE WHEN j.source_quotation_id = q.id THEN 'job_card_created' ELSE q.status END shown
+         CASE WHEN j.source_quotation_id = q.id THEN 'job_card_created' WHEN e.status = 'lost' AND q.status = 'superseded' THEN 'cancelled' ELSE q.status END shown
     FROM latest q JOIN enquiry e ON e.id = q.enquiry_id JOIN branch b ON b.id = q.branch_id
     LEFT JOIN customer c ON c.id = e.customer_id LEFT JOIN vehicle v ON v.id = e.vehicle_id LEFT JOIN job_card j ON j.id = e.converted_job_id
    WHERE e.doc_no NOT LIKE 'LEGACY-%'`;
@@ -78,7 +84,7 @@ const LIST_SQL = `
 /** Status filter chips of the Quotations list. "approved" means approved in full or in part, job card still to make. */
 export const QUOTE_TABS: [string, string][] = [
   ["", "All"], ["draft", "Draft"], ["pending_internal_approval", "Waiting for manager"], ["ready_to_send", "Ready to send"], ["sent", "Sent"],
-  ["approved", "Approved, job card to create"], ["job_card_created", "Job card created"], ["declined", "Declined"], ["expired", "Expired"],
+  ["approved", "Approved, job card to create"], ["job_card_created", "Job card created"], ["declined", "Declined"], ["expired", "Expired"], ["cancelled", "Cancelled"],
 ];
 
 function statusWhere(status: string) {
