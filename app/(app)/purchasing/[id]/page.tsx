@@ -66,6 +66,8 @@ export default async function PoPage({ params, searchParams }: { params: Promise
         </table></div>
         <div className="row" style={{ marginTop: 12 }}>
           {["draft", "rejected"].includes(po.status) && lines.length > 0 && can(ctx, "purchasing", "create", b) && <form action={poStepAction} className="shrink"><input type="hidden" name="po_id" value={id} /><button name="step" value="submit" className="btn">Submit for approval</button></form>}
+          {["received", "partly_received"].includes(po.status) && (can(ctx, "purchasing", "edit", b) || can(ctx, "accounting", "create", b)) &&
+            <Link className="btn shrink" href={`/purchasing/bills/new?supplier_id=${po.supplier_id}&po=${encodeURIComponent(po.doc_no)}`}>Enter the supplier&apos;s bill</Link>}
           {!["received", "cancelled", "partly_received"].includes(po.status) && can(ctx, "purchasing", "cancel", b) && <form action={poStepAction} className="shrink"><input type="hidden" name="po_id" value={id} /><ConfirmButton name="step" value="cancel" className="btn ghost red-text" message="Cancel this purchase order?">Cancel order</ConfirmButton></form>}
         </div>
       </div>

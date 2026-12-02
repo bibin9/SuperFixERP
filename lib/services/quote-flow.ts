@@ -8,7 +8,7 @@ import { getSetting } from "./settings";
 import { addDaysLocal } from "./stock";
 import { optStr, str } from "../validate";
 import { D, r2, parseDec } from "../money";
-import { ENQUIRY_QUOTABLE, JOB_EDITABLE, LINE_FIELDS, Q_FIELDS, QLINE_FIELDS, isBelowMargin } from "./jobs";
+import { addLineIn, ENQUIRY_QUOTABLE, JOB_EDITABLE, LINE_FIELDS, Q_FIELDS, QLINE_FIELDS, isBelowMargin } from "./jobs";
 import { expireQuotations, quoteNo } from "./quotations";
 import { history as approvalHistory } from "./workflow";
 
@@ -43,6 +43,13 @@ export async function createQuotation(ctx: Ctx, enquiryId: string) {
       `INSERT INTO quotation (branch_id, enquiry_id, revision, doc_no, status, valid_until, created_by, updated_by)
        VALUES ($1,$2,1,$3,'draft',$4,$5,$5) RETURNING id`, [e.branch_id, enquiryId, docNo, addDaysLocal(days), ctx.userId]);
     await c.query("UPDATE enquiry SET status = 'quoted', updated_at = now(), updated_by = $2, version = version + 1 WHERE id = $1 AND status IN ('open','booked')", [enquiryId, ctx.userId]);
+    // The customer's complaints fill in their standard work and parts (UAT, 2 Dec); the advisor changes them in the table.
+    if (!(await c.query("SELECT 1 FROM job_line WHERE enquiry_id = $1 AND NOT removed", [enquiryId])).rowCount) {
+      for (const name of requestsOf(e.service_asked, e.complaints)) {
+        const cp = (await c.query("SELECT id FROM customer_complaint WHERE active AND lower(name_en) = lower($1) LIMIT 1", [name])).rows[0];
+        if (cp) await addComplaintWorkIn(c, ctx, enquiryId, cp.id);
+      }
+    }
     await audit(c, ctx, "quotation", r.rows[0].id, "create", { doc_no: docNo, enquiry: e.doc_no }, e.branch_id);
     return { id: r.rows[0].id as string, docNo, existing: false };
   });
@@ -219,6 +226,39 @@ export function parsePick(f: Record<string, unknown>): Record<string, unknown> {
 
 /** The customer's request and each complaint as separate entries, for the "For customer request" column. */
 export function requestsOf(asked?: string | null, complaints?: string | null) {
-  const out = [asked ?? "", ...(complaints ?? "").split(/[\n;,]+/)].map((x) => x.trim()).filter(Boolean);
+  const out = [asked ?? "", ...(complaints ?? "").split(/\.\s+|[\n;,]+/)].map((x) => x.trim().replace(/\.$/, "")).filter(Boolean);
   return [...new Set(out)].slice(0, 30);
+}
+
+/**
+ * The standard work for a complaint: its suggested service and its standard parts, each line marked as being for
+ * that complaint. Lines already there for the same complaint are not added twice. Returns how many were added.
+ */
+export async function addComplaintWorkIn(c: PoolClient, ctx: Ctx, enquiryId: string, complaintId: string) {
+  const cp = (await c.query("SELECT * FROM customer_complaint WHERE id = $1 AND active", [complaintId])).rows[0];
+  if (!cp) throw notFound("Complaint");
+  const have = (await c.query("SELECT service_id, item_id FROM job_line WHERE enquiry_id = $1 AND NOT removed AND for_request = $2", [enquiryId, cp.name_en])).rows;
+  const owner = { kind: "enquiry" as const, id: enquiryId };
+  let n = 0;
+  if (cp.service_id && !have.some((h) => h.service_id === cp.service_id)) {
+    await addLineIn(c, ctx, owner, { line_type: "labour", service_id: cp.service_id, for_request: cp.name_en }); n++;
+  }
+  const parts = (await c.query("SELECT cp.item_id, cp.qty, i.item_type FROM complaint_part cp JOIN item i ON i.id = cp.item_id WHERE cp.complaint_id = $1 AND cp.active AND i.active ORDER BY i.part_no", [complaintId])).rows;
+  for (const p of parts) {
+    if (have.some((h) => h.item_id === p.item_id)) continue;
+    await addLineIn(c, ctx, owner, { line_type: "part", item_id: p.item_id, qty: String(p.qty), for_request: cp.name_en }); n++;
+  }
+  return n;
+}
+
+/** Quotation screen: "Add the standard work for a complaint". */
+export async function addComplaintWork(ctx: Ctx, enquiryId: string, complaintId: string) {
+  return withTx(ctx, (c) => addComplaintWorkIn(c, ctx, enquiryId, complaintId));
+}
+
+/** Complaints that have standard work set up (a suggested service or parts), for the quotation screen. */
+export async function complaintsWithWork(ctx: Ctx) {
+  return withTx(ctx, async (c) => (await c.query(
+    `SELECT cc.id, cc.group_name, cc.name_en FROM customer_complaint cc WHERE cc.active
+        AND (cc.service_id IS NOT NULL OR EXISTS (SELECT 1 FROM complaint_part p WHERE p.complaint_id = cc.id AND p.active)) ORDER BY cc.group_name, cc.sort, cc.name_en`)).rows as { id: string; group_name: string; name_en: string }[]);
 }

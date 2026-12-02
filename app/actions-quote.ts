@@ -1,7 +1,7 @@
 "use server";
 import { requireCtx } from "@/lib/session";
 import { obj, run, withQ } from "@/lib/action-run";
-import { createQuotation, updateLine, parsePick } from "@/lib/services/quote-flow";
+import { createQuotation, updateLine, parsePick, addComplaintWork } from "@/lib/services/quote-flow";
 import { addJobLine, addEnquiryLine } from "@/lib/services/jobs";
 import { saveQuotation } from "@/lib/services/quotations";
 import { createJobCard } from "@/lib/services/enquiries";
@@ -26,6 +26,16 @@ export async function addPickedLineAction(fd: FormData) {
     const f = parsePick(obj(fd));
     const r = f.owner_kind === "job" ? await addJobLine(ctx, String(f.owner_id), f) : await addEnquiryLine(ctx, String(f.owner_id), f);
     return withQ(b, "ok", r.belowMargin ? "Line added. Needs manager approval: price below allowed level" : "Line added");
+  });
+}
+
+/** Quotation: pick a customer complaint and its standard work (service and parts) goes on as lines for it. */
+export async function addComplaintWorkAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const b = back(fd);
+  await run(b, async () => {
+    const n = await addComplaintWork(ctx, String(fd.get("enquiry_id")), String(fd.get("complaint_id") ?? ""));
+    return withQ(b, "ok", n ? `${n} line${n === 1 ? "" : "s"} added for the complaint. Change the quantity or price in the table if needed` : "That work is on the quotation already");
   });
 }
 

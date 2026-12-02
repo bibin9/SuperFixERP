@@ -5,8 +5,8 @@ const nextConfig: NextConfig = {
   experimental: {
     // SEC-04: lets a refused page answer 403 with app/forbidden.tsx instead of a 500 error.
     authInterrupts: true,
-    // Files up to 5 MB are accepted (saveAttachment); the form around them needs a little more (FILE-01).
-    serverActions: { bodySizeLimit: "6mb" },
+    // Files up to 5 MB each (saveAttachment); saving a draft job card sends up to four car photos at once (UAT, 2 Dec).
+    serverActions: { bodySizeLimit: "25mb" },
   },
   async headers() {
     return [{

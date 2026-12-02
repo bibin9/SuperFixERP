@@ -11,7 +11,7 @@ import { AppError } from "../lib/errors";
 import { addEnquiryLine, addJobLine, assignTechnician, changeStatus, saveCheckin } from "../lib/services/jobs";
 import { createEnquiry, createJobCard, listEnquiries } from "../lib/services/enquiries";
 import { saveQuotation, sendQuotation, recordDecisionsByStaff } from "../lib/services/quotations";
-import { createQuotation, listQuotations, updateLine, parsePick, getQuotationView } from "../lib/services/quote-flow";
+import { createQuotation, listQuotations, updateLine, parsePick, getQuotationView, addComplaintWork, complaintsWithWork } from "../lib/services/quote-flow";
 import * as ws from "../lib/services/workshop";
 import { storeQueue } from "../lib/services/stock-ops";
 
@@ -72,11 +72,12 @@ test("partial approval: service approved, car wash declined; only the service go
   const qq = (await adminQuery("SELECT status, grand_total, approved_total FROM quotation WHERE id = $1", [q.id]))[0];
   assert.equal(qq.status, "partly_approved");
   assert.ok(Number(qq.approved_total) < Number(qq.grand_total));
-  const listed = (await listQuotations(priya, "approved", q.docNo))[0];
-  assert.equal(listed.next, "Create job card");
-
-  // No odometer needed: the job card can wait for the car.
+  // The answer made the job card itself (UAT, 2 Dec); no odometer needed, the job card waits for the car.
+  const made = (await adminQuery("SELECT id, checked_in_at FROM job_card WHERE enquiry_id = $1", [e.id]))[0];
+  assert.ok(made, "approval creates the job card");
+  assert.equal(made.checked_in_at, null, "it is a draft until the car is checked in");
   const job = await createJobCard(priya, e.id, { job_type: "service" });
+  assert.equal(job.id, made.id);
   const onJob = await adminQuery("SELECT description, approval_status FROM job_line WHERE job_card_id = $1", [job.id]);
   assert.equal(onJob.length, 1);
   assert.equal(onJob[0].approval_status, "approved");
@@ -178,4 +179,34 @@ test("extra work: only the extra item goes to the customer, and once approved it
   assert.equal((await adminQuery("SELECT technician_id FROM job_line WHERE id = $1", [extraLine]))[0].technician_id, tech);
   assert.equal((await ws.myExtraReports(ramesh)).find((x) => x.id === reportId)!.stage, "approved");
   assert.ok((await ws.myJobs(ramesh)).some((j) => j.line_id === extraLine && j.extra_work));
+});
+
+test("a complaint fills in its standard work: the service and parts set up for it, each line for that complaint; the approval makes the job card", async () => {
+  const priya = await ctxFor("priya", "YAS");
+  const e = await createEnquiry(priya, { follow_up_at: "2026-12-05T10:00", customer_id: cust, vehicle_id: veh, service_asked: "Service", source: "walk_in", complaints: "Oil change due" });
+  // The complaint written on the enquiry is matched: the quotation opens with its work already on it.
+  const q = await createQuotation(priya, e.id);
+  const lines = await adminQuery("SELECT line_type, for_request, qty FROM job_line WHERE enquiry_id = $1 AND NOT removed ORDER BY line_no", [e.id]);
+  assert.equal(lines.filter((l) => l.line_type === "labour").length, 1);
+  assert.equal(lines.filter((l) => l.line_type === "part").length, 2, "oil filter and engine oil");
+  assert.ok(lines.every((l) => l.for_request === "Oil change due"));
+  // Another complaint picked on the quotation screen adds its work; picking it again adds nothing twice.
+  const brakes = (await complaintsWithWork(priya)).find((c) => c.name_en.startsWith("Squeaking"))!;
+  assert.ok(await addComplaintWork(priya, e.id, brakes.id) > 0);
+  assert.equal(await addComplaintWork(priya, e.id, brakes.id), 0);
+  // Quantity stays editable in place.
+  const pad = (await adminQuery("SELECT l.id FROM job_line l JOIN item i ON i.id = l.item_id WHERE l.enquiry_id = $1 AND i.part_no = 'BRK-PAD-FR-LC'", [e.id]))[0];
+  await updateLine(priya, pad.id, { qty: "2" });
+  assert.equal(Number((await adminQuery("SELECT qty FROM job_line WHERE id = $1", [pad.id]))[0].qty), 2);
+  // Customer approves: the job card is made at once with every approved line, and nothing is typed again.
+  const saved = await saveQuotation(priya, e.id, {});
+  assert.equal(saved.id, q.id);
+  await sendQuotation(priya, q.id);
+  const ls = await qLines(q.id);
+  const r = await recordDecisionsByStaff(priya, q.id, Object.fromEntries(ls.map((l) => [l.id, "approved"])), "phone", "Approved on the phone");
+  assert.ok(r.jobCreated, "the job card is created by the approval");
+  const job = (await adminQuery("SELECT id, complaints, checked_in_at FROM job_card WHERE id = $1", [r.jobCreated!.id]))[0];
+  assert.equal(job.complaints, "Oil change due");
+  assert.equal(job.checked_in_at, null);
+  assert.equal((await adminQuery("SELECT count(*)::int n FROM job_line WHERE job_card_id = $1 AND NOT removed", [job.id]))[0].n, ls.length);
 });
