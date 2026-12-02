@@ -22,7 +22,7 @@ import { listBundles, rankForVehicle } from "@/lib/services/bundles";
 import { ManualMessage } from "@/components/ManualMessage";
 import { messagesFor } from "@/lib/services/messaging";
 import { ConfirmButton } from "@/components/ConfirmButton";
-import { WorkshopPanel } from "@/components/WorkshopPanel";
+import { WorkshopPanel, jobTechCells } from "@/components/WorkshopPanel";
 import { Flash, Link, Money, PageHead, Status, custName, plate, dt, label } from "@/components/ui";
 import { D } from "@/lib/money";
 import { withTx } from "@/lib/db";
@@ -88,12 +88,19 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   // The latest quality check (to say what failed) and whether the car may leave before the invoice is paid.
   const lastQc = await withTx(ctx, async (c) => (await c.query("SELECT result, items, note FROM qc_check WHERE job_card_id = $1 ORDER BY checked_at DESC LIMIT 1", [id])).rows[0] ?? null);
   const release = !job.delivered_at && can(ctx, "jobs", "view", b) && ["ready", "delivered", "invoiced"].includes(job.status) ? await jobRelease(ctx, id) : null;
+  const jobRuns = await runsFor(ctx, { jobId: id, enquiryOfJob: job.enquiry_id });
+  const runEdit = canEditRuns(ctx, job.branch_id);
+  const runsClosed = ["invoiced", "closed", "cancelled"].includes(job.status);
+  const runDrivers = runEdit && !runsClosed ? (await runOptions(ctx, job.branch_id)).drivers : [];
   return (
     <>
       <PageHead title={`Job card ${job.doc_no}`} sub={`${plate(job)} · ${job.make} ${job.model} ${job.model_year ?? ""} · ${custName(job)} · ${job.mobile} · ${job.branch_name}`}>
         <Status s={job.status} />{late && <span className="pill red">Late</span>}{draft && <span className="pill amber" title="Made from the customer's approval. Complete the vehicle and check-in, then Save job card.">Draft</span>}
         <Link className="btn ghost sm" href={`/vehicles/${job.vehicle_id}`}>Vehicle page</Link>
         <Link className="btn ghost sm" href={`/print/job-card/${job.id}`}>Print job card</Link>
+        {runEdit && !runsClosed && <Popup id="schedule-run" wide title="Schedule a pickup, drop-off or recovery" label="Pickup / drop-off" className="btn ghost sm">
+          <RunForm back={`/jobs/${id}#runs`} drivers={runDrivers} jobId={id} canCharge={canSeePrices} defaults={{ type: "drop_off", from: job.branch_name ?? "" }}
+            chargeTarget={["approved", "awaiting_parts", "in_progress", "quality_check"].includes(job.status) ? "job" : null} /></Popup>}
       </PageHead>
       <Flash sp={sp} />
       <ManualMessage ctx={ctx} id={sp.msg} back={`${back}?msg=${sp.msg ?? ""}`} />
@@ -383,11 +390,12 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         </div>
       </details>
 
-      <WorkLines save={needsSave(canEdit, open, lines) ? <SaveQuoteForm enquiryId={job.enquiry_id} back={back} discountEdit={discountEdit} isJob q={quotations[0]} /> : null} quick={quick} sourcing={sourcing} owner={{ kind: "job", id }} back={back} lines={lines} m={m} canEdit={canEdit} canSeePrices={canSeePrices} canIssue={canIssue} canWithdraw={can(ctx, "jobs", "cancel", b) && !["closed", "cancelled"].includes(job.status)} billedIds={invoicedLineIds}
+      <WorkLines techCells={await jobTechCells({ ctx, job, lines, m, back, canAddUsers: can(ctx, "admin", "edit") })} save={needsSave(canEdit, open, lines) ? <SaveQuoteForm enquiryId={job.enquiry_id} back={back} discountEdit={discountEdit} isJob q={quotations[0]} /> : null} quick={quick} sourcing={sourcing} owner={{ kind: "job", id }} back={back} lines={lines} m={m} canEdit={canEdit} canSeePrices={canSeePrices} canIssue={canIssue} canWithdraw={can(ctx, "jobs", "cancel", b) && !["closed", "cancelled"].includes(job.status)} billedIds={invoicedLineIds}
         discountEdit={discountEdit} priceEdit={fieldLevel(ctx, "selling_price", b) === "edit"} open={open} reports={reports} requests={requestsOf(job.enquiry_asked, job.enquiry_complaints ?? job.complaints)} />
       <div id="parts"><WorkshopPanel ctx={ctx} job={job} lines={lines} m={m} back={back} quick={quick} canAddUsers={can(ctx, "admin", "edit")} /></div>
-      <QuotationPanel enquiryId={job.enquiry_id} back={back} origin={origin} quotations={quotations} quotationLines={quotationLines} lines={lines}
-        canEdit={canEdit && open} canAnswer={canEdit && !["closed", "cancelled"].includes(job.status)} canSeePrices={canSeePrices} discountEdit={discountEdit} open={open} isJob saveBelowLines />
+      {/* On the job card the quotation shows only while extra work waits for the customer (UAT, 2 Dec); it is printed from the quotation screen. */}
+      {quotations[0] && ["ready_to_send", "sent", "pending_internal_approval"].includes(quotations[0].status) && <QuotationPanel enquiryId={job.enquiry_id} back={back} origin={origin} quotations={quotations} quotationLines={quotationLines} lines={lines}
+        canEdit={canEdit && open} canAnswer={canEdit && !["closed", "cancelled"].includes(job.status)} canSeePrices={canSeePrices} discountEdit={discountEdit} open={open} isJob saveBelowLines />}
 
       <details className="card history no-print"><summary><h2>Approval and status history <span className="small muted">({approvals.length + statusHistory.length})</span></h2></summary>
         <div className="grid2">
@@ -400,24 +408,12 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           </div>
         </div>
       </details>
-      {await (async () => {
-        const runs = await runsFor(ctx, { jobId: id, enquiryOfJob: job.enquiry_id });
-        const runEdit = canEditRuns(ctx, job.branch_id);
-        const closed = ["invoiced", "closed", "cancelled"].includes(job.status);
-        if (!runs.length && (!runEdit || closed)) return null;
-        const drivers = runEdit ? (await runOptions(ctx, job.branch_id)).drivers : [];
-        const jb = `/jobs/${id}#runs`;
-        return (
-          <div className="card" id="runs"><h2>Pickup, drop-off and recovery</h2>
-            <RunsTable rows={runs} back={jb} canEdit={runEdit} prices={canSeePrices} showRef={false} />
-            {runEdit && !closed && (
-              <div className="popbtns"><Popup id="schedule-run" wide title="Schedule a pickup, drop-off or recovery" label="Schedule a run" className="btn sm ghost">
-                <RunForm back={jb} drivers={drivers} jobId={id} canCharge={canSeePrices} defaults={{ type: "drop_off", from: job.branch_name ?? "" }}
-                  chargeTarget={["approved", "awaiting_parts", "in_progress", "quality_check"].includes(job.status) ? "job" : null} /></Popup></div>
-            )}
-          </div>
-        );
-      })()}
+      {/* Pickup, drop-off and recovery: listed only when there are runs; Schedule a run is at the top (UAT, 2 Dec). */}
+      {jobRuns.length > 0 && (
+        <div className="card" id="runs"><h2>Pickup, drop-off and recovery</h2>
+          <RunsTable rows={jobRuns} back={`/jobs/${id}#runs`} canEdit={runEdit} prices={canSeePrices} showRef={false} />
+        </div>
+      )}
       <RecordHistory rows={await docHistory(ctx, "job_card", id)} />
     </>
   );

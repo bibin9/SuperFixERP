@@ -28,6 +28,8 @@ export function WorkLines(p: {
   sourcing?: { lines: Record<string, LineSourcing>; limit: number | null; suppliers: { id: string; name_en: string }[]; seeCost: boolean; canTransfer: boolean; canOrder: boolean } | null;
   /** The Save quotation bar, shown right under the lines it saves (UAT, 2 Dec). */
   save?: React.ReactNode;
+  /** Job card: the technician column (who, clock, time, Choose / Change), from jobTechCells. */
+  techCells?: Record<string, React.ReactNode>;
 }) {
   const isJob = p.owner.kind === "job";
   // Technicians are assigned once the approved parts are issued (UAT, 2 Dec).
@@ -100,7 +102,7 @@ export function WorkLines(p: {
               <div>issued {D(l.issued_qty).toString()} of {D(l.qty).toString()}</div>
               {l.serial_nos && <div>serial {l.serial_nos}</div>}</> : <>{D(l.free_here ?? 0).gte(l.qty) ? <span className="pill green">in stock here</span> : <span className="pill amber">short here</span>}<div className="muted">committed when the job card is created</div></>)
             : <span className="muted">—</span>}</td>
-            {isJob && <td className="small">{l.technician_name ?? (l.line_type === "labour" && p.open && l.approval_status === "approved" ? <span className="muted">{partsWaiting ? "after the parts are issued" : "assign below"}</span> : "")}</td>}
+            {isJob && <td className="small">{p.techCells?.[l.id] ?? l.technician_name ?? (l.line_type === "labour" && p.open && l.approval_status === "approved" ? <span className="muted">{partsWaiting ? "after the parts are issued" : "not assigned"}</span> : "")}</td>}
             <td style={{ whiteSpace: "nowrap" }}>
               </td>
           </tr>
@@ -216,7 +218,7 @@ export function QuotationPanel(p: {
         <>
           <div className="row" style={{ alignItems: "center" }}>
             <div><b>{q.doc_no}</b> <Status s={q.status} /> <span className="muted small">valid until {q.valid_until.split("-").reverse().join("/")}</span>
-              {p.canSeePrices && <> <Link className="btn ghost sm" href={`/print/quotation/${q.id}`}>Print quotation</Link></>}</div>
+              {p.canSeePrices && !p.isJob && <> <Link className="btn ghost sm" href={`/print/quotation/${q.id}`}>Print quotation</Link></>}</div>
             {p.canSeePrices && <div className="right">Taxable <Money v={q.taxable_total} /> · VAT <Money v={q.vat_total} /> · <b>Total AED <Money v={q.grand_total} /></b> · approved <Money v={q.approved_total} /></div>}
           </div>
           {q.internal_approval_reason && <div className="flash warn" style={{ marginTop: 8 }}>{q.internal_approval_reason}</div>}
