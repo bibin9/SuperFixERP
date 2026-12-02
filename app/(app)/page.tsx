@@ -130,6 +130,7 @@ function BranchHome({ name }: { name: string }) {
         <Link href="/enquiries" className="card qa"><span className="qi red"><Icon name="chat" /></span><b>Enquiry</b><span>Calls, WhatsApp and walk-ins</span></Link>
         <Link href="/quotations" className="card qa"><span className="qi blue"><Icon name="doc" /></span><b>Quotation</b><span>Prepare, send and record the answer</span></Link>
         <Link href="/jobs" className="card qa"><span className="qi green"><Icon name="job" /></span><b>Job cards</b><span>Cars in the workshop</span></Link>
+        <Link href="/billing/quick" className="card qa"><span className="qi violet"><Icon name="cash" /></span><b>Quick job</b><span>Small job billed on the spot</span></Link>
       </div>
     </>
   );
