@@ -112,7 +112,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           if (canAssignTech) {
             title = "Assign technicians"; hint = `${unassigned} work line${unassigned > 1 ? "s have" : " has"} no technician yet. Choose who does each job, then start the work.`;
             primary = <a className="btn green" href={`#assign-${unassignedIds[0]}`}>Assign technicians</a>;
-          } else { title = "Waiting for technicians to be assigned"; hint = `${unassigned} work line${unassigned > 1 ? "s have" : " has"} no technician yet.`; who = "The foreman or the service advisor assigns technicians."; }
+          } else { title = "Waiting for technicians to be assigned"; hint = `${unassigned} work line${unassigned > 1 ? "s have" : " has"} no technician yet.`; who = "A branch user assigns technicians."; }
         } else if (job.status === "approved" || job.status === "awaiting_parts") {
           const back = lines.filter((l) => !l.removed && D(l.back_ordered ?? 0).gt(0)).map((l) => l.description);
           title = job.status === "awaiting_parts" ? "Waiting for parts" : "Start the work";
@@ -121,7 +121,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
             : "Technicians are assigned. Start the job when the car is in the bay. A technician clocking in on My jobs starts it too.";
           primaryTo = "in_progress";
           if (floorOnly) who = "Technicians: tap Clock in on My jobs when you begin. The job moves to In progress by itself.";
-          else if (!canEdit) who = "The service advisor or the foreman starts the job.";
+          else if (!canEdit) who = "A branch user starts the job.";
         } else if (["in_progress", "quality_check"].includes(job.status) && reports.length && !qstep && open) {
           // A technician found more work: the advisor adds it so it can be quoted (UAT, 2 Dec: it was not in Next step at all).
           const found = reports.map((r) => `${r.description}${r.reported_name ? ` (${r.reported_name})` : ""}`).join(", ");
@@ -137,7 +137,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           hint = `The customer approved ${names}, but no technician is assigned, so it is not on anyone's My jobs yet. Choose who does it.`
             + (job.status === "quality_check" ? " Then move the job back to In progress under More so the work can be done." : "");
           if (canAssignTech) primary = <a className="btn green" href={`#assign-${unassignedIds[0]}`}>Assign technicians</a>;
-          else who = "The foreman or the service advisor assigns technicians.";
+          else who = "A branch user assigns technicians.";
           at = job.status === "in_progress" ? "Work" : "Quality check";
         } else if (qstep) {
           // Extra work waiting on its quotation stops quality check and invoicing, so it comes first.
@@ -156,14 +156,14 @@ export default async function JobPage({ params, searchParams }: { params: Promis
               ? `Failed: ${failed.map((i) => `${i.label}${i.note ? ` (${i.note})` : ""}`).join(", ")}${lastQc?.note ? `. ${lastQc.note}` : ""}. When it is fixed, send the job to quality check again.`
               : "When the technicians have finished all the work.";
             primaryTo = "quality_check";
-            if (floorOnly) who = "Technicians: when your work is finished, tap Clock out on My jobs and tell the service advisor or the foreman.";
-            else if (!canEdit) who = "The service advisor or the foreman sends the job to quality check.";
+            if (floorOnly) who = "Technicians: when your work is finished, tap Clock out on My jobs and tell the branch user.";
+            else if (!canEdit) who = "A branch user sends the job to quality check.";
           }
         }
         else if (job.status === "quality_check") {
           title = "Record the quality check"; hint = "A pass makes the car Ready.";
           if (late && !job.delay_reason) hint += " The job is past its promised time: choose the delay reason in the quality check form.";
-          if (can(ctx, "workshop", "edit", b)) primary = <a className="btn green" href="#qc-form">Record the quality check</a>; else { hint = "Waiting for the quality check."; who = "The foreman or workshop supervisor records it."; }
+          if (can(ctx, "workshop", "edit", b)) primary = <a className="btn green" href="#qc-form">Record the quality check</a>; else { hint = "Waiting for the quality check."; who = "A branch user records it (not the technician who did the work)."; }
         } else if (unbilled > 0) {
           title = job.status === "invoiced" ? "Invoice the rest" : "Prepare the invoice"; hint = "Check the lines, change them if needed, then post.";
           if (canInvoice) primary = <>{go(`/jobs/${id}/invoice`, title)}{otherJobs > 0 && <> <Link className="btn ghost" href={`/invoices/combined?customer=${job.customer_id}`}>One invoice with {otherJobs} other car{otherJobs > 1 ? "s" : ""}</Link></>}</>;

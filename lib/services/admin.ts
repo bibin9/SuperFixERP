@@ -111,6 +111,7 @@ export async function setUserBranchRole(ctx: Ctx, userId: string, branchId: stri
   return withTx(ctx, async (c) => {
     const before = await c.query("SELECT role_id FROM user_branch_role WHERE user_id = $1 AND branch_id IS NOT DISTINCT FROM $2", [userId, branchId]);
     await c.query("DELETE FROM user_branch_role WHERE user_id = $1 AND branch_id IS NOT DISTINCT FROM $2", [userId, branchId]);
+    if (roleId && !(await c.query("SELECT 1 FROM role WHERE id = $1 AND active", [roleId])).rowCount) throw invalid("That role is switched off. Choose Admin, Branch user, Technician or Procurement.");
     if (roleId) await c.query("INSERT INTO user_branch_role (user_id, branch_id, role_id) VALUES ($1,$2,$3)", [userId, branchId, roleId]);
     await audit(c, ctx, "user_branch_role", userId, "permission", { branch_id: branchId, role_id: { old: before.rows[0]?.role_id ?? null, new: roleId } });
   });
@@ -130,7 +131,7 @@ export async function resetPassword(ctx: Ctx, userId: string, password: string) 
 export async function listRoles(ctx: Ctx) {
   assertCan(ctx, "admin", "view");
   return withTx(ctx, async (c) => {
-    const roles = (await c.query("SELECT r.*, (SELECT count(*) FROM user_branch_role WHERE role_id = r.id) holders FROM role r ORDER BY r.name")).rows;
+    const roles = (await c.query("SELECT r.*, (SELECT count(*) FROM user_branch_role WHERE role_id = r.id) holders FROM role r ORDER BY r.active DESC, r.name")).rows;
     const perms = (await c.query("SELECT * FROM permission")).rows;
     const fields = (await c.query("SELECT * FROM field_permission")).rows;
     const groups = (await c.query("SELECT * FROM field_group ORDER BY code")).rows;
@@ -281,7 +282,7 @@ export async function listWorkflows(ctx: Ctx) {
       suppliers: (await c.query("SELECT id, code || ' · ' || name_en label FROM supplier WHERE active ORDER BY code")).rows as { id: string; label: string }[],
       customers: (await c.query("SELECT id, coalesce(company_name, concat_ws(' ', first_name, last_name)) || ' · ' || customer_no label FROM customer WHERE active AND customer_type <> 'individual' ORDER BY 2")).rows as { id: string; label: string }[],
       categories: (await c.query("SELECT code id, name_en label FROM lookup_value WHERE list = 'item_category' AND active ORDER BY sort, name_en")).rows as { id: string; label: string }[],
-      roles: (await c.query("SELECT id, name label FROM role ORDER BY name")).rows as { id: string; label: string }[],
+      roles: (await c.query("SELECT id, name label FROM role WHERE active ORDER BY name")).rows as { id: string; label: string }[],
     };
     return { workflows: wfs.map((w) => ({ ...w, steps: steps.filter((s) => s.workflow_id === w.id) })), options };
   });

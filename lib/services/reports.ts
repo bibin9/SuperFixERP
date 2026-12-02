@@ -744,7 +744,7 @@ export async function runReport(ctx: Ctx, code: string, q: RunInput) {
 async function peopleOptions(c: PoolClient, branches: string[]) {
   const q = (codes: string[]) => c.query(`SELECT DISTINCT u.id, u.full_name FROM app_user u JOIN user_branch_role ubr ON ubr.user_id = u.id JOIN role r ON r.id = ubr.role_id
     WHERE u.status = 'active' AND r.code = ANY($1) AND (ubr.branch_id IS NULL OR ubr.branch_id = ANY($2)) ORDER BY u.full_name`, [codes, branches]);
-  return { advisors: (await q(["advisor", "branch_manager"])).rows, technicians: (await q(["technician", "foreman"])).rows };
+  return { advisors: (await q(["advisor", "branch_manager", "branch_user"])).rows, technicians: (await q(["technician", "foreman"])).rows };
 }
 
 // ---------------------------------------------------------------- owner dashboard (FSD 4.16 "Owner dashboard")

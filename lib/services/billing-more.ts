@@ -333,14 +333,14 @@ export async function postCounterSale(ctx: Ctx, f: { customer_id?: string | null
       if (gross.lt(0)) throw invalid(`${p.item.part_no}: the discount is more than the line.`);
       const listGross = r2(qty.mul(listUnit));
       const pct = listGross.gt(0) ? listGross.minus(gross).div(listGross).mul(100) : D(0);
-      if (pct.gt(maxPct) && !manager) throw invalid(`${p.item.part_no}: ${pct.toFixed(1)}% off is above your limit of ${maxPct.toString()}%. Ask the branch manager to make this sale.`);
+      if (pct.gt(maxPct) && !manager) throw invalid(`${p.item.part_no}: ${pct.toFixed(1)}% off is above your limit of ${maxPct.toString()}%. Ask the Admin (or a manager) to make this sale.`);
       const taxable = inclusive ? r2(gross.div(D(1).plus(p.rate))) : gross;
       const vat = inclusive ? gross.minus(taxable) : r2(taxable.mul(p.rate));
       const unitNet = inclusive ? r2(unit.div(D(1).plus(p.rate))) : unit;
       const discountNet = r2(qty.mul(unitNet)).minus(taxable);
-      if (p.min && taxable.lt(r2(p.min.mul(qty))) && !manager) throw invalid(`${p.item.part_no}: below the minimum price for this customer. Ask the branch manager.`);
+      if (p.min && taxable.lt(r2(p.min.mul(qty))) && !manager) throw invalid(`${p.item.part_no}: below the minimum price for this customer. Ask the Admin (or a manager).`);
       const avg = D((await c.query("SELECT avg_cost FROM stock_balance WHERE item_id = $1 AND branch_id = $2", [x.item_id, b])).rows[0]?.avg_cost ?? 0);
-      if (avg.gt(0) && taxable.lt(r2(avg.mul(qty))) && !manager) throw invalid(`${p.item.part_no}: this price is below cost. Ask the branch manager.`);
+      if (avg.gt(0) && taxable.lt(r2(avg.mul(qty))) && !manager) throw invalid(`${p.item.part_no}: this price is below cost. Ask the Admin (or a manager).`);
       lines.push({ itemId: x.item_id, desc: `${p.item.part_no} ${p.item.description}`, qty, unitNet, discountNet, taxable, vat, code: p.item.vat_code, rate: p.rate, partNo: p.item.part_no });
     }
     if (!lines.length) throw invalid("Add at least one item.");

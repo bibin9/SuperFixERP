@@ -346,10 +346,18 @@ async function hasData(adminUrl: string) {
   try { return (await c.query("SELECT count(*) n FROM branch")).rows[0].n !== "0"; } finally { await c.end(); }
 }
 
+/** A new database starts with the client's four roles (migration 046). The automated tests keep the full role set. */
+async function fourRoles(adminUrl: string) {
+  const c = new Client({ connectionString: adminUrl });
+  await c.connect();
+  try { await c.query("SELECT consolidate_to_four_roles()"); } finally { await c.end(); }
+}
+
 if (require.main === module) {
   (async () => {
     if (process.argv.includes("--if-empty") && await hasData(dbConfig().adminUrl)) { console.log("database already has data; demo seed skipped"); return "skip"; }
-    return seed(dbConfig().adminUrl, { demoJobs: true, history: true });
+    await seed(dbConfig().adminUrl, { demoJobs: true, history: true });
+    await fourRoles(dbConfig().adminUrl);
   })()
     .then(async (r) => { await closePool(); if (r !== "skip") console.log(`seeded. Sign in as any demo user with password ${DEMO_PASSWORD}`); })
     .catch(async (e) => { await closePool(); console.error(e); process.exit(1); });

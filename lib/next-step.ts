@@ -19,7 +19,7 @@ export function quoteStep(o: {
   const { q, pending } = o;
   if (!pending.length) return null;
   const names = pending.map((l) => l.description).join(", ");
-  const advisor = " The service advisor does this step.";
+  const advisor = " A branch user (service advisor) does this step.";
   const onQuote = !!q && OPEN_QUOTE.includes(q.status)
     && pending.every((l) => o.quoteLines.some((ql) => ql.job_line_id === l.id && ql.decision === "pending"));
   if (!onQuote) {
@@ -35,7 +35,7 @@ export function quoteStep(o: {
     return {
       title: "Waiting for manager approval",
       hint: `${q!.doc_no} has a discount or a price below the allowed level, so a manager must approve it before it goes to the customer.`
-        + " The branch manager approves it under Approvals. Ask them if the customer is waiting.",
+        + " The Admin (or the branch manager) approves it under Approvals. Ask them if the customer is waiting.",
       links: o.canApprove ? [{ href: "/approvals", text: "Open Approvals" }] : [],
     };
   }

@@ -27,7 +27,7 @@ export function monthEnd(first: string) {
 }
 /** Month-end entries for the current month are dated today, never in the future. */
 const postingDate = (first: string) => { const e = monthEnd(first), t = today(); return e > t ? t : e; };
-const isOwner = (ctx: Ctx) => ctx.grants.some((g) => g.roleCode === "owner");
+const isOwner = (ctx: Ctx) => ctx.grants.some((g) => g.roleCode === "owner" || g.isAdmin);
 async function hqBranch(c: PoolClient) {
   const r = (await c.query("SELECT id, code FROM branch WHERE branch_type = 'head_office' AND active ORDER BY code LIMIT 1")).rows[0];
   if (!r) throw invalid("No head-office branch is set up. Add one under Settings, Branches.");
