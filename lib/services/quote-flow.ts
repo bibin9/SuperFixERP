@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { linesFromForm, onLine } from "../line-form";
 import { blockSql, toChunk } from "../paging";
 import { Ctx, assertCan, can, canSee, fieldLevel, redact } from "../access";
 import { withTx } from "../db";
@@ -151,6 +152,19 @@ export async function getQuotationView(ctx: Ctx, qid: string) {
 }
 
 /** Changes a line the customer has not approved yet: quantity or hours, price, discount, and what it is for. */
+/**
+ * The line edits sent with Save quotation (UAT, 2 Dec: no Save button on each line). Fields are named
+ * ln.<line id>.<field>; a line that did not change is left alone.
+ */
+export async function updateLinesFromForm(ctx: Ctx, f: Record<string, unknown>) {
+  let belowMargin = false;
+  for (const [id, lf] of linesFromForm(f, ["qty", "unit_price", "discount_amount", "for_request", "description"])) {
+    try { belowMargin = (await updateLine(ctx, id, lf)).belowMargin || belowMargin; }
+    catch (e) { onLine((await withTx(ctx, async (c) => (await c.query("SELECT line_no FROM job_line WHERE id = $1", [id])).rows[0]))?.line_no, e); }
+  }
+  return { belowMargin };
+}
+
 export async function updateLine(ctx: Ctx, lineId: string, f: Record<string, unknown>) {
   return withTx(ctx, async (c) => {
     const line = (await c.query("SELECT * FROM job_line WHERE id = $1 FOR UPDATE", [lineId])).rows[0];
@@ -171,6 +185,8 @@ export async function updateLine(ctx: Ctx, lineId: string, f: Record<string, unk
     const forRequest = "for_request" in f ? optStr(f.for_request)?.slice(0, 200) ?? null : line.for_request;
     const below = await isBelowMargin(c, owner.branchId, line.item_id, qty.toString(), unitPrice.toFixed(2), discount.toFixed(2));
     const priced = !qty.eq(line.qty) || !unitPrice.eq(line.unit_price) || !discount.eq(line.discount_amount) || description !== line.description;
+    // Nothing changed (the lines are sent with every Save quotation): leave the line as it is.
+    if (!priced && forRequest === line.for_request) return { cancelled: [] as string[], belowMargin: !!line.below_margin };
     await c.query(
       `UPDATE job_line SET qty = $2, unit_price = $3, discount_amount = $4, description = $5, for_request = $6, below_margin = $7, version = version + 1 WHERE id = $1`,
       [lineId, qty.toFixed(3), unitPrice.toFixed(2), discount.toFixed(2), description, forRequest, below]);

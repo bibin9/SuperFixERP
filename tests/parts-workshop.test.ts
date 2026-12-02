@@ -166,7 +166,14 @@ test("purchase order: approval by amount; GRN at weighted average cost; matched 
   await pu.addPoLine(anil, small.id, { item_id: items["FLT-OIL-90915"], qty: "20", unit_price: "21" });
   assert.equal(await pu.submitPo(anil, small.id), "approved");
   const big = await pu.createPo(anil, { supplier_id: supplier });
-  await pu.addPoLine(anil, big.id, { item_id: items["BRK-PAD-FR-LC"], qty: "30", unit_price: "200" });
+  await pu.addPoLine(anil, big.id, { item_id: items["BRK-PAD-FR-LC"], qty: "25", unit_price: "200" });
+  // One Save changes for the lines edited in the table (UAT, 2 Dec); an unchanged line is left alone.
+  const bl = (await adminQuery("SELECT id, vat_code FROM po_line WHERE po_id = $1", [big.id]))[0];
+  await pu.updatePoLines(anil, big.id, { [`ln.${bl.id}.qty`]: "30", [`ln.${bl.id}.unit_price`]: "200.00", [`ln.${bl.id}.discount`]: "0.00", [`ln.${bl.id}.vat_code`]: bl.vat_code });
+  assert.equal(Number((await adminQuery("SELECT qty FROM po_line WHERE po_id = $1", [big.id]))[0].qty), 30);
+  const bl2 = (await adminQuery("SELECT id FROM po_line WHERE po_id = $1", [big.id]))[0];
+  await pu.updatePoLines(anil, big.id, { [`ln.${bl2.id}.qty`]: "30", [`ln.${bl2.id}.unit_price`]: "200.00" });
+  assert.equal((await adminQuery("SELECT id FROM po_line WHERE po_id = $1", [big.id]))[0].id, bl2.id);
   assert.equal(await pu.submitPo(anil, big.id), "pending");
   await rejects(pu.receiveGoods(anil, big.id, { qty: {} }), "validation");
   await approveAll("yousef", "YAS", "purchase_order");

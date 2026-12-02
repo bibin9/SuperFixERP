@@ -8,6 +8,7 @@ import { claimRequest, finishRequest } from "./requests";
 import { nextDocNo } from "./numbering";
 import { postJournal } from "./ledger";
 import { D, Decimal, r2, parseDec } from "../money";
+import { linesFromForm, onLine } from "../line-form";
 import { optStr, required, str, normaliseTrn } from "../validate";
 import { addDot, stockIn, stockOut, today } from "./stock";
 import { categoriesOf, registerHandler, submitForApproval } from "./workflow";
@@ -104,6 +105,18 @@ export async function insertPoLine(c: PoolClient, po: { id: string; branch_id: s
 }
 
 /** A change made in the line table (qty, price, discount, tax): the line is worked out again, keeping its number and job. */
+/** The line edits sent with Save changes under the order lines; a line that did not change is left alone. */
+export async function updatePoLines(ctx: Ctx, poId: string, f: Record<string, unknown>) {
+  for (const [lineId, lf] of linesFromForm(f, ["qty", "unit_price", "discount", "vat_code"])) {
+    const l = await withTx(ctx, async (c) => (await c.query("SELECT * FROM po_line WHERE id = $1 AND po_id = $2", [lineId, poId])).rows[0]);
+    if (!l) continue;
+    const same = (v: string | undefined, cur: unknown) => !v ? true : (() => { try { return D(v).eq(D(String(cur ?? 0))); } catch { return false; } })();
+    if (same(lf.qty, l.qty) && same(lf.unit_price, l.unit_price) && same(lf.discount, l.discount) && (!lf.vat_code || lf.vat_code === l.vat_code)) continue;
+    try { await updatePoLine(ctx, lineId, lf); }
+    catch (e) { onLine(l.line_no, e); }
+  }
+}
+
 export async function updatePoLine(ctx: Ctx, lineId: string, f: Record<string, unknown>) {
   return withTx(ctx, async (c) => {
     const l = (await c.query("SELECT * FROM po_line WHERE id = $1", [lineId])).rows[0];

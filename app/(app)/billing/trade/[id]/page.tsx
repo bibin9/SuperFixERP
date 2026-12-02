@@ -47,16 +47,15 @@ export default async function TradeOrder({ params, searchParams }: { params: Pro
           <thead><tr><th>#</th><th>Part</th><th className="num">Qty</th>{g.showPrices && <th className="num">Unit price</th>}{g.showPrices && <th className="num">Discount</th>}{g.showPrices && <th className="num">Total incl. VAT</th>}<th className="num">Free here</th><th className="num">Delivered</th><th className="num">Invoiced</th>{quote && g.canEdit && <th><span className="vh">Actions</span></th>}</tr></thead>
           <tbody>{lines.map((l) => {
             const ed = quote && g.canEdit && g.showPrices;
-            const fid = `tl-${l.id}`;
             return (
             <tr key={l.id}><td>{l.line_no}</td><td>{l.description}</td>
-              <td className="num">{ed ? <input form={fid} name="qty" defaultValue={D(l.qty).toString()} inputMode="decimal" aria-label="Quantity" style={{ width: 80, minWidth: 60 }} /> : D(l.qty).toString()}</td>
-              {g.showPrices && <td className="num">{ed ? <input form={fid} name="price" placeholder={D(l.unit_price).toFixed(2)} inputMode="decimal" aria-label="Unit price (blank keeps the price list)" title="Blank keeps the price list" style={{ width: 100, minWidth: 70 }} /> : <Money v={l.unit_price} />}</td>}
-              {g.showPrices && <td className="num">{ed ? <input form={fid} name="discount" defaultValue={Number(l.discount_amount) ? D(l.discount_amount).toFixed(2) : ""} placeholder="0.00" inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /> : Number(l.discount_amount) ? <Money v={l.discount_amount} /> : ""}</td>}
+              <td className="num">{ed ? <input form="trade-lines" name={`ln.${l.id}.qty`} defaultValue={D(l.qty).toString()} inputMode="decimal" aria-label="Quantity" style={{ width: 80, minWidth: 60 }} /> : D(l.qty).toString()}</td>
+              {g.showPrices && <td className="num">{ed ? <input form="trade-lines" name={`ln.${l.id}.price`} placeholder={D(l.unit_price).toFixed(2)} inputMode="decimal" aria-label="Unit price (blank keeps the price)" title="Blank keeps the price" style={{ width: 100, minWidth: 70 }} /> : <Money v={l.unit_price} />}</td>}
+              {g.showPrices && <td className="num">{ed ? <input form="trade-lines" name={`ln.${l.id}.discount`} defaultValue={Number(l.discount_amount) ? D(l.discount_amount).toFixed(2) : ""} placeholder="0.00" inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /> : Number(l.discount_amount) ? <Money v={l.discount_amount} /> : ""}</td>}
               {g.showPrices && <td className="num"><Money v={l.line_total} /></td>}
               <td className="num">{D(l.free).lt(D(l.qty).minus(l.delivered_qty)) ? <span className="pill amber">{D(l.free).toString()}</span> : D(l.free).toString()}</td>
               <td className="num">{D(l.delivered_qty).toString()}</td><td className="num">{D(l.invoiced_qty).toString()}</td>
-              {quote && g.canEdit && <td style={{ whiteSpace: "nowrap" }}><form id={fid} action={tradeStepAction} style={{ display: "inline" }}>{hidden}<input type="hidden" name="line_id" value={l.id} />{ed && <button className="btn sm" name="step" value="update">Save</button>} <button className="btn ghost sm" name="step" value="remove" formNoValidate>Remove</button></form></td>}</tr>
+              {quote && g.canEdit && <td style={{ whiteSpace: "nowrap" }}><form action={tradeStepAction} style={{ display: "inline" }}>{hidden}<input type="hidden" name="line_id" value={l.id} /><button className="btn ghost sm" name="step" value="remove" formNoValidate>Remove</button></form></td>}</tr>
             );
           })}
           {!lines.length && !(quote && g.canEdit) && <tr><td colSpan={10} className="muted">No parts yet.</td></tr>}
@@ -74,7 +73,8 @@ export default async function TradeOrder({ params, searchParams }: { params: Pro
         </table></div>
         {quote && g.canEdit && (
           <div className="row" style={{ marginTop: 14 }}>
-            <form action={tradeStepAction} className="row shrink">{hidden}
+            <form action={tradeStepAction} id="trade-lines" className="row shrink">{hidden}
+              {g.showPrices && lines.length > 0 && <div className="shrink"><button className="btn" name="step" value="save">Save changes</button></div>}
               <div className="field"><label htmlFor="cref">Customer&apos;s LPO (when they confirm)</label><input id="cref" name="customer_ref" defaultValue={o.customer_ref ?? ""} /></div>
               <div className="shrink"><button className="btn green" name="step" value="confirm">Customer confirmed: make it a sales order</button></div></form>
             <form action={tradeStepAction} className="shrink">{hidden}<ConfirmButton name="step" value="cancel" className="btn ghost red-text" message="Cancel this quotation?">Cancel</ConfirmButton></form>
