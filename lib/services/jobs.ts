@@ -182,10 +182,30 @@ async function addLine(ctx: Ctx, owner: Owner, f: Record<string, unknown>) {
     if (f.request_key) {
       const prior = await claimRequest<{ id: string; belowMargin: boolean }>(c, ctx, f.request_key, "add_line", formPayload(owner, f));
       if (prior) return prior;
-      return finishRequest(c, f.request_key, await addLineIn(c, ctx, owner, f));
+      const r = await addLineIn(c, ctx, owner, f);
+      await quoteReportIn(c, ctx, owner, f.report_id, r.id);
+      return finishRequest(c, f.request_key, r);
     }
-    return addLineIn(c, ctx, owner, f);
+    const r = await addLineIn(c, ctx, owner, f);
+    await quoteReportIn(c, ctx, owner, f.report_id, r.id);
+    return r;
   });
+}
+
+/**
+ * Work added on the job card for a technician's "Found extra work" report closes that report as quoted, so the
+ * advisor does not have to remember to (UAT, 2 Dec: the report stayed "To quote" after the work was added).
+ */
+export async function quoteReportIn(c: PoolClient, ctx: Ctx, owner: Owner, reportId: unknown, lineId: string, label?: string) {
+  const rid = optStr(reportId);
+  if (!rid || owner.kind !== "job") return;
+  const x = (await c.query("SELECT status, branch_id FROM extra_work_report WHERE id = $1 AND job_card_id = $2 FOR UPDATE", [rid, owner.id])).rows[0];
+  if (!x) throw invalid("That extra work report is not on this job.");
+  if (x.status !== "open") return;
+  const what = label ?? (await c.query("SELECT description FROM job_line WHERE id = $1", [lineId])).rows[0]?.description ?? "";
+  const note = `Added under Job lines: ${what}`;
+  await c.query("UPDATE extra_work_report SET status = 'quoted', handled_by = $2, handled_at = now(), handled_note = $3 WHERE id = $1", [rid, ctx.userId, note]);
+  await audit(c, ctx, "extra_work_report", rid, "quoted", { note }, x.branch_id);
 }
 
 /** What the request key protects: the form's own fields, without the key and the page fields. */

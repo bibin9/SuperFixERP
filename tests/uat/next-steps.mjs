@@ -115,7 +115,11 @@ await step("NS-07", "Extra work on a running job: quote it, then send it, then t
   await priya.click("#quote button:has-text('Prepare approval message')"); await priya.waitForURL(/msg=/); await reload(priya);
   must(/Wait for the customer's answer/.test(await next(priya)), "after sending: " + await next(priya));
   await priya.locator(".nextstep a:has-text('Record the answer')").click(); const r = open(priya).first(); await r.waitFor();
-  await r.locator("select[name=channel]").selectOption("in_person"); await r.locator("button:has-text('Record answer')").click(); await closed(priya); await until(priya, /Send to quality check/);
+  await r.locator("select[name=channel]").selectOption("in_person"); await r.locator("button:has-text('Record answer')").click(); await closed(priya);
+  // Approved extra work with nobody on it is not on any technician's My jobs: Next step asks to assign it first.
+  await until(priya, /Assign the extra work/);
+  await priya.locator(".nextstep a:has-text('Assign technicians')").click(); const a = open(priya).first(); await a.waitFor();
+  await a.locator("input[name=technician_id]").first().check(); await a.locator("button:has-text('Save technicians')").click(); await closed(priya); await until(priya, /Send to quality check/);
   return await next(priya);
 });
 

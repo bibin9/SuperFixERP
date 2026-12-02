@@ -18,8 +18,17 @@ type Masters = { services: Row[]; items: Row[]; technicians: Row[]; bundles?: Ro
 export function WorkLines(p: {
   owner: { kind: "enquiry" | "job"; id: string }; back: string; lines: Row[]; m: Masters; canEdit: boolean; canSeePrices: boolean;
   canIssue?: boolean; canWithdraw?: boolean; billedIds?: string[]; discountEdit: boolean; priceEdit: boolean; open: boolean; quick?: { items?: QuickSpec | null; services?: QuickSpec | null };
+  /** Open "Found extra work" reports on the job: a line added for one closes it as quoted. */
+  reports?: { id: string; description: string; reported_name?: string }[];
 }) {
   const isJob = p.owner.kind === "job";
+  const forReport = isJob && p.reports?.length ? (
+    <div className="field"><label>For the extra work the technician found</label>
+      <select name="report_id" defaultValue={p.reports[0].id}>
+        {p.reports.map((r) => <option key={r.id} value={r.id}>{r.description}{r.reported_name ? ` (${r.reported_name})` : ""}</option>)}
+        <option value="">Not for a technician&apos;s report</option>
+      </select></div>
+  ) : null;
   // Each form gets its own request key, so a double press adds the line (or bundle) only once.
   const hidden = (<><input type="hidden" name="owner_kind" value={p.owner.kind} /><input type="hidden" name="owner_id" value={p.owner.id} /><input type="hidden" name="$back" value={p.back} /></>);
   const key = () => <input type="hidden" name="request_key" value={crypto.randomUUID()} />;
@@ -85,14 +94,14 @@ export function WorkLines(p: {
       {p.canEdit && p.open && (
         <div className="popbtns">
           <Popup id="add-labour" title={isJob ? "Add labour (extra work)" : "Add labour"} label="+ Add labour" className="btn sm">
-            <form action={addLineAction}>{hidden}{key()}<input type="hidden" name="line_type" value="labour" />
+            <form action={addLineAction}>{hidden}{key()}<input type="hidden" name="line_type" value="labour" />{forReport}
               <div className="field"><label>Service or labour</label><div className="picker"><select name="service_id" required>{p.m.services.map((s) => <option key={s.id} value={s.id}>{s.name_en} · {D(s.standard_hours).toString()} h{s.is_quick ? " · quick" : ""}</option>)}</select>
                 {p.quick?.services && <QuickAdd spec={p.quick.services} target="service_id" label="+ New service" />}</div></div>
               {p.discountEdit && <div className="field"><label>Discount AED (optional)</label><input name="discount_amount" inputMode="decimal" placeholder="0.00" /></div>}
               <button className="btn green">Add labour</button></form>
           </Popup>
           <Popup id="add-part" title={isJob ? "Add a part (extra work)" : "Add a part"} label="+ Add part" className="btn sm">
-            <form action={addLineAction}>{hidden}{key()}<input type="hidden" name="line_type" value="part" />
+            <form action={addLineAction}>{hidden}{key()}<input type="hidden" name="line_type" value="part" />{forReport}
               <ScanBox />
               <div className="field"><label>Part</label><div className="picker"><select name="item_id" required>{p.m.items.map((i) => <option key={i.id} value={i.id} data-codes={i.codes}>{i.part_no} · {i.description}{p.canSeePrices ? ` · AED ${i.list_price}` : ""}</option>)}</select>
                 {p.quick?.items && <QuickAdd spec={p.quick.items} target="item_id" label="+ New part" />}</div></div>
@@ -101,7 +110,7 @@ export function WorkLines(p: {
               <button className="btn green" style={{ marginTop: 6 }}>Add part</button></form>
           </Popup>
           <Popup id="add-outside" title={isJob ? "Add outside work (extra work)" : "Add outside work"} label="+ Add outside work" className="btn sm">
-            <form action={addLineAction}>{hidden}{key()}<input type="hidden" name="line_type" value="outside" />
+            <form action={addLineAction}>{hidden}{key()}<input type="hidden" name="line_type" value="outside" />{forReport}
               <div className="field"><label>Description</label><input name="description" required /></div>
               <div className="row"><div className="field"><label>Price AED</label><input name="unit_price" inputMode="decimal" required /></div>{p.discountEdit && <div className="field"><label>Discount AED (optional)</label><input name="discount_amount" inputMode="decimal" placeholder="0.00" /></div>}</div>
               <button className="btn green" style={{ marginTop: 6 }}>Add outside work</button></form>
@@ -113,7 +122,7 @@ export function WorkLines(p: {
           <summary><h3 style={{ display: "inline" }}>{isJob ? "Add a whole service package as extra work" : "Or add a whole service in one tap"}</h3></summary>
           <div className="bundle-grid">
             {p.m.bundles.slice(0, 6).map((b) => (
-              <form key={b.id} action={addBundleAction} className={`bundle${b.match ? " match" : ""}`}>{hidden}{key()}<input type="hidden" name="bundle_id" value={b.id} />
+              <form key={b.id} action={addBundleAction} className={`bundle${b.match ? " match" : ""}`}>{hidden}{key()}<input type="hidden" name="bundle_id" value={b.id} />{isJob && p.reports?.length === 1 && <input type="hidden" name="report_id" value={p.reports[0].id} />}
                 <div className="row bh">{b.match ? <span className="pill red">Fits this car</span> : <span className="pill">Bundle</span>}<span className="small muted">{b.labour_lines} labour · {b.part_lines} parts</span></div>
                 <b>{b.name_en}</b>
                 <div className="small muted">{b.lines.map((l: Row) => l.service_name ?? `${D(l.qty).toString()} × ${l.item_name}`).join(", ")}</div>
