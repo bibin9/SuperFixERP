@@ -21,4 +21,4 @@ export type HelpTopic = {
 export type FlowStep = { who: string; what: string; where?: string; note?: string };
 export type HelpFlow = { slug: string; title: string; summary: string; access: HelpAccess[]; steps: FlowStep[]; after?: string[]; topics?: string[] };
 
-export const GROUPS = ["Getting started", "Front office", "Workshop", "Parts", "Purchasing", "Billing", "Accounting", "HR", "Payroll", "Reports", "Administration"];
+export const GROUPS = ["Getting started", "Front office", "Workshop", "Parts", "Purchasing", "Billing", "Accounting", "HR", "Payroll", "Reports", "Settings"];

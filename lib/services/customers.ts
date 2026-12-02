@@ -115,7 +115,7 @@ async function buildCustomer(c: PoolClient, f: CustomerInput, before?: Record<st
     consolidated_invoice: f.consolidated_invoice === "on" || f.consolidated_invoice === true,
   };
   const level = (await c.query("SELECT 1 FROM lookup_value WHERE list = 'price_level' AND code = $1 AND active", [row.price_level])).rowCount;
-  if (!level) throw invalid("Choose a price level from the list (Master forms, Pick lists, price level).");
+  if (!level) throw invalid("Choose a price level from the list (Settings, Masters, Pick lists, price level).");
   if (row.peppol_id && !/^[0-9]{4}:[A-Za-z0-9.\-]{1,50}$/.test(String(row.peppol_id))) throw invalid("Peppol ID is the scheme and the ID, for example 0235:100234567800003.");
   for (const [k, list, lab] of [["licence_authority", "licence_authority", "Licence authority"], ["emirate", "emirate", "Emirate"]] as const)
     if (row[k] && !(await c.query("SELECT 1 FROM lookup_value WHERE list = $1 AND code = $2", [list, row[k]])).rowCount) throw invalid(`${lab}: choose from the list.`);
@@ -221,10 +221,10 @@ export async function createVehicle(ctx: Ctx, f: Record<string, unknown>): Promi
     const year = int(required(f.model_year, "Year"), "Year", 1950, new Date().getFullYear() + 1);
     const r = await c.query(
       `INSERT INTO vehicle (registered_in, plate_code, plate_number, vin, vin_missing_reason, make, model, model_year, engine, fuel, transmission, colour,
-                            mulkiya_expiry, odometer, owner_customer_id, duplicate_reason, created_by, updated_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17) RETURNING id`,
+                            mulkiya_expiry, odometer, owner_customer_id, duplicate_reason, created_by, updated_by, insurance_company)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,$18) RETURNING id`,
       [f.registered_in, plate.code, plate.number, vin, vinMissing, required(f.make, "Make"), required(f.model, "Model"), year, optStr(f.engine), optStr(f.fuel),
-        optStr(f.transmission), optStr(f.colour), optIsoDate(f.mulkiya_expiry, "mulkiya_expiry", "Mulkiya expiry"), optInt(f.odometer, "Odometer", 0, 5_000_000), owner, dups.length ? reason : null, ctx.userId],
+        optStr(f.transmission), optStr(f.colour), optIsoDate(f.mulkiya_expiry, "mulkiya_expiry", "Mulkiya expiry"), optInt(f.odometer, "Odometer", 0, 5_000_000), owner, dups.length ? reason : null, ctx.userId, optStr(f.insurance_company)],
     ).catch((e) => { if (e.code === "23505") throw invalid("A vehicle with this VIN already exists."); throw e; });
     await c.query("INSERT INTO vehicle_customer (vehicle_id, customer_id, relation) VALUES ($1,$2,'owner')", [r.rows[0].id, owner]);
     await audit(c, ctx, "vehicle", r.rows[0].id, "create", { plate: plate.key, vin, vin_scanned: vin ? f.vin_scanned === "1" : undefined });

@@ -10,7 +10,7 @@ import { addEnquiryLine, setNewTime, saveCheckin, listJobs, changeStatus } from 
 import { createEnquiry, listEnquiries } from "../lib/services/enquiries";
 import { createJobCard } from "./helpers";
 import { saveQuotation, sendQuotation, recordDecisionsByStaff } from "../lib/services/quotations";
-import { listBundles, addBundle, saveBundle, rankForVehicle } from "../lib/services/bundles";
+import { listBundles, addBundle, saveBundle, setBundleActive, rankForVehicle } from "../lib/services/bundles";
 import { prepareMessage } from "../lib/services/messaging";
 import * as pu from "../lib/services/purchasing";
 
@@ -60,6 +60,15 @@ test("service bundle: one tap adds every labour and part line; labour hours foll
   await rejects(saveBundle(admin, { code: "B-TYR4", name_en: "Dup" }, [{ kind: "labour", ref: svc["ALIGN"], qty: "1" }]), "validation", /exists/);
   const nid = await saveBundle(admin, { code: "b-align", name_en: "Alignment only" }, [{ kind: "labour", ref: svc["ALIGN"], qty: "1" }]);
   assert.equal((await adminQuery("SELECT code FROM service_bundle WHERE id = $1", [nid]))[0].code, "B-ALIGN");
+  // UAT, 2 Dec: a bundle line can carry its own price, used when the bundle is added; a bundle can be switched off.
+  const priced = await saveBundle(admin, { code: "B-PRICED", name_en: "Priced" }, [{ kind: "labour", ref: svc["ALIGN"], qty: "1", price: "100" }]);
+  assert.equal(Number((await listBundles(admin, { all: true })).find((b) => b.id === priced)!.price), 75); // 0.75 h at 100
+  const e2 = await createEnquiry(priya, { follow_up_at: "2026-12-01T10:00", customer_id: cust, vehicle_id: veh, service_asked: "align", source: "walk_in" });
+  await addBundle(priya, { kind: "enquiry", id: e2.id }, priced);
+  assert.equal(Number((await adminQuery("SELECT unit_price FROM job_line WHERE enquiry_id = $1", [e2.id]))[0].unit_price), 100);
+  await rejects(setBundleActive(priya, priced, false), "forbidden");
+  await setBundleActive(admin, priced, false);
+  assert.ok(!(await listBundles(priya)).some((b) => b.id === priced));
 });
 
 test("send new time: needs a later time and a reason; the job is updated and the WhatsApp text carries the new time", async () => {

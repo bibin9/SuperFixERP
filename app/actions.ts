@@ -15,7 +15,7 @@ import { saveQuotation, sendQuotation, recordDecisionsByStaff, submitPublicDecis
 import { act } from "@/lib/services/workflow";
 import { receiveStock, issueToJobLine, returnFromJobLine } from "@/lib/services/stock";
 import { prepareMessage, confirmMessageSent } from "@/lib/services/messaging";
-import { addBundle, saveBundle, addServices } from "@/lib/services/bundles";
+import { addBundle, saveBundle, addServices, setBundleActive } from "@/lib/services/bundles";
 import * as admin from "@/lib/services/admin";
 import { saveStyle } from "@/lib/services/style";
 import * as tablets from "@/lib/services/tablets";
@@ -160,8 +160,14 @@ export async function addSuggestedAction(fd: FormData) {
 export async function saveBundleAction(fd: FormData) {
   const ctx = await requireCtx();
   const f = obj(fd);
-  const lines = fd.getAll("l_kind").map((k, i) => ({ kind: String(k), ref: String(fd.getAll("l_ref")[i] ?? ""), qty: String(fd.getAll("l_qty")[i] ?? "") }));
+  const lines = fd.getAll("l_kind").map((k, i) => ({ kind: String(k), ref: String(fd.getAll("l_ref")[i] ?? ""), qty: String(fd.getAll("l_qty")[i] ?? ""), price: String(fd.getAll("l_price")[i] ?? "") }));
   await run("/admin/bundles" + (f.id ? `?id=${f.id}` : "?new=1"), async () => { await saveBundle(ctx, f, lines); return withQ("/admin/bundles", "ok", "Bundle saved"); });
+}
+
+export async function bundleActiveAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const on = fd.get("active") === "1";
+  await run("/admin/bundles", async () => { const n = await setBundleActive(ctx, String(fd.get("id")), on); return withQ("/admin/bundles", "ok", `${n} switched ${on ? "on" : "off"}`); });
 }
 
 export async function removeLineAction(fd: FormData) {

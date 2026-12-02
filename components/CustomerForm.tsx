@@ -6,7 +6,7 @@ import { cleanIdNumber, idRule } from "@/lib/id-rules";
 type Opt = { code: string; name: string; id_types?: string[] };
 
 type Lk = { list: string; code: string; name_en: string };
-export function CustomerForm({ back, countries, titles, lookups = [], c, dups }: { back: string; countries: Opt[]; titles: { code: string; name_en: string }[]; lookups?: Lk[]; c?: Record<string, any>; dups?: { kind: string; id: string; label: string }[] }) {
+export function CustomerForm({ back, countries, titles, lookups = [], terms = [], c, dups }: { back: string; countries: Opt[]; titles: { code: string; name_en: string }[]; lookups?: Lk[]; terms?: { name: string; days: number }[]; c?: Record<string, any>; dups?: { kind: string; id: string; label: string }[] }) {
   const list = (l: string) => lookups.filter((x) => x.list === l);
   const v = (k: string) => (c?.[k] ?? "") as string;
   const [ctype, setCtype] = useState<string>(v("customer_type") || "individual");
@@ -63,7 +63,9 @@ export function CustomerForm({ back, countries, titles, lookups = [], c, dups }:
       <div className="row">
         <div className="field"><label>TRN (VAT-registered business)</label><input name="trn" defaultValue={v("trn")} inputMode="numeric" maxLength={20} placeholder="15 digits starting 100" /></div>
         <div className="field"><label>Credit limit (AED)</label><input name="credit_limit" defaultValue={v("credit_limit") || "0"} /></div>
-        <div className="field"><label>Payment terms (days)</label><input name="payment_terms_days" defaultValue={v("payment_terms_days") || "0"} /></div>
+        <div className="field"><label>Payment terms</label><select name="payment_terms_days" defaultValue={String(v("payment_terms_days") || "0")}>
+          {!terms.some((t) => String(t.days) === String(v("payment_terms_days") || "0")) && <option value={String(v("payment_terms_days") || "0")}>{v("payment_terms_days") || "0"} days</option>}
+          {terms.map((t) => <option key={t.days} value={String(t.days)}>{t.name}</option>)}</select></div>
         <div className="field"><label>Fleet discount %</label><input name="fleet_discount_pct" defaultValue={v("fleet_discount_pct") || "0"} /></div>
         <div className="field"><label>Price level</label>
           <select name="price_level" required defaultValue={v("price_level") || "retail"}>{list("price_level").map((x) => <option key={x.code} value={x.code}>{x.name_en}</option>)}</select></div>

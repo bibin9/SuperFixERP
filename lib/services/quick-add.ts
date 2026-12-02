@@ -3,6 +3,7 @@ import { withTx } from "../db";
 import { invalid } from "../errors";
 import { createCustomer, createVehicle } from "./customers";
 import { MASTERS, masterModule, saveMaster } from "./master-forms";
+import { carLists } from "./masters";
 
 /**
  * "+ New" from the place a master is picked (a customer on an enquiry, a part on a job line, a supplier
@@ -43,6 +44,7 @@ export function canQuickAdd(ctx: Ctx, kind: QuickKind) {
  * money rules (tax codes, payment methods, accounts, price lists) stay with the Admin.
  */
 const ADD_FROM: Record<string, Screen> = {
+  "vehicle-makes": "customers", "vehicle-models": "customers", "vehicle-colours": "customers", "insurance-companies": "customers", skills: "workshop",
   items: "stock", suppliers: "purchasing", services: "jobs", complaints: "jobs", bays: "jobs", titles: "customers", plates: "customers", countries: "customers",
   "list:enquiry_source": "jobs", "list:lost_reason": "jobs", "list:complaint_source": "customers", "list:delay_reason": "jobs", "list:pause_reason": "workshop",
   "list:service_category": "jobs", "list:adjustment_reason": "stock", "list:supplier_return_reason": "stock", "list:item_category": "stock", "list:uom": "stock",
@@ -113,15 +115,18 @@ export async function quickSpec(ctx: Ctx, kind: QuickKind): Promise<QuickSpec | 
     if (kind === "vehicle") {
       const plates = (await c.query("SELECT code, name, code_values FROM plate_template WHERE active ORDER BY country_code <> 'AE', name")).rows;
       const codes = Object.fromEntries(plates.map((p) => [p.code, (p.code_values ?? []).map((v: string) => [v, v] as [string, string])]));
+      const cars = await carLists(c);
+      const pairs = (xs: string[]) => xs.map((x) => [x, x] as [string, string]);
       return { kind, title: "New car", fields: [
         { name: "registered_in", label: "Registered in", type: "select", required: true, def: "AUH", options: plates.map((p) => [p.code, p.name]) },
         { name: "plate_code", label: "Plate code", type: "text", required: true, dep: { on: "registered_in", map: codes } },
         { name: "plate_number", label: "Plate number", type: "text", required: true },
-        { name: "make", label: "Make", type: "text", required: true }, { name: "model", label: "Model", type: "text", required: true },
+        { name: "make", label: "Make", type: "select", required: true, options: pairs(cars.makes.map((m) => m.name)) },
+        { name: "model", label: "Model", type: "select", required: true, dep: { on: "make", map: Object.fromEntries(cars.makes.map((m) => [m.name, pairs(m.models)])) } },
         { name: "model_year", label: "Year", type: "number", required: true },
         { name: "vin", label: "VIN (17 characters)", type: "text", vin: true },
         { name: "vin_missing_reason", label: "If no VIN, why", type: "text", hint: "Needed when the VIN is left empty" },
-        { name: "colour", label: "Colour", type: "text" }, { name: "odometer", label: "Odometer (km)", type: "number" },
+        { name: "colour", label: "Colour", type: "select", options: pairs(cars.colours) }, { name: "odometer", label: "Odometer (km)", type: "number" },
       ] };
     }
     if (kind.startsWith("list:")) {
@@ -184,8 +189,9 @@ export async function quickSave(ctx: Ctx, kind: QuickKind, f: Record<string, str
   const form = Object.fromEntries(Object.entries(f).filter(([k]) => allowed.includes(k)));
   const r = await saveMaster(ctx, kind, form, null, { addFrom: viaFrom(ctx, kind) });
   const keys = JSON.parse(r.key) as string[];
-  const id = keys[keys.length - 1];
-  return { ok: true, id, label: await labelOf(ctx, kind, id) };
+  // Payment terms are picked by their number of days.
+  const id = kind === "payment-terms" ? String(parseInt(form.days ?? "", 10)) : keys[keys.length - 1];
+  return { ok: true, id, label: kind === "payment-terms" ? String(form.name ?? id) : await labelOf(ctx, kind, id) };
 }
 
 async function labelOf(ctx: Ctx, kind: QuickKind, id: string) {

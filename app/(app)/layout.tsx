@@ -44,28 +44,35 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const ownerHome = seesOwner && role?.homeScreen === "dashboard";
   const savedMenu = seesReports ? await menuReports(ctx) : [];
   const unread = seesReports ? await unreadInbox(ctx) : 0;
+  // Seven groups (UAT, 2 Dec): the enquiry → quotation → job → invoice flow in one; Help is under the user's name.
   const menu: [string, [string, string, boolean, number?, string?][]][] = [
-    ["Front office", [
-      ["/owner", "Owner dashboard", seesOwner],
+    ["Workshop", [
       [ownerHome ? "/?home=1" : "/", "Home", true],
+      ["/owner", "Owner dashboard", seesOwner],
+      ["/my-jobs", "My jobs", role?.roleCode === "technician"],
       ["/enquiries", "Enquiries", can("customers")],
       ["/quotations", "Quotations", can("customers") || can("jobs")],
       ["/bookings", "Booking calendar", can("customers")],
       ["/workshop/keys", "Key drop", !!ctx.currentBranchId && can("customers"), keyDrops || undefined],
-      ["/customers", "Customers & vehicles", can("customers")],
       ["/jobs", "Job cards", can("jobs") || can("workshop")],
-      ["/approvals", "Approvals", can("approvals"), pending],
-      ["/feedback", "Customer feedback", can("jobs")],
-      ["/complaints", "Complaints", can("jobs")],
-    ]],
-    ["Workshop", [
       ["/workshop", "Workshop board", can("workshop"), undefined, lateJobs ? `${lateJobs} late` : undefined],
       ["/workshop/time", "Technician time", can("workshop")],
       ["/workshop/tablets", "Bay tablets", !!ctx.currentBranchId && canAnywhere(ctx, "workshop", "edit")],
-      ["/my-jobs", "My jobs", role?.roleCode === "technician"],
       ["/workshop/runs", "Pickup & recovery", can("jobs") || can("customers") || can("workshop")],
+      ["/approvals", "Approvals", can("approvals"), pending],
+      ["/invoices", "Invoices", can("invoices")],
+      ["/billing/counter-sale", "Counter sale", can("invoices", "create")],
+      ["/billing/quick", "Quick job", can("invoices", "create") && can("jobs", "create")],
+      ["/billing/trade", "Trade orders", can("invoices")],
+      ["/billing/advances", "Advances", can("invoices")],
+      ["/billing/cheques", "Cheques", can("invoices")],
+      ["/billing/credit-notes", "Credit notes", can("invoices")],
+      ["/billing/cash", "Cash closing", can("invoices")],
+      ["/customers", "Customers & vehicles", can("customers")],
+      ["/feedback", "Customer feedback", can("jobs")],
+      ["/complaints", "Complaints", can("jobs")],
     ]],
-    ["Parts", [
+    ["Stock & purchase", [
       ["/stock", "Stock on hand", can("stock")],
       ["/stock/planning", "Parts planning", can("stock")],
       ["/stock/reorder", "Low stock", can("stock"), lowStock],
@@ -73,22 +80,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       ["/stock/transfers", "Transfer orders", can("stock")],
       ["/stock/tyres", "Tyres and batteries", can("stock")],
       ["/stock/adjustments", "Stock adjustments", can("stock")],
-    ]],
-    ["Purchasing", [
       ["/purchasing", "Purchase orders", can("purchasing")],
+      ["/purchasing/direct", "Buy for a job", can("purchasing")],
       ["/purchasing/bills", "Supplier bills", can("purchasing") || can("accounting")],
       ["/purchasing/petty-cash", "Petty cash", can("purchasing") || can("accounting")],
-      ["/purchasing/direct", "Buy for a job", can("purchasing")],
-    ]],
-    ["Billing", [
-      ["/invoices", "Invoices", can("invoices")],
-      ["/billing/counter-sale", "Counter sale", can("invoices", "create")],
-      ["/billing/trade", "Trade orders", can("invoices")],
-      ["/billing/quick", "Quick job", can("invoices", "create") && can("jobs", "create")],
-      ["/billing/advances", "Advances", can("invoices")],
-      ["/billing/cheques", "Cheques", can("invoices")],
-      ["/billing/credit-notes", "Credit notes", can("invoices")],
-      ["/billing/cash", "Cash closing", can("invoices")],
     ]],
     ["Accounting", [
       ["/accounts", "Financial statements", can("accounting")],
@@ -100,15 +95,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       ["/accounts/periods", "Month end", can("accounting")],
     ]],
     ["HR", [
-      ["/me", "My HR", true],
+      ["/me", "My HR", can("hr")], // everyone else has it under their name at the top
       ["/hr", "HR dashboard", can("hr")],
       ["/hr/employees", "Employees", can("hr")],
       ["/hr/attendance", "Attendance & roster", can("hr")],
       ["/hr/leave", "Leave and overtime", can("hr")],
       ["/hr/letters", "Letters", can("hr")],
       ["/hr/recruitment", "Recruitment", can("hr")],
-    ]],
-    ["Payroll", [
       ["/payroll", "Payroll runs", seesPayroll(ctx)],
       ["/payroll/revisions", "Salary updates", seesPayroll(ctx)],
       ["/payroll/loans", "Advances and loans", seesPayroll(ctx)],
@@ -122,21 +115,16 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       ["/reports/inbox", "Report inbox", seesReports, unread],
       ["/reports/archive", "Archive", seesReports],
     ]],
-    ["Administration", [
+    ["Settings", [
+      ["/admin/masters", "Masters", can("settings") || can("hr")],
       ["/admin/branches", "Branches", can("admin")],
       ["/admin/users", "Users & access", can("admin")],
       ["/admin/roles", "Roles & permissions", can("admin")],
-      ["/admin/masters", "Master forms", can("settings") || can("hr")],
-      ["/admin/bundles", "Service bundles", can("settings")],
       ["/admin/workflows", "Approval workflows", can("settings")],
       ["/admin/numbering", "Document numbering", can("settings")],
       ["/admin/settings", "Settings", can("settings")],
       ["/admin/style", "Look and night mode", can("settings")],
       ["/admin/audit", "Audit log", can("audit")],
-    ]],
-    ["Help", [
-      ["/help", "User guide", true],
-      ["/help#flows", "Process flows", true],
     ]],
   ];
   const groups: NavGroup[] = menu
@@ -186,7 +174,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <Bell alerts={alerts} /></>}
           <ThemeToggle initial={theme} />
           <div className="clock" title="Today"><Icon name="clock" size={16} className="cicon" />{new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "Asia/Dubai" }).format(new Date())}</div>
-          <div className="who"><span className="avatar" aria-hidden>{ctx.fullName.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase()}</span><span><b>{ctx.fullName}</b><br />{role?.roleName}{ctx.allBranches ? " · all branches" : ""}</span></div>
+          <details className="who-menu"><summary className="who" aria-label="Your menu: help and sign out"><span className="avatar" aria-hidden>{ctx.fullName.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase()}</span><span><b>{ctx.fullName}</b><br />{role?.roleName}{ctx.allBranches ? " · all branches" : ""}</span></summary>
+            <div className="who-pop">
+              <a href="/help">User guide</a>
+              <a href="/help#flows">Process flows</a>
+              {!ctx.pinOnly && <a href="/me">My HR</a>}
+              <form action={logoutAction}><button type="submit">Sign out</button></form>
+            </div>
+          </details>
         </header>
         <main className="main">{children}</main>
         {/* Labels the phone card lists before first paint, so nothing shifts when the page hydrates. */}

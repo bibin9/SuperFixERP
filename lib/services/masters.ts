@@ -17,5 +17,17 @@ export async function masters(ctx: Ctx) {
     paymentMethods: (await c.query("SELECT code, name, needs_reference FROM payment_method WHERE active ORDER BY sort, name")).rows,
     lookups: (await c.query("SELECT list, code, name_en FROM lookup_value WHERE active ORDER BY list, sort")).rows,
     technicians: ctx.currentBranchId ? await techniciansAt(c, ctx.currentBranchId) : [],
+    ...(await carLists(c)),
   }));
+}
+
+/** Makes with their models, colours, insurers and payment terms (UAT, 2 Dec): the dropdowns on cars and customers. */
+export async function carLists(c: { query: (q: string) => Promise<{ rows: any[] }> }) { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const makes = (await c.query("SELECT mk.name, coalesce(array_agg(md.name ORDER BY md.name) FILTER (WHERE md.id IS NOT NULL), '{}') models FROM vehicle_make mk LEFT JOIN vehicle_model md ON md.make_id = mk.id AND md.active WHERE mk.active GROUP BY mk.id ORDER BY mk.sort, mk.name")).rows as { name: string; models: string[] }[];
+  return {
+    makes,
+    colours: (await c.query("SELECT name FROM vehicle_colour WHERE active ORDER BY sort, name")).rows.map((r) => r.name as string),
+    insurers: (await c.query("SELECT name FROM insurance_company WHERE active ORDER BY name")).rows.map((r) => r.name as string),
+    paymentTerms: (await c.query("SELECT name, days FROM payment_term WHERE active ORDER BY days")).rows as { name: string; days: number }[],
+  };
 }

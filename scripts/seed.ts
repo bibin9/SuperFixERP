@@ -55,6 +55,8 @@ export async function seed(adminUrl: string, opts: { demoJobs?: boolean; history
     // The owner's own voucher goes to the accountant (a user never approves their own document).
     // The foreman supervises, so only part of his day is bookable (Technician capacity master).
     await c.query("INSERT INTO technician_capacity (user_id, daily_hours, note) SELECT id, 4, 'Foreman: supervises, so only part of the day is bookable' FROM app_user WHERE username = 'khalid'");
+    await c.query(`INSERT INTO technician_skill (user_id, skill_id) SELECT u.id, s.id FROM (VALUES ('ramesh','Mechanical'),('ramesh','A/C'),('arjun','Electrical'),('arjun','Diagnostics'),('khalid','Mechanical'))
+      x(u, s) JOIN app_user u ON u.username = x.u JOIN skill s ON s.name = x.s ON CONFLICT DO NOTHING`);
     await c.query("UPDATE workflow_step s SET backup_user_id = (SELECT id FROM app_user WHERE username = 'maryam') FROM workflow w WHERE w.id = s.workflow_id AND w.doc_type = 'voucher'");
     await c.query("COMMIT");
   } catch (e) {

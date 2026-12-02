@@ -1,3 +1,4 @@
+import { NameSelect } from "@/components/CarFields";
 import { AutoUploadFile } from "@/components/AutoSubmit";
 import { RecordHistory } from "@/components/RecordHistory";
 import { RunForm, RunsTable } from "@/components/RunsPanel";
@@ -352,7 +353,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                   <div className="field"><label>Fuel (0 to 8)</label><input name="fuel_level" type="number" min={0} max={8} defaultValue={job.fuel_level ?? job.enquiry_fuel ?? ""} /></div>
                   {!job.vin ? <div className="field"><label>VIN (chassis no.)</label><input name="vin" maxLength={17} autoCapitalize="characters" placeholder="Not on the car's record yet" /></div>
                     : <div className="field"><label>VIN</label><div className="small" style={{ padding: "8px 0" }}>{job.vin}</div></div>}
-                  <div className="field"><label>Colour</label><input name="colour" defaultValue={job.colour ?? ""} /></div>
+                  <NameSelect name="colour" label="Colour" values={m.colours} value={job.colour} add="vehicle-colours" />
                 </div>
                 <CarDamage initial={job.damage_marks ?? []} />
                 {!job.checkin_signature && <>
