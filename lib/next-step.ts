@@ -6,7 +6,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Row = Record<string, any>;
 
-export type StepLink = { href: string; text: string; ghost?: boolean };
+export type StepLink = { href: string; text: string; ghost?: boolean; /** Submits this form on the page instead of following href. */ form?: string };
 export type QuoteStep = { title: string; hint: string; links: StepLink[] };
 
 /** Quotation states in which the quotation is still being worked on or waiting for an answer. */
@@ -55,7 +55,7 @@ export function quoteStep(o: {
     return {
       title: o.isJob ? "Send the extra work to the customer" : "Send the quotation",
       hint: `${q!.doc_no} is ready. Send it on WhatsApp. If the customer is here or on the phone, record their answer straight away.${o.canEdit ? "" : advisor}`,
-      links: o.canEdit ? [{ href: "#quote", text: "Send on WhatsApp" }, { href: "#record-answer", text: "Customer is here: record answer", ghost: true }] : [],
+      links: o.canEdit ? [{ href: "#quote", form: "send-quote", text: "Send on WhatsApp" }, { href: "#record-answer", text: "Customer is here: record answer", ghost: true }] : [],
     };
   }
   return {

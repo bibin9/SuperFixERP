@@ -1,3 +1,4 @@
+import { summaryOf } from "@/lib/services/quote-flow";
 import { headers } from "next/headers";
 import { requireCtx } from "@/lib/session";
 import { getEnquiry } from "@/lib/services/enquiries";
@@ -99,7 +100,8 @@ export default async function QuotationPage({ params, searchParams }: { params: 
 
       <div className="card" id="request">
         <h2>Customer request</h2>
-        <p style={{ margin: "4px 0" }}><b>{e.service_asked}</b></p>
+        {/* The summary made from the complaints is not shown again above them (UAT, 2 Dec). */}
+        {e.service_asked && e.service_asked !== summaryOf(e.complaints ?? "") && <p style={{ margin: "4px 0" }}><b>{e.service_asked}</b></p>}
         {e.complaints && <p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0" }}><b>Complaints:</b> {e.complaints}</p>}
         <p className="small muted" style={{ margin: 0 }}>From enquiry <Link href={`/enquiries/${e.id}`}>{e.doc_no}</Link> · {dt(e.created_at)} · advisor {e.assigned_name ?? "—"}. Each line below says which request it answers.</p>
       </div>
@@ -129,7 +131,7 @@ export default async function QuotationPage({ params, searchParams }: { params: 
           {!converted && <WorkLines save={needsSave(canQuote, open, lines) ? <SaveQuoteForm enquiryId={e.id} back={back} discountEdit={fieldLevel(ctx, "discount", b) === "edit"} isJob={false} q={quotations[0]} /> : null} quick={quick} owner={{ kind: "enquiry", id: e.id }} back={back} lines={lines} m={m} canEdit={canQuote} canSeePrices={canSeePrices}
             discountEdit={fieldLevel(ctx, "discount", b) === "edit"} priceEdit={fieldLevel(ctx, "selling_price", b) === "edit"} open={open} requests={requests} />}
           <QuotationPanel enquiryId={e.id} back={back} origin={origin} quotations={quotations} quotationLines={quotationLines} lines={lines}
-            canEdit={canQuote && open} canSeePrices={canSeePrices} discountEdit={fieldLevel(ctx, "discount", b) === "edit"} open={open && !converted} isJob={false} saveBelowLines={!converted} />
+            canEdit={canQuote && open} canSeePrices={canSeePrices} discountEdit={fieldLevel(ctx, "discount", b) === "edit"} open={open && !converted} isJob={false} saveBelowLines={!converted} linesShown={!converted} />
         </>
       ) : (
         <div className="card"><h2>Lines on {q.doc_no}</h2>

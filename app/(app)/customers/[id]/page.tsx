@@ -25,13 +25,15 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       <Flash sp={sp} />
       <div className="card">
         <h2>Vehicles</h2>
-        <table>
+        {vehicles.length === 0 && <p className="small muted">No vehicle yet.</p>}
+        {vehicles.length > 0 && <table>
           <thead><tr><th>Plate</th><th>Vehicle</th><th>VIN</th><th>Odometer</th></tr></thead>
           <tbody>{vehicles.map((v) => <tr key={v.id}><td><Link href={`/vehicles/${v.id}`} aria-label={plate(v)}><Plate v={v} /></Link></td><td>{v.make} {v.model} {v.model_year}</td><td>{v.vin ?? <span className="muted">n/a: {v.vin_missing_reason}</span>}</td><td className="num">{v.odometer?.toLocaleString()}</td></tr>)}</tbody>
-        </table>
+        </table>}
+        {/* Add vehicle is folded until needed (UAT, 2 Dec: a full empty form on every customer). */}
         {can(ctx, "customers", "create") && (
-          <form action={addVehicleAction} style={{ marginTop: 14 }}>
-            <h3>Add vehicle</h3>
+          <details open={!!vdups || !vehicles.length} style={{ marginTop: 10 }}><summary className="btn ghost sm" style={{ display: "inline-flex" }}>+ Add vehicle</summary>
+          <form action={addVehicleAction} style={{ marginTop: 10 }}>
             {vdups && (
               <div className="flash warn"><b>Matches an existing vehicle:</b>
                 <ul>{vdups.map((d: { id: string; kind: string; label: string }) => <li key={d.id}>{d.kind}: <a href={`/vehicles/${d.id}`}>{d.label}</a></li>)}</ul>
@@ -53,9 +55,10 @@ export default async function CustomerPage({ params, searchParams }: { params: P
               <div className="field"><label>Colour</label><input name="colour" defaultValue={vf.colour} /></div>
               <div className="field"><label>Odometer</label><input name="odometer" defaultValue={vf.odometer} /></div>
               <div className="field"><label>Mulkiya expiry</label><input type="date" name="mulkiya_expiry" defaultValue={vf.mulkiya_expiry} /></div>
-              <div className="shrink"><button className="btn">Add vehicle</button></div>
+              <div className="shrink"><button className="btn green">Add vehicle</button></div>
             </div>
           </form>
+          </details>
         )}
       </div>
       {c.customer_type !== "individual" && <div className="card" id="drivers"><h2>Approved drivers</h2>
@@ -75,9 +78,9 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         </form>}
       </div>}
       {can(ctx, "customers", "edit") && <div className="card"><h2>Details</h2><CustomerForm back={back} countries={m.countries} titles={m.titles} lookups={m.lookups} c={c} dups={sp.dups ? JSON.parse(sp.dups) : undefined} /></div>}
-      <div className="card"><h2>Consent history (PDPL)</h2>
+      {consents.length > 0 && <div className="card"><h2>Consent history (PDPL)</h2>
         <table><tbody>{consents.map((x) => <tr key={x.id}><td>{x.consent ? "Opted in" : "Not opted in"}</td><td>{label(x.channel)}</td><td className="muted">{dt(x.at)}</td></tr>)}</tbody></table>
-      </div>
+      </div>}
     </>
   );
 }

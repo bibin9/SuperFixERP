@@ -1,3 +1,4 @@
+import { summaryOf } from "@/lib/services/quote-flow";
 import { RecordHistory } from "@/components/RecordHistory";
 import { docHistory } from "@/lib/services/history";
 import { requireCtx } from "@/lib/session";
@@ -87,7 +88,7 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
           title = "Quotation created";
           hint = e.status === "approved"
             ? `The customer approved ${q.doc_no}. Create the job card from the quotation.`
-            : `${q.doc_no} is ${(step?.title ?? "being prepared").toLowerCase()}. The work is priced, sent and answered on the quotation.`;
+            : `Next on ${q.doc_no}: ${(step?.title ?? "finish the quotation").toLowerCase()}. The work is priced, sent and answered on the quotation.`;
           action = <Link className="btn green" href={`/quotations/${q.id}${e.status === "approved" ? "#create-job" : ""}`}>{e.status === "approved" ? "Create job card" : `Open quotation ${q.doc_no}`}</Link>;
         }
         return (
@@ -137,7 +138,7 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
             </Popup></div>}
           </div>
           <div className="callout info" style={{ margin: "8px 0", display: "block" }} id="request"><div className="small muted">Customer request</div>
-            <div><b>{e.service_asked}</b></div>
+            {e.service_asked && e.service_asked !== summaryOf(e.complaints ?? "") && <div><b>{e.service_asked}</b></div>}
             {e.complaints && <div className="small" style={{ whiteSpace: "pre-wrap" }}><b>Complaints:</b> {e.complaints}</div>}</div>
           <p className="small">Source {label(e.source)} · advisor {e.assigned_name ?? "—"} · follow up {dt(e.follow_up_at) || "—"}</p>
           <div className="small">Customer <b>{e.customer_id ? custName(e) : <span className="muted">not picked yet</span>}</b> · car <b>{car ? `${plate(car)} · ${car.make} ${car.model}` : <span className="muted">not picked yet</span>}</b></div>
@@ -166,7 +167,7 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
         <div className="card" id="quote"><div className="row" style={{ alignItems: "center" }}>
           <div><h2 style={{ margin: 0 }}>Quotation <Link href={`/quotations/${q.id}`}>{q.doc_no}</Link> <Status s={q.status} /></h2>
             <div className="small muted">{lines.length} line{lines.length === 1 ? "" : "s"}{canSeePrices && q.grand_total !== undefined && Number(q.grand_total) > 0 ? <> · quoted AED <Money v={q.grand_total} /> · approved AED <Money v={q.approved_total} /></> : null}{quotations.length > 1 ? ` · revision ${q.revision}` : ""}</div></div>
-          <div className="shrink"><Link className="btn" href={`/quotations/${q.id}`}>Open quotation</Link></div></div></div>
+</div></div>
       )}
 
       <div className="grid2">

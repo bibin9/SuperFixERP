@@ -9,8 +9,10 @@ import { useSearchParams } from "next/navigation";
  */
 const KEY = "sf-popup";
 
-export function Popup({ label, title, children, className, wide, id }: {
+export function Popup({ label, title, children, className, wide, id, noButton }: {
   label: React.ReactNode; title: string; children: React.ReactNode; className?: string; wide?: boolean; id?: string;
+  /** Opened only from elsewhere (a "#id" link, e.g. the next-step button at the bottom): no button of its own. */
+  noButton?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const saving = useRef(false);
@@ -68,7 +70,7 @@ export function Popup({ label, title, children, className, wide, id }: {
         <div className="popup-body">{children}</div>
       </dialog>
       {/* After the dialog in the page order, so a search for the save button finds the one inside first. */}
-      <button type="button" className={className ?? "btn sm"} onClick={open} data-popup={id ?? ""}>{label}</button>
+      {!noButton && <button type="button" className={className ?? "btn sm"} onClick={open} data-popup={id ?? ""}>{label}</button>}
     </>
   );
 }
