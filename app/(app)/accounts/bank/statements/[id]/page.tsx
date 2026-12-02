@@ -19,7 +19,7 @@ export default async function Reconcile({ params, searchParams }: { params: Prom
     <>
       <PageHead title={`Reconcile ${r.s.bank_name}`} sub={`${r.s.file_name} · ${d(String(r.s.date_from).slice(0, 10))} to ${d(String(r.s.date_to).slice(0, 10))} · ${unmatched} line(s) not matched`}>
         <Status s={r.s.status} /><PrintButton />
-        {open && canAnywhere(ctx, "accounting", "approve") && <form action={statementLineAction}><input type="hidden" name="statement_id" value={id} /><ConfirmButton className="btn green" name="do" value="finish" message="Finish and lock this statement?">Finish and lock</ConfirmButton></form>}
+        {/* Finish is at the bottom, after the lines (UAT, 2 Dec). */}
       </PageHead>
       <Flash sp={sp} />
       <div className="card">
@@ -49,6 +49,7 @@ export default async function Reconcile({ params, searchParams }: { params: Prom
         </tbody></table>
         <p className="small muted"><Link href="/accounts/bank">Back to bank</Link></p>
       </div>
+      {open && canAnywhere(ctx, "accounting", "approve") && <form action={statementLineAction} className="card row no-print"><input type="hidden" name="statement_id" value={id} /><ConfirmButton className="btn green" name="do" value="finish" message="Finish and lock this statement?">Finish and lock</ConfirmButton></form>}
     </>
   );
 }
