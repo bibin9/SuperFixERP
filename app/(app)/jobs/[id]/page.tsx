@@ -27,6 +27,7 @@ import { D } from "@/lib/money";
 import { withTx } from "@/lib/db";
 import { Popup } from "@/components/Popup";
 import { quickSpec } from "@/lib/services/quick-add";
+import { technicianGaps, techniciansAt } from "@/lib/services/technicians";
 
 export default async function JobPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
@@ -37,10 +38,9 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const [m0, bundles, photos] = await Promise.all([masters(ctx), listBundles(ctx), checkinPhotos(ctx, id)]);
   // Technicians and bays of the job's own branch, whichever branch is picked at the top of the screen.
   const floor = await withTx(ctx, async (c) => ({
-    technicians: (await c.query(
-      `SELECT DISTINCT u.id, u.full_name FROM user_branch_role ubr JOIN app_user u ON u.id = ubr.user_id JOIN role r ON r.id = ubr.role_id
-        WHERE r.code = 'technician' AND ubr.branch_id = $1 AND u.status = 'active' ORDER BY u.full_name`, [job.branch_id])).rows,
+    technicians: await techniciansAt(c, job.branch_id),
     bays: (await c.query("SELECT id, code FROM bay WHERE branch_id = $1 AND active ORDER BY code", [job.branch_id])).rows,
+    techGaps: await technicianGaps(c, job.branch_id),
   }));
   const m = { ...m0, ...floor, bundles: rankForVehicle(bundles, job) };
   const h = await headers();
