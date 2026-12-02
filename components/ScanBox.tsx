@@ -11,7 +11,7 @@ type Mode = "select" | "count";
  * marked data-scan-scope, else the form). In "count" mode the matching count line goes up by one.
  * `onCode` lets a component with its own state (the counter sale) handle the code itself.
  */
-export function ScanBox({ mode = "select", onCode, label = "Scan or type a barcode or part no." }: { mode?: Mode; onCode?: (code: string) => string; label?: string }) {
+export function ScanBox({ mode = "select", onCode, label = "Scan or type a barcode or part no.", select: selectName = "item_id" }: { mode?: Mode; onCode?: (code: string) => string; label?: string; select?: string }) {
   const ref = useRef<HTMLInputElement>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [camera, setCamera] = useState(false);
@@ -39,7 +39,7 @@ export function ScanBox({ mode = "select", onCode, label = "Scan or type a barco
       } else { ok = false; text = `No part with code ${code} on this count.`; }
     } else {
       const scope = el.closest("[data-scan-scope]") ?? el.closest("form");
-      const select = scope?.querySelector<HTMLSelectElement>("select[name='item_id']");
+      const select = scope?.querySelector<HTMLSelectElement>(`select[name='${selectName}']`);
       const opts = Array.from(select?.options ?? []).filter((o) => o.value);
       const hit = matchCode(code, opts.map((o) => ({ codes: o.dataset.codes, part_no: o.text.split(" · ")[0], o })));
       if (select && hit) {

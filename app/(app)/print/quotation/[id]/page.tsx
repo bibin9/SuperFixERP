@@ -14,7 +14,7 @@ export default async function QuotationPrint({ params }: { params: Promise<{ id:
   const { id } = await params;
   const { q, lines, cust, veh, names, setup: s } = await quotationPrint(ctx, id);
   const L = s.lang;
-  const back = q.job_card_id ? `/jobs/${q.job_card_id}` : `/enquiries/${q.enquiry_id}`;
+  const back = q.job_card_id ? `/jobs/${q.job_card_id}` : `/quotations/${q.id}`;
   return (
     <>
       <div className="no-print row" style={{ marginBottom: 10 }}><PrintButton label="Print or save as PDF" /><Link className="btn ghost shrink" href={back}>Back</Link></div>
@@ -29,10 +29,14 @@ export default async function QuotationPrint({ params }: { params: Promise<{ id:
           {veh && <div><span className="k"><Bi k="vehicle" lang={L} /></span><span>{veh.make} {veh.model} {veh.model_year ?? ""}</span></div>}
           {veh && <div><span className="k"><Bi k="plate" lang={L} /></span><span>{veh.registered_in} {veh.plate_code} {veh.plate_number}{veh.vin && <div className="small"><Bi k="vin" lang={L} inline /> {veh.vin}</div>}</span></div>}
         </div>
+        {(q.service_asked || q.enquiry_complaints) && <div style={{ marginTop: 10 }}>
+          {q.service_asked && <p style={{ margin: 0 }}><b><Bi k="asked" lang={L} inline />:</b> {q.service_asked}</p>}
+          {q.enquiry_complaints && <p style={{ margin: 0, whiteSpace: "pre-wrap" }}><b><Bi k="complaints" lang={L} inline />:</b> {q.enquiry_complaints}</p>}
+        </div>}
         <table style={{ marginTop: 12 }}>
           <thead><tr><th><Bi k="lineNo" lang={L} /></th><th><Bi k="description" lang={L} /></th><th className="num"><Bi k="qty" lang={L} /></th><th className="num"><Bi k="unitPrice" lang={L} /></th><th className="num"><Bi k="discount" lang={L} /></th><th className="num"><Bi k="vat" lang={L} /></th><th className="num"><Bi k="total" lang={L} /></th></tr></thead>
           <tbody>{lines.map((l) => (
-            <tr key={l.id}><td>{l.line_no}</td><td><BiText en={l.description} ar={names[l.job_line_id]} lang={L} />{l.decision !== "pending" && <div className="small muted"><Bi k={l.decision === "approved" ? "approved" : "declined"} lang={L} inline /></div>}</td>
+            <tr key={l.id}><td>{l.line_no}</td><td><BiText en={l.description} ar={names[l.job_line_id]} lang={L} />{l.for_request && <div className="small muted"><Bi k="forRequest" lang={L} inline />: {l.for_request}</div>}{l.decision !== "pending" && <div className="small muted"><Bi k={l.decision === "approved" ? "approved" : "declined"} lang={L} inline /></div>}</td>
               <td className="num">{D(l.qty).toString()}</td><td className="num"><Money v={l.unit_price} /></td><td className="num">{"line_discount" in l ? <Money v={D(l.line_discount ?? 0).plus(l.doc_discount_share ?? 0).toFixed(2)} /> : "—"}</td>
               <td className="num"><Money v={l.vat_amount} /></td><td className="num"><Money v={l.line_total} /></td></tr>
           ))}</tbody>

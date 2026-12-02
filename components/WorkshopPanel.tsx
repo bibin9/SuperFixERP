@@ -4,6 +4,7 @@ import { can } from "@/lib/access";
 import { jobWorkshop, minutesText, lineColour } from "@/lib/services/workshop";
 import { jobRelease } from "@/lib/services/billing";
 import { creditReleaseAction } from "@/app/actions-billing";
+import { sendExtraWorkAction } from "@/app/actions-quote";
 import { assignAction, correctClockAction, partRequestAction, qcAction, deliverAction, closeExtraWorkAction } from "@/app/actions-ops";
 import { ExtraWorkButton } from "@/components/ExtraWorkButton";
 import { SignaturePad } from "@/components/SignaturePad";
@@ -19,7 +20,7 @@ const KIND: Record<string, string> = { clock_in: "Clock in", pause: "Pause", res
 const local = (v: string | Date) => new Date(new Date(v).getTime() + 4 * 3600_000).toISOString().slice(0, 16);
 
 /** Workshop floor on the job card: who works on what, clocked time, part requests, quality check and delivery. */
-export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: { ctx: Ctx; job: Row; lines: Row[]; m: { technicians: Row[]; bays: Row[]; items: Row[]; lookups?: Row[]; techGaps?: TechnicianGap[] }; back: string; quick?: { items?: QuickSpec | null }; canAddUsers?: boolean }) {
+export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: { ctx: Ctx; job: Row; lines: Row[]; m: { technicians: Row[]; bays: Row[]; items: Row[]; services?: Row[]; lookups?: Row[]; techGaps?: TechnicianGap[] }; back: string; quick?: { items?: QuickSpec | null }; canAddUsers?: boolean }) {
   const w = await jobWorkshop(ctx, job.id);
   const rel = !w.delivery && can(ctx, "jobs", "view", job.branch_id) && (job.status === "ready" || (job.status === "invoiced" && !job.delivered_at)) ? await jobRelease(ctx, job.id) : null;
   const b = job.branch_id;
@@ -30,6 +31,9 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: {
   // Foremen are off the list on purpose; mention them only when there is nobody else to pick.
   const gaps = (m.techGaps ?? []).filter((g) => !m.technicians.length || !g.foreman);
   const assigned = (lineId: string) => w.assignments.filter((a) => a.job_line_id === lineId);
+  // Parts first, technician second (UAT, 2 Dec): before the work starts, nobody is assigned while approved parts are not issued.
+  const partsMissing = ["approved", "awaiting_parts"].includes(job.status)
+    ? lines.filter((l) => !l.removed && l.approval_status === "approved" && l.item_id && l.item_type !== "service" && Number(l.issued_qty ?? 0) < Number(l.qty)) : [];
   return (
     <>
       <div className="card" id="workshop"><h2>Workshop: assign technicians</h2>
@@ -45,7 +49,7 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: {
                 <td>{l.description}</td>
                 <td className="small">{mine.length ? mine.map((a) => <div key={a.technician_id}>{a.full_name}{t?.techs[a.technician_id] ? <span className="muted"> · {minutesText(t.techs[a.technician_id].minutes)} {t.techs[a.technician_id].state && <Status s={t.techs[a.technician_id].state} />}</span> : <> <span className="pill grey">Not clocked in yet</span></>}</div>) : (l.technician_name ?? <span className="muted">Not assigned</span>)}</td>
                 <td><span className={`pill ${colour}`}>{minutesText(mins)}</span> <span className="small muted">/ {l.standard_hours ? `${Number(l.standard_hours)} h` : "—"}</span></td>
-                {canAssign && <td>
+                {canAssign && <td>{partsMissing.length > 0 && !mine.length && !l.technician_id ? <span className="small muted">After the parts are issued: {partsMissing.map((x) => x.description).join(", ")}</span> :
                   <Popup id={`assign-${l.id}`} title={`Assign technicians: ${l.description}`} label={mine.length || l.technician_id ? "Change technicians" : "Choose technicians"}
                     className={mine.length || l.technician_id ? "btn ghost sm" : "btn sm"}>
                     <form action={assignAction}>
@@ -58,7 +62,7 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: {
                         <ul style={{ margin: "4px 0 0 18px" }}>{gaps.map((g) => <li key={g.userId ?? g.employeeId ?? g.name}><b>{g.name}</b> {g.reason}</li>)}</ul></div>}
                       <div className="row" style={{ marginTop: 8 }}><div className="field"><label>Bay</label><select name="bay_id" defaultValue={job.bay_id ?? ""}><option value="">No bay</option>{m.bays.map((x) => <option key={x.id} value={x.id}>{x.code}</option>)}</select></div><button className="btn green shrink">Save technicians</button></div>
                     </form>
-                  </Popup>
+                  </Popup>}
                 </td>}
               </tr>
             );
@@ -83,12 +87,34 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: {
             {x.note && <div className="muted">{x.note}</div>}
             {x.status !== "open" && <div className="muted">{x.handled_name}, {dt(x.handled_at)}{x.handled_note ? `: ${x.handled_note}` : ""}</div>}
             {x.status === "open" && can(ctx, "jobs", "edit", b) && (
+              // Two choices only (UAT, 2 Dec: Add labour / Add part / Mark as quoted confused testers).
               <div className="row" style={{ marginTop: 4, alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                {!["ready", "delivered", "invoiced", "closed", "cancelled"].includes(job.status) && <><a className="btn sm shrink" href="#add-labour">Add labour for it</a><a className="btn ghost sm shrink" href="#add-part">Add a part for it</a></>}
-                <form action={closeExtraWorkAction} className="shrink"><input type="hidden" name="report_id" value={x.id} /><input type="hidden" name="status" value="quoted" /><input type="hidden" name="$back" value={`${back}#extra`} />
-                  <button className="btn ghost sm">Mark as quoted</button></form>
-                <form action={closeExtraWorkAction} className="row shrink" style={{ gap: 4 }}><input type="hidden" name="report_id" value={x.id} /><input type="hidden" name="status" value="dismissed" /><input type="hidden" name="$back" value={`${back}#extra`} />
-                  <input name="handled_note" required placeholder="Why not needed" aria-label="Why not needed" style={{ minWidth: 140 }} /><button className="btn ghost sm shrink">Not needed</button></form>
+                {!["ready", "delivered", "invoiced", "closed", "cancelled"].includes(job.status) && (
+                  <Popup id={`send-extra-${x.id}`} title={`Send to customer: ${x.description}`} label="Send to customer" className="btn green sm shrink">
+                    <form action={sendExtraWorkAction}>
+                      <input type="hidden" name="job_id" value={job.id} /><input type="hidden" name="enquiry_id" value={job.enquiry_id} /><input type="hidden" name="report_id" value={x.id} />
+                      <input type="hidden" name="request_key" value={crypto.randomUUID()} /><input type="hidden" name="$back" value={`${back}#extra`} />
+                      <p className="small muted">Pick the work or part for it. It goes on the job as waiting for the customer, and a revised quotation is made for you to send. The approved work carries on meanwhile.</p>
+                      <div className="field"><label>Work or part</label><select name="pick" required defaultValue="">
+                        <option value="" disabled>Pick the work or part…</option>
+                        <optgroup label="Labour and services">{(m.services ?? []).map((s) => <option key={s.id} value={`svc:${s.id}`}>{s.name_en} · {Number(s.standard_hours)} h</option>)}</optgroup>
+                        <optgroup label="Parts and service items">{m.items.map((i) => <option key={i.id} value={`item:${i.id}`}>{i.part_no} · {i.description}</option>)}</optgroup>
+                        <optgroup label="Other"><option value="outside">Outside work</option></optgroup>
+                      </select></div>
+                      <div className="row">
+                        <div className="field"><label>Description (for outside work)</label><input name="description" defaultValue={x.description} /></div>
+                        <div className="field"><label>Qty or hours</label><input name="qty" inputMode="decimal" placeholder="1 or std h" /></div>
+                        <div className="field"><label>Price AED (outside work, or to change it)</label><input name="unit_price" inputMode="decimal" /></div>
+                      </div>
+                      <button className="btn green">Add and make the revised quotation</button>
+                    </form>
+                  </Popup>
+                )}
+                <Popup id={`no-extra-${x.id}`} title={`Not needed: ${x.description}`} label="Not needed" className="btn ghost sm shrink">
+                  <form action={closeExtraWorkAction}><input type="hidden" name="report_id" value={x.id} /><input type="hidden" name="status" value="dismissed" /><input type="hidden" name="$back" value={`${back}#extra`} />
+                    <div className="field"><label>Why it is not needed</label><input name="handled_note" required /></div>
+                    <button className="btn">Close the report</button></form>
+                </Popup>
               </div>
             )}
           </div>

@@ -138,7 +138,7 @@ export const MASTERS: MDef[] = [
     note: "Text for the WhatsApp messages staff send themselves. Placeholders: {title} {name} {plate} {job_no} {doc_no} {amount} {link} {branch}.",
     fields: [
       { name: "event", label: "Event", type: "select", required: true,
-        values: [["enquiry_reply", "Reply to enquiry"], ["quotation_for_approval", "Quotation for approval"], ["approved", "Work approved"], ["car_ready", "Car ready"], ["invoice", "Invoice"], ["service_due", "Service due"], ["feedback", "Feedback request"]] },
+        values: [["enquiry_reply", "Reply to enquiry"], ["quotation_for_approval", "Quotation for approval"], ["extra_work_for_approval", "Extra work for approval"], ["approved", "Work approved"], ["car_ready", "Car ready"], ["invoice", "Invoice"], ["service_due", "Service due"], ["feedback", "Feedback request"]] },
       { name: "language", label: "Language", type: "select", required: true, values: [["en", "English"], ["ar", "Arabic"]] },
       { name: "body", label: "Text", type: "textarea", required: true },
     ] },
@@ -320,9 +320,11 @@ function parse(_d: MDef, f: MField, raw: unknown, stored?: unknown) {
 }
 
 /** Adds or edits a master record. `key` is the JSON of the primary key when editing. */
-export async function saveMaster(ctx: Ctx, mkey: string, form: Record<string, unknown>, editKey?: string | null) {
+export async function saveMaster(ctx: Ctx, mkey: string, form: Record<string, unknown>, editKey?: string | null, opts: { addFrom?: Screen } = {}) {
   const d = masterDef(mkey);
-  assertCan(ctx, masterModule(d), editKey ? "edit" : "create");
+  // "+ Add new" beside a dropdown: adding (never changing) is allowed to whoever may create the documents that use the list.
+  if (opts.addFrom && !editKey) assertCan(ctx, opts.addFrom, "create");
+  else assertCan(ctx, masterModule(d), editKey ? "edit" : "create");
   if (!editKey && d.noCreate) throw invalid(`New ${d.title.toLowerCase()} are added by the system, not here.`);
   return withTx(ctx, async (c) => {
     const values: Record<string, unknown> = {};

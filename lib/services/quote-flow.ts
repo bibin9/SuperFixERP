@@ -1,0 +1,224 @@
+import type { PoolClient } from "pg";
+import { blockSql, toChunk } from "../paging";
+import { Ctx, assertCan, can, canSee, fieldLevel, redact } from "../access";
+import { withTx } from "../db";
+import { forbidden, invalid, notFound } from "../errors";
+import { audit } from "./audit";
+import { getSetting } from "./settings";
+import { addDaysLocal } from "./stock";
+import { optStr, str } from "../validate";
+import { D, r2, parseDec } from "../money";
+import { ENQUIRY_QUOTABLE, JOB_EDITABLE, LINE_FIELDS, Q_FIELDS, QLINE_FIELDS, isBelowMargin } from "./jobs";
+import { expireQuotations, quoteNo } from "./quotations";
+import { history as approvalHistory } from "./workflow";
+
+/**
+ * Enquiry → quotation → job card as three steps (UAT walkthrough, 2 Dec).
+ * The enquiry ends when the advisor presses Create quotation: an empty draft is made and the enquiry shows
+ * Quotation created. The quotation is built, sent and answered on its own screen and in the Quotations list.
+ * Once lines are approved, Create job card copies only the approved work onto the job card.
+ */
+
+/** Status shown for a quotation: the stored status, or Job card created once the job card was made from it. */
+export function shownStatus(q: { id: string; status: string; source_job_quote?: string | null }) {
+  return q.source_job_quote && q.source_job_quote === q.id ? "job_card_created" : q.status;
+}
+
+/** Creates the draft quotation for an enquiry, or returns the one it has. The enquiry becomes Quotation created. */
+export async function createQuotation(ctx: Ctx, enquiryId: string) {
+  return withTx(ctx, async (c) => {
+    const e = (await c.query("SELECT * FROM enquiry WHERE id = $1 FOR UPDATE", [enquiryId])).rows[0];
+    if (!e) throw notFound("Enquiry");
+    assertCan(ctx, "jobs", "edit", e.branch_id);
+    const existing = (await c.query("SELECT id, doc_no FROM quotation WHERE enquiry_id = $1 ORDER BY revision DESC LIMIT 1", [enquiryId])).rows[0];
+    if (existing) {
+      if (["open", "booked"].includes(e.status)) await c.query("UPDATE enquiry SET status = 'quoted', updated_at = now(), version = version + 1 WHERE id = $1", [enquiryId]);
+      return { id: existing.id as string, docNo: existing.doc_no as string, existing: true };
+    }
+    if (!ENQUIRY_QUOTABLE.includes(e.status)) throw invalid("This enquiry is closed.");
+    if (!e.customer_id || !e.vehicle_id) throw invalid("Pick the customer and the car first.");
+    const days = Number(await getSetting(c, "quotation.validity_days", e.branch_id, 7));
+    const docNo = quoteNo(e.doc_no, 1);
+    const r = await c.query(
+      `INSERT INTO quotation (branch_id, enquiry_id, revision, doc_no, status, valid_until, created_by, updated_by)
+       VALUES ($1,$2,1,$3,'draft',$4,$5,$5) RETURNING id`, [e.branch_id, enquiryId, docNo, addDaysLocal(days), ctx.userId]);
+    await c.query("UPDATE enquiry SET status = 'quoted', updated_at = now(), updated_by = $2, version = version + 1 WHERE id = $1 AND status IN ('open','booked')", [enquiryId, ctx.userId]);
+    await audit(c, ctx, "quotation", r.rows[0].id, "create", { doc_no: docNo, enquiry: e.doc_no }, e.branch_id);
+    return { id: r.rows[0].id as string, docNo, existing: false };
+  });
+}
+
+/** The quotation for an enquiry (latest revision), if any. */
+export async function quotationOfEnquiry(ctx: Ctx, enquiryId: string) {
+  return withTx(ctx, async (c) => (await c.query("SELECT id, doc_no, status, revision FROM quotation WHERE enquiry_id = $1 ORDER BY revision DESC LIMIT 1", [enquiryId])).rows[0] ?? null);
+}
+
+const LIST_SQL = `
+  WITH latest AS (
+    SELECT DISTINCT ON (q.enquiry_id) q.* FROM quotation q ORDER BY q.enquiry_id, q.revision DESC
+  )
+  SELECT q.id, q.doc_no, q.revision, q.status, q.grand_total, q.approved_total, q.valid_until::text, q.created_at, q.branch_id, b.code branch_code,
+         e.id enquiry_id, e.doc_no enquiry_no, e.status enquiry_status, e.service_asked, e.converted_job_id, j.doc_no job_no, j.source_quotation_id source_job_quote,
+         c.customer_type, c.title, c.first_name, c.last_name, c.company_name, c.mobile,
+         v.registered_in, v.plate_code, v.plate_number, v.make, v.model,
+         (SELECT count(*) FROM quotation_line ql WHERE ql.quotation_id = q.id)::int line_count,
+         CASE WHEN j.source_quotation_id = q.id THEN 'job_card_created' ELSE q.status END shown
+    FROM latest q JOIN enquiry e ON e.id = q.enquiry_id JOIN branch b ON b.id = q.branch_id
+    LEFT JOIN customer c ON c.id = e.customer_id LEFT JOIN vehicle v ON v.id = e.vehicle_id LEFT JOIN job_card j ON j.id = e.converted_job_id
+   WHERE e.doc_no NOT LIKE 'LEGACY-%'`;
+
+/** Status filter chips of the Quotations list. "approved" means approved in full or in part, job card still to make. */
+export const QUOTE_TABS: [string, string][] = [
+  ["", "All"], ["draft", "Draft"], ["pending_internal_approval", "Waiting for manager"], ["ready_to_send", "Ready to send"], ["sent", "Sent"],
+  ["approved", "Approved, job card to create"], ["job_card_created", "Job card created"], ["declined", "Declined"], ["expired", "Expired"],
+];
+
+function statusWhere(status: string) {
+  if (status === "approved") return "($1::text = '' AND x.shown IN ('approved','partly_approved'))";
+  return "($1::text = '' OR x.shown = $1::text)";
+}
+
+/** Quotations list: one row per enquiry's quotation (its latest revision), newest first. */
+export async function listQuotations(ctx: Ctx, status = "", q = "", offset = 0) {
+  if (!can(ctx, "customers", "view") && !can(ctx, "jobs", "view")) throw forbidden();
+  const s = QUOTE_TABS.some(([k]) => k === status) ? status : "";
+  const rows = await withTx(ctx, async (c) => {
+    await expireQuotations(c);
+    return (await c.query(
+      `SELECT * FROM (${LIST_SQL}) x WHERE ${statusWhere(s)} AND ($2::text = '' OR concat_ws(' ', x.doc_no, x.enquiry_no, x.mobile, x.first_name, x.last_name, x.company_name,
+              x.plate_code, x.plate_number, x.make, x.model, x.job_no) ILIKE '%' || $2 || '%')
+        ORDER BY x.created_at DESC ${blockSql(offset)}`, [s === "approved" ? "" : s, q.trim().slice(0, 80)])).rows;
+  });
+  return toChunk(redact(ctx, rows.map((r) => ({ ...r, next: nextAction(r) })), { grand_total: "selling_price", approved_total: "selling_price" }, (r) => r.branch_id as string), offset);
+}
+
+export async function quotationCounts(ctx: Ctx): Promise<Record<string, number>> {
+  if (!can(ctx, "customers", "view") && !can(ctx, "jobs", "view")) return {};
+  const rows = await withTx(ctx, async (c) => (await c.query(`SELECT shown, count(*)::int n FROM (${LIST_SQL}) x GROUP BY shown`)).rows);
+  const out: Record<string, number> = { "": 0, approved: 0 };
+  for (const r of rows) {
+    out[r.shown] = (out[r.shown] ?? 0) + r.n; out[""] += r.n;
+    if (["approved", "partly_approved"].includes(r.shown)) out.approved += r.n;
+  }
+  return out;
+}
+
+/** What the advisor does next with a quotation, in plain words. */
+export function nextAction(r: { shown: string; status: string; line_count: number; enquiry_status: string; converted_job_id?: string | null }) {
+  if (r.converted_job_id) return "Open job card";
+  switch (r.shown) {
+    case "draft": return r.line_count ? "Change it and save again" : "Add the work";
+    case "pending_internal_approval": return "Waiting for manager approval";
+    case "ready_to_send": return "Send to customer";
+    case "sent": return "Record the customer's answer";
+    case "approved": case "partly_approved": return r.enquiry_status === "approved" ? "Create job card" : "—";
+    case "declined": return "Customer declined";
+    case "expired": case "superseded": return "Save a new revision";
+    default: return "—";
+  }
+}
+
+/** One quotation revision with its enquiry, the work lines, and every revision of the series. */
+export async function getQuotationView(ctx: Ctx, qid: string) {
+  return withTx(ctx, async (c) => {
+    const q0 = (await c.query("SELECT * FROM quotation WHERE id = $1", [qid])).rows[0];
+    if (!q0) throw notFound("Quotation");
+    if (!can(ctx, "customers", "view", q0.branch_id) && !can(ctx, "jobs", "view", q0.branch_id)) throw forbidden();
+    await expireQuotations(c, q0.enquiry_id);
+    const quote = (await c.query("SELECT * FROM quotation WHERE id = $1", [qid])).rows[0];
+    const revisions = (await c.query("SELECT id, revision, doc_no, status, grand_total, approved_total, sent_at, created_at FROM quotation WHERE enquiry_id = $1 ORDER BY revision DESC", [quote.enquiry_id])).rows;
+    const job = (await c.query("SELECT j.id, j.doc_no, j.status, j.source_quotation_id FROM enquiry e JOIN job_card j ON j.id = e.converted_job_id WHERE e.id = $1", [quote.enquiry_id])).rows[0] ?? null;
+    const qlines = (await c.query(
+      `SELECT ql.*, jl.for_request, jl.line_type jl_type FROM quotation_line ql JOIN job_line jl ON jl.id = ql.job_line_id WHERE ql.quotation_id = $1 ORDER BY ql.line_no`, [qid])).rows;
+    const approvals = await approvalHistory(c, "discount", qid);
+    const b = quote.branch_id;
+    return {
+      quote: redact(ctx, [{ ...quote, shown: shownStatus({ ...quote, source_job_quote: job?.source_quotation_id }) }], Q_FIELDS, () => b)[0],
+      isLatest: revisions[0]?.id === qid,
+      revisions: redact(ctx, revisions.map((r) => ({ ...r, shown: shownStatus({ ...r, source_job_quote: job?.source_quotation_id }) })), { grand_total: "selling_price", approved_total: "selling_price" }, () => b),
+      job,
+      lines: redact(ctx, qlines, QLINE_FIELDS, () => b),
+      approvals,
+    };
+  });
+}
+
+/** Changes a line the customer has not approved yet: quantity or hours, price, discount, and what it is for. */
+export async function updateLine(ctx: Ctx, lineId: string, f: Record<string, unknown>) {
+  return withTx(ctx, async (c) => {
+    const line = (await c.query("SELECT * FROM job_line WHERE id = $1 FOR UPDATE", [lineId])).rows[0];
+    if (!line || line.removed) throw notFound("Line");
+    const owner = await lockLineOwner(c, ctx, line);
+    if (line.approval_status !== "pending") throw invalid("The customer has answered this line already. Add the change as a new line.");
+    if (D(line.issued_qty).gt(0)) throw invalid("Parts were issued on this line. Return them to the store first.");
+    const qty = str(f.qty) ? parseDec(f.qty, "Quantity", { min: "0.001", dp: 3 }) : D(line.qty);
+    let unitPrice = D(line.unit_price);
+    if (str(f.unit_price) && !D(str(f.unit_price)).eq(unitPrice)) {
+      if (fieldLevel(ctx, "selling_price", owner.branchId) !== "edit" && line.line_type !== "outside") throw forbidden("You cannot change the selling price.");
+      unitPrice = parseDec(f.unit_price, "Unit price", { min: 0, dp: 2 });
+    }
+    const discount = "discount_amount" in f && str(f.discount_amount) !== "" ? parseDec(f.discount_amount, "Discount", { min: 0, dp: 2 }) : D(line.discount_amount);
+    if (!discount.eq(line.discount_amount) && fieldLevel(ctx, "discount", owner.branchId) !== "edit") throw forbidden("You cannot give a discount.");
+    if (discount.gt(r2(qty.mul(unitPrice)))) throw invalid("Discount cannot be more than the line amount.");
+    const description = line.line_type === "outside" && str(f.description) ? str(f.description).slice(0, 300) : line.description;
+    const forRequest = "for_request" in f ? optStr(f.for_request)?.slice(0, 200) ?? null : line.for_request;
+    const below = await isBelowMargin(c, owner.branchId, line.item_id, qty.toString(), unitPrice.toFixed(2), discount.toFixed(2));
+    const priced = !qty.eq(line.qty) || !unitPrice.eq(line.unit_price) || !discount.eq(line.discount_amount) || description !== line.description;
+    await c.query(
+      `UPDATE job_line SET qty = $2, unit_price = $3, discount_amount = $4, description = $5, for_request = $6, below_margin = $7, version = version + 1 WHERE id = $1`,
+      [lineId, qty.toFixed(3), unitPrice.toFixed(2), discount.toFixed(2), description, forRequest, below]);
+    // A priced change makes an open quotation that lists this line out of date: it is withdrawn so a new one is saved.
+    const cancelled = priced ? await withdrawQuotesListing(c, lineId) : [];
+    await audit(c, ctx, "job_line", lineId, "update", { qty: qty.toFixed(3), unit_price: unitPrice.toFixed(2), discount: discount.toFixed(2), for_request: forRequest, quotations_cancelled: cancelled }, owner.branchId);
+    return { cancelled, belowMargin: below };
+  });
+}
+
+async function lockLineOwner(c: PoolClient, ctx: Ctx, line: { job_card_id: string | null; enquiry_id: string }) {
+  if (line.job_card_id) {
+    const j = (await c.query("SELECT * FROM job_card WHERE id = $1 FOR UPDATE", [line.job_card_id])).rows[0];
+    assertCan(ctx, "jobs", "edit", j.branch_id);
+    if (!JOB_EDITABLE.includes(j.status)) throw invalid("Lines cannot be changed at this job status.");
+    return { branchId: j.branch_id as string };
+  }
+  const e = (await c.query("SELECT * FROM enquiry WHERE id = $1 FOR UPDATE", [line.enquiry_id])).rows[0];
+  assertCan(ctx, "jobs", "edit", e.branch_id);
+  if (!ENQUIRY_QUOTABLE.includes(e.status)) throw invalid("This enquiry is closed.");
+  return { branchId: e.branch_id as string };
+}
+
+async function withdrawQuotesListing(c: PoolClient, lineId: string) {
+  // An empty draft lists nothing; a quotation that is filled in and still open is withdrawn.
+  const qs = (await c.query(
+    `SELECT q.id, q.doc_no FROM quotation q WHERE q.status IN ('draft','pending_internal_approval','ready_to_send','sent')
+        AND EXISTS (SELECT 1 FROM quotation_line ql WHERE ql.quotation_id = q.id AND ql.job_line_id = $1) FOR UPDATE`, [lineId])).rows;
+  if (!qs.length) return [] as string[];
+  const ids = qs.map((q) => q.id);
+  await c.query("UPDATE quotation SET status = 'superseded', updated_at = now(), version = version + 1 WHERE id = ANY($1::uuid[])", [ids]);
+  await c.query("UPDATE approval_request SET status = 'recalled', decided_at = now() WHERE doc_type = 'discount' AND status = 'pending' AND doc_id = ANY($1::uuid[])", [ids]);
+  return qs.map((q) => q.doc_no as string);
+}
+
+/**
+ * The single "Work or part" dropdown of the line table (UAT, 2 Dec: no separate Add buttons). Its value is
+ * svc:<service id> for labour, item:<item id> for a part, or outside for outside work.
+ */
+export function parsePick(f: Record<string, unknown>): Record<string, unknown> {
+  const pick = str(f.pick);
+  const rest = { ...f };
+  delete rest.pick;
+  if (pick.startsWith("svc:")) return { ...rest, line_type: "labour", service_id: pick.slice(4) };
+  if (pick.startsWith("item:")) return { ...rest, line_type: "part", item_id: pick.slice(5) };
+  if (pick === "outside") {
+    if (!str(f.description)) throw invalid("Describe the outside work.", { field: "description" });
+    return { ...rest, line_type: "outside" };
+  }
+  if (f.line_type) return rest;
+  throw invalid("Choose the work or part.", { field: "pick" });
+}
+
+/** The customer's request and each complaint as separate entries, for the "For customer request" column. */
+export function requestsOf(asked?: string | null, complaints?: string | null) {
+  const out = [asked ?? "", ...(complaints ?? "").split(/[\n;,]+/)].map((x) => x.trim()).filter(Boolean);
+  return [...new Set(out)].slice(0, 30);
+}

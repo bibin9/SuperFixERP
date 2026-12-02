@@ -46,7 +46,7 @@ export default async function Assets({ searchParams }: { searchParams: Promise<R
             <h2>Add an asset</h2>
             <div className="row">
               <div className="field"><label>Name</label><input name="name" required /></div>
-              <div className="field"><label>Category</label><select name="category">{cats.map((c) => <option key={c.code} value={c.code}>{c.name_en}</option>)}</select></div>
+              <div className="field"><label>Category</label><select name="category" data-add="list:asset_category">{cats.map((c) => <option key={c.code} value={c.code}>{c.name_en}</option>)}</select></div>
               <div className="field"><label>Branch</label><select name="branch_id" defaultValue={ctx.currentBranchId ?? ""}>{scope.all.map((b) => <option key={b.id} value={b.id}>{b.code} · {b.name_en}</option>)}</select></div>
             </div>
             <div className="row">

@@ -10,7 +10,8 @@ import { closePool } from "../lib/db";
 import { ctxFor } from "../lib/ctx-helper";
 import { AppError } from "../lib/errors";
 import { addEnquiryLine, changeStatus } from "../lib/services/jobs";
-import { createEnquiry, createJobCard } from "../lib/services/enquiries";
+import { createEnquiry } from "../lib/services/enquiries";
+import { createJobCard } from "./helpers";
 import { saveQuotation, sendQuotation, recordDecisionsByStaff } from "../lib/services/quotations";
 import { issueToJobLine } from "../lib/services/stock";
 import * as ws from "../lib/services/workshop";
@@ -83,9 +84,10 @@ test("enquiry to invoice with only a branch user and a technician", async () => 
   const job = await createJobCard(bu, e.id, { odometer_in: "410000" });
   const lines = await adminQuery("SELECT id, line_type, qty FROM job_line WHERE job_card_id = $1 ORDER BY line_no", [job.id]);
   const labour = lines.find((l) => l.line_type === "labour")!.id;
-  await ws.setAssignments(bu, labour, [tech.userId]);
-  // The branch user issues the parts from the branch store.
+  // Parts first (UAT, 2 Dec): the branch user issues the parts from the branch store, then assigns the technician.
+  await assert.rejects(ws.setAssignments(bu, labour, [tech.userId]), (x: unknown) => x instanceof AppError && /Issue the parts first/.test(x.message));
   for (const l of lines.filter((x) => x.line_type === "part")) await issueToJobLine(bu, l.id, l.qty);
+  await ws.setAssignments(bu, labour, [tech.userId]);
   await ws.clock(tech, labour, "clock_in");
   await ws.clock(tech, labour, "clock_out");
   await changeStatus(bu, job.id, "quality_check");

@@ -62,7 +62,30 @@ async function matchingSteps(c: PoolClient, input: SubmitInput, afterSeq = -1): 
       ORDER BY s.seq`,
     [input.docType, afterSeq, input.branchId, input.amount ?? null, input.discountPct ?? null, input.supplierId ?? null, input.customerId ?? null, input.itemCategories ?? []],
   );
-  return r.rows;
+  const head = afterSeq < 0 ? await headOfficeStep(c, input) : null;
+  return head ? [head, ...r.rows.filter((s) => s.seq > 0)] : r.rows;
+}
+
+/**
+ * UAT, 2 Dec: a purchase order above the head-office limit (setting purchasing.head_office_limit, AED incl. VAT)
+ * goes to head office (Procurement) first; the branch's own rules follow. At or below it the branch orders itself.
+ * The step is not stored in the workflow, so changing the setting is all it takes; it runs as step 0.
+ */
+async function headOfficeStep(c: PoolClient, input: SubmitInput): Promise<StepRow | null> {
+  if (input.docType !== "purchase_order" || input.amount == null) return null;
+  const limit = Number(await getSetting(c, "purchasing.head_office_limit", input.branchId, 2500));
+  if (!Number.isFinite(limit) || limit <= 0 || !(Number(input.amount) > limit)) return null;
+  const role = (await c.query("SELECT id FROM role WHERE code = 'procurement' AND active")).rows[0]?.id
+    ?? (await c.query("SELECT id FROM role WHERE is_admin AND active ORDER BY created_at LIMIT 1")).rows[0]?.id;
+  if (!role) return null;
+  return { id: null as unknown as string, seq: 0, name: `Head office (Procurement): above the AED ${limit.toLocaleString("en-US")} branch limit`,
+    approver_role_id: role, approver_user_id: null, approver_role_scope: "any_branch", backup_user_id: null };
+}
+
+/** The head-office purchase limit (AED incl. VAT), for screens that explain who approves an order. */
+export async function headOfficeLimit(c: PoolClient, branchId: string | null) {
+  const n = Number(await getSetting(c, "purchasing.head_office_limit", branchId, 2500));
+  return Number.isFinite(n) && n > 0 ? n : null;
 }
 
 /** Creates the approver's task for a step. False when nobody but the requester could approve it (see below). */

@@ -1,0 +1,145 @@
+import { headers } from "next/headers";
+import { requireCtx } from "@/lib/session";
+import { getEnquiry } from "@/lib/services/enquiries";
+import { getQuotationView, requestsOf } from "@/lib/services/quote-flow";
+import { masters } from "@/lib/services/masters";
+import { listBundles, rankForVehicle, complaintList, suggestedServices } from "@/lib/services/bundles";
+import { quickSpec } from "@/lib/services/quick-add";
+import { can, canAnywhere, fieldLevel } from "@/lib/access";
+import { addSuggestedAction } from "@/app/actions";
+import { createJobFromQuoteAction } from "@/app/actions-quote";
+import { WorkLines, QuotationPanel } from "@/components/WorkPanel";
+import { Flash, Link, Money, PageHead, Status, custName, plate, dt } from "@/components/ui";
+import { ManualMessage } from "@/components/ManualMessage";
+import { StepLinks } from "@/components/StepLinks";
+import { Popup } from "@/components/Popup";
+import { quoteStep } from "@/lib/next-step";
+import { D } from "@/lib/money";
+
+const STEPS = ["Draft", "Sent", "Customer answered", "Job card created"];
+
+/**
+ * One quotation (UAT walkthrough, 2 Dec): the customer's request beside the proposed work, the lines edited in
+ * place, send for approval, record the answer by line, then Create job card with only the approved work.
+ */
+export default async function QuotationPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
+  const ctx = await requireCtx();
+  const { id } = await params;
+  const sp = await searchParams;
+  const view = await getQuotationView(ctx, id);
+  const q = view.quote;
+  const { enquiry: e, lines, quotations, quotationLines, approvals, canSeePrices } = await getEnquiry(ctx, q.enquiry_id);
+  const [m0, bundles, complaints] = await Promise.all([masters(ctx), listBundles(ctx), complaintList(ctx)]);
+  const b = e.branch_id;
+  const back = `/quotations/${id}`;
+  const converted = e.status === "converted";
+  const open = view.isLatest && ["open", "booked", "quoted", "approved"].includes(e.status);
+  const canQuote = can(ctx, "jobs", "edit", b);
+  const car = { make: e.make, model: e.model, model_year: e.model_year };
+  const m = { ...m0, bundles: rankForVehicle(bundles, car) };
+  const h = await headers();
+  const origin = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("host") ?? "localhost:3000"}`;
+  const suggested = open ? suggestedServices(e.complaints, complaints).filter((s) => !lines.some((l: { service_id?: string }) => l.service_id === s.id)) : [];
+  const quick = open && canQuote ? { items: await quickSpec(ctx, "items"), services: await quickSpec(ctx, "services") } : { items: null, services: null };
+  const requests = requestsOf(e.service_asked, e.complaints);
+  const approvedLines = lines.filter((l) => l.approval_status === "approved");
+  const shown = q.shown as string;
+  const stepAt = shown === "job_card_created" ? 3 : ["approved", "partly_approved", "declined"].includes(shown) ? 2 : shown === "sent" ? 1 : 0;
+
+  // Next step for this quotation: build it, send it, wait for the answer, create the job card.
+  let title = "", hint = "", action: React.ReactNode = null;
+  if (!view.isLatest) {
+    const latest = view.revisions[0];
+    title = `This is an earlier revision`; hint = `The current one is ${latest.doc_no}.`;
+    action = <Link className="btn" href={`/quotations/${latest.id}`}>Open {latest.doc_no}</Link>;
+  } else if (converted) {
+    title = "Job card created"; hint = view.job ? `The approved work is on job card ${view.job.doc_no}. Extra work found later is quoted from the job card.` : "";
+    if (view.job) action = <Link className="btn green" href={`/jobs/${view.job.id}`}>Open job card {view.job.doc_no}</Link>;
+  } else if (e.status === "lost") {
+    title = "The enquiry was closed as lost"; hint = e.lost_reason ?? "";
+  } else if (e.status === "approved") {
+    title = "Create the job card";
+    hint = `The customer approved ${approvedLines.length} line${approvedLines.length === 1 ? "" : "s"}. Only the approved work goes on the job card; declined work stays here and on the car's deferred work.`;
+    if (can(ctx, "jobs", "create", b)) action = <Popup id="create-job" wide title="Create the job card" label="Create job card" className="btn green">
+      <form action={createJobFromQuoteAction}>
+        <input type="hidden" name="enquiry_id" value={e.id} /><input type="hidden" name="$back" value={back} />
+        <p className="small">From {quotations[0]?.doc_no} at <b>{e.branch_name}</b>. These approved lines go on the job card:</p>
+        <table className="small"><tbody>{approvedLines.map((l) => <tr key={l.id}><td>{l.description}</td><td className="num">{D(l.qty).toString()}</td><td className="small muted">{l.for_request ? `for: ${l.for_request}` : ""}</td></tr>)}</tbody></table>
+        {canSeePrices && <p className="small">Approved amount: <b>AED <Money v={quotations[0]?.approved_total} /></b></p>}
+        <div className="row">
+          <div className="field"><label>Job type</label><select name="job_type"><option value="service">Service</option><option value="repair">Repair</option><option value="warranty_comeback">Warranty comeback</option><option value="internal">Internal</option><option value="recovery">Recovery</option></select></div>
+          <div className="field"><label>Original job no. (comebacks)</label><input name="original_job_no" placeholder="YAS-1402" /></div>
+        </div>
+        <div className="row">
+          <div className="field"><label>Promised delivery</label><input type="datetime-local" name="promised_at" /></div>
+          <div className="field"><label>Customer LPO no. (fleet)</label><input name="lpo_no" /></div>
+        </div>
+        <p className="small muted">The car does not need to be here yet. Check it in on the job card when it arrives (odometer, damage, photos); work starts after that. Parts for approved lines are committed now.</p>
+        <button className="btn green">Create job card</button>
+      </form>
+    </Popup>;
+  } else {
+    const pending = lines.filter((l) => l.approval_status === "pending") as { id: string; description: string }[];
+    const step = quoteStep({ q: quotations[0], quoteLines: quotationLines, pending, approvals, canEdit: canQuote, canApprove: canAnywhere(ctx, "approvals", "view"), isJob: false, canSave: true });
+    if (step) { title = step.title; hint = step.hint; action = <StepLinks links={step.links} />; }
+    else if (shown === "declined") { title = "The customer declined"; hint = "Add other work and save a new revision, or close the enquiry as lost."; }
+    else { title = "Add the work to quote"; hint = "Pick each job or part in the empty row at the bottom of the table, or add a whole service package."; action = <a className="btn green" href="#new-line">Add work</a>; }
+  }
+
+  return (
+    <>
+      <PageHead title={`Quotation ${q.doc_no}`} sub={`${e.customer_id ? custName(e) : ""}${e.vehicle_id ? ` · ${plate(e)} · ${e.make} ${e.model}` : ""} · ${e.branch_name}`}>
+        <Status s={shown} />
+        <Link className="btn ghost sm" href={`/enquiries/${e.id}`}>Enquiry {e.doc_no}</Link>
+        {view.job && <Link className="btn ghost sm" href={`/jobs/${view.job.id}`}>Job card {view.job.doc_no}</Link>}
+        {canSeePrices && view.lines.length > 0 && <Link className="btn ghost sm" href={`/print/quotation/${q.id}`}>Print</Link>}
+      </PageHead>
+      <Flash sp={sp} />
+      <ManualMessage ctx={ctx} id={sp.msg} back={`${back}?msg=${sp.msg ?? ""}`} />
+
+      <div className="card nextstep">
+        <div className="steps" aria-label="Quotation stages">{STEPS.map((n, i) => <span key={n} className={i < stepAt ? "done" : i === stepAt ? "on" : ""}>{i < stepAt ? "✓ " : ""}{n}</span>)}</div>
+        <div className="nextrow">
+          <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2>{hint && <div className="small muted">{hint}</div>}</div>
+          <div className="shrink">{action}</div>
+        </div>
+      </div>
+
+      <div className="card" id="request">
+        <h2>Customer request</h2>
+        <p style={{ margin: "4px 0" }}><b>{e.service_asked}</b></p>
+        {e.complaints && <p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0" }}><b>Complaints:</b> {e.complaints}</p>}
+        <p className="small muted" style={{ margin: 0 }}>From enquiry <Link href={`/enquiries/${e.id}`}>{e.doc_no}</Link> · {dt(e.created_at)} · advisor {e.assigned_name ?? "—"}. Each line below says which request it answers.</p>
+      </div>
+
+      {view.isLatest ? (
+        <>
+          {canQuote && open && suggested.length > 0 && (
+            <form action={addSuggestedAction} className="callout info">
+              <input type="hidden" name="enquiry_id" value={e.id} /><input type="hidden" name="$back" value={back} />
+              <div style={{ flex: 1 }}><b>Suggested from the complaints:</b>{" "}
+                {suggested.map((s) => <label key={s.id} className="shrink" style={{ marginRight: 12, whiteSpace: "nowrap" }}><input type="checkbox" name="service_id" value={s.id} defaultChecked /> {s.name}</label>)}</div>
+              <button className="btn sm">Add to quotation</button>
+            </form>
+          )}
+          {!converted && <WorkLines quick={quick} owner={{ kind: "enquiry", id: e.id }} back={back} lines={lines} m={m} canEdit={canQuote} canSeePrices={canSeePrices}
+            discountEdit={fieldLevel(ctx, "discount", b) === "edit"} priceEdit={fieldLevel(ctx, "selling_price", b) === "edit"} open={open} requests={requests} />}
+          <QuotationPanel enquiryId={e.id} back={back} origin={origin} quotations={quotations} quotationLines={quotationLines} lines={lines}
+            canEdit={canQuote && open} canSeePrices={canSeePrices} discountEdit={fieldLevel(ctx, "discount", b) === "edit"} open={open && !converted} isJob={false} />
+        </>
+      ) : (
+        <div className="card"><h2>Lines on {q.doc_no}</h2>
+          <table><thead><tr><th>#</th><th>Line</th><th>For customer request</th><th className="num">Qty</th>{canSeePrices && <th className="num">Total</th>}<th>Customer</th></tr></thead>
+            <tbody>{view.lines.map((l) => <tr key={l.id}><td>{l.line_no}</td><td>{l.description}</td><td className="small">{l.for_request ?? "—"}</td><td className="num">{D(l.qty).toString()}</td>{canSeePrices && <td className="num"><Money v={l.line_total} /></td>}<td><Status s={l.decision} /></td></tr>)}
+              {!view.lines.length && <tr><td colSpan={6} className="muted">No lines.</td></tr>}</tbody></table>
+        </div>
+      )}
+
+      <details className="card fold" open={view.revisions.length > 1}><summary><h2>Revisions <span className="small muted">({view.revisions.length})</span></h2></summary>
+        <table><thead><tr><th>Revision</th><th>Status</th>{canSeePrices && <th className="num">Quoted</th>}{canSeePrices && <th className="num">Approved</th>}<th>Sent</th></tr></thead>
+          <tbody>{view.revisions.map((r) => <tr key={r.id}><td>{r.id === id ? <b>{r.doc_no}</b> : <Link href={`/quotations/${r.id}`}>{r.doc_no}</Link>}</td><td><Status s={r.shown} /></td>
+            {canSeePrices && <td className="num"><Money v={r.grand_total} /></td>}{canSeePrices && <td className="num"><Money v={r.approved_total} /></td>}<td className="small muted">{dt(r.sent_at) || "—"}</td></tr>)}</tbody></table>
+      </details>
+    </>
+  );
+}

@@ -6,7 +6,8 @@ import { resetTestDb, adminQuery, id } from "./helpers";
 import { closePool } from "../lib/db";
 import { ctxFor } from "../lib/ctx-helper";
 import { addEnquiryLine, addJobLine, changeStatus } from "../lib/services/jobs";
-import { createEnquiry, createJobCard, updateEnquiry, getEnquiry } from "../lib/services/enquiries";
+import { createEnquiry, updateEnquiry, getEnquiry } from "../lib/services/enquiries";
+import { createJobCard } from "./helpers";
 import { saveQuotation, sendQuotation, recordDecisionsByStaff, getPublicQuotation, submitPublicDecisions } from "../lib/services/quotations";
 import { inbox, act } from "../lib/services/workflow";
 import { receiveStock, issueToJobLine } from "../lib/services/stock";
@@ -287,7 +288,11 @@ test("a job card exists only after enquiry, quotation and customer approval, in 
   const job = (await adminQuery("SELECT * FROM job_card WHERE id = $1", [jobId]))[0];
   assert.equal(job.source_quotation_id, q2.id);
   assert.equal(job.status, "approved");
-  await rejects(createJobCard(e2.ctx, e2.enqId, { odometer_in: "999999" }), "validation");
+  // Convert once (UAT, 2 Dec): a second Create job card opens the same job card and makes no other.
+  const again = await createJobCard(e2.ctx, e2.enqId, { odometer_in: "999999" });
+  assert.equal(again.id, jobId);
+  assert.equal(again.existing, true);
+  assert.equal((await adminQuery("SELECT count(*) n FROM job_card WHERE enquiry_id = $1", [e2.enqId]))[0].n, "1");
   const tech = await ctxFor("ramesh", "YAS");
   const e3 = await newEnquiry();
   await rejects(createJobCard(tech, e3.enqId), "forbidden");

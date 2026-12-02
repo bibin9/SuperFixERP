@@ -1,0 +1,181 @@
+// UAT walkthrough (2 Dec 2026): enquiry → quotation → job card as separate steps, partial approval, convert once,
+// a job card that waits for the car, service items that skip the store, lines edited in place, and extra work
+// that goes to the customer on its own and then to the technician who found it.
+import "./env";
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { resetTestDb, adminQuery, id } from "./helpers";
+import { closePool } from "../lib/db";
+import { ctxFor } from "../lib/ctx-helper";
+import { AppError } from "../lib/errors";
+import { addEnquiryLine, addJobLine, assignTechnician, changeStatus, saveCheckin } from "../lib/services/jobs";
+import { createEnquiry, createJobCard, listEnquiries } from "../lib/services/enquiries";
+import { saveQuotation, sendQuotation, recordDecisionsByStaff } from "../lib/services/quotations";
+import { createQuotation, listQuotations, updateLine, parsePick, getQuotationView } from "../lib/services/quote-flow";
+import * as ws from "../lib/services/workshop";
+import { storeQueue } from "../lib/services/stock-ops";
+
+const fails = (p: Promise<unknown>, msg?: RegExp) =>
+  assert.rejects(p, (e: unknown) => e instanceof AppError && (!msg || msg.test(e.message)));
+let cust: string, veh: string, service: string, carWash: string;
+
+before(async () => {
+  await resetTestDb(true);
+  cust = await id("customer", "first_name = $1", ["Fatima"]);
+  veh = await id("vehicle", "plate_number = $1", ["77120"]);
+  service = (await adminQuery("SELECT id FROM service WHERE active ORDER BY name_en LIMIT 1"))[0].id;
+  // Car wash set up the right way: a Service item, so it never goes to the store.
+  carWash = (await adminQuery(
+    "INSERT INTO item (part_no, description, list_price, vat_code, item_type, category) VALUES ('CW-01', 'Car wash', 10, 'SR', 'service', 'service') RETURNING id"))[0].id;
+});
+after(async () => { await closePool(); });
+
+async function enquiry(asked = "Shock absorber noise") {
+  const priya = await ctxFor("priya", "YAS");
+  const e = await createEnquiry(priya, { follow_up_at: "2026-12-05T10:00", customer_id: cust, vehicle_id: veh, service_asked: asked, source: "walk_in", complaints: "Noise from front left" });
+  return { priya, e };
+}
+const qLines = (qid: string) => adminQuery("SELECT id, description, job_line_id FROM quotation_line WHERE quotation_id = $1 ORDER BY line_no", [qid]);
+
+test("Create quotation ends the enquiry; the first save fills that draft and keeps its number", async () => {
+  const { priya, e } = await enquiry();
+  const q = await createQuotation(priya, e.id);
+  assert.equal((await adminQuery("SELECT status FROM enquiry WHERE id = $1", [e.id]))[0].status, "quoted");
+  const again = await createQuotation(priya, e.id);
+  assert.equal(again.id, q.id);
+  assert.equal(again.existing, true);
+  await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: service, for_request: "Shock absorber noise" });
+  const saved = await saveQuotation(priya, e.id, {});
+  assert.equal(saved.id, q.id);
+  assert.equal(saved.docNo, q.docNo);
+  assert.equal((await adminQuery("SELECT count(*)::int n FROM quotation WHERE enquiry_id = $1", [e.id]))[0].n, 1);
+  const view = await getQuotationView(priya, q.id);
+  assert.equal(view.lines[0].for_request, "Shock absorber noise");
+  // The list shows it; the enquiry row carries the quotation number.
+  const rows = await listQuotations(priya, "", q.docNo);
+  assert.equal(rows[0].id, q.id);
+  assert.equal(rows[0].next, "Send to customer");
+  const enqRow = (await listEnquiries(priya, "", e.docNo))[0];
+  assert.equal(enqRow.quote_no, q.docNo);
+});
+
+test("partial approval: service approved, car wash declined; only the service goes to the job card, once", async () => {
+  const { priya, e } = await enquiry();
+  await createQuotation(priya, e.id);
+  await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: service });
+  await addEnquiryLine(priya, e.id, { line_type: "part", item_id: carWash });
+  const q = await saveQuotation(priya, e.id, {});
+  await sendQuotation(priya, q.id);
+  const ls = await qLines(q.id);
+  const wash = ls.find((l) => l.description.includes("Car wash"))!;
+  await recordDecisionsByStaff(priya, q.id, Object.fromEntries(ls.map((l) => [l.id, l.id === wash.id ? "declined" : "approved"])), "in_person", null);
+  const qq = (await adminQuery("SELECT status, grand_total, approved_total FROM quotation WHERE id = $1", [q.id]))[0];
+  assert.equal(qq.status, "partly_approved");
+  assert.ok(Number(qq.approved_total) < Number(qq.grand_total));
+  const listed = (await listQuotations(priya, "approved", q.docNo))[0];
+  assert.equal(listed.next, "Create job card");
+
+  // No odometer needed: the job card can wait for the car.
+  const job = await createJobCard(priya, e.id, { job_type: "service" });
+  const onJob = await adminQuery("SELECT description, approval_status FROM job_line WHERE job_card_id = $1", [job.id]);
+  assert.equal(onJob.length, 1);
+  assert.equal(onJob[0].approval_status, "approved");
+  assert.equal((await adminQuery("SELECT count(*)::int n FROM stock_commitment WHERE job_line_id = $1", [wash.job_line_id]))[0].n, 0);
+  // Pressing Create job card again opens the same one.
+  const again = await createJobCard(priya, e.id, {});
+  assert.equal(again.id, job.id);
+  assert.equal(again.existing, true);
+  assert.equal((await listQuotations(priya, "", q.docNo))[0].shown, "job_card_created");
+});
+
+test("a car wash set up as a service item is never reserved, back-ordered or issued", async () => {
+  const { priya, e } = await enquiry("Wash");
+  await createQuotation(priya, e.id);
+  await addEnquiryLine(priya, e.id, { line_type: "part", item_id: carWash });
+  const q = await saveQuotation(priya, e.id, {});
+  const ls = await qLines(q.id);
+  await recordDecisionsByStaff(priya, q.id, { [ls[0].id]: "approved" }, "in_person", null);
+  const job = await createJobCard(priya, e.id, { odometer_in: "120000" });
+  assert.equal(job.backOrdered, false);
+  assert.equal((await adminQuery("SELECT status FROM job_card WHERE id = $1", [job.id]))[0].status, "approved");
+  assert.equal((await adminQuery("SELECT count(*)::int n FROM stock_commitment WHERE job_line_id = $1", [ls[0].job_line_id]))[0].n, 0);
+  const anil = await ctxFor("anil", "YAS");
+  const queue = await storeQueue(anil);
+  assert.equal(queue.toIssue.some((r) => r.job_line_id === ls[0].job_line_id), false);
+});
+
+test("work starts only after check-in: no clock-in or Start work before the odometer and check-in are saved", async () => {
+  const { priya, e } = await enquiry();
+  await createQuotation(priya, e.id);
+  await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: service });
+  const q = await saveQuotation(priya, e.id, {});
+  const ls = await qLines(q.id);
+  await recordDecisionsByStaff(priya, q.id, { [ls[0].id]: "approved" }, "in_person", null);
+  const job = await createJobCard(priya, e.id, {});
+  const tech = await id("app_user", "username = $1", ["ramesh"]);
+  await assignTechnician(priya, ls[0].job_line_id, tech);
+  const ramesh = await ctxFor("ramesh", "YAS");
+  await fails(ws.clock(ramesh, ls[0].job_line_id, "clock_in"), /not checked in/);
+  const v = (await adminQuery("SELECT version FROM job_card WHERE id = $1", [job.id]))[0].version;
+  await fails(changeStatus(priya, job.id, "in_progress", { version: String(v) }), /Check the car in/);
+  await fails(saveCheckin(priya, job.id, {}), /odometer/);
+  await saveCheckin(priya, job.id, { odometer_in: "130000", fuel_level: "4" });
+  const j = (await adminQuery("SELECT odometer_in, checked_in_at FROM job_card WHERE id = $1", [job.id]))[0];
+  assert.equal(j.odometer_in, 130000);
+  assert.ok(j.checked_in_at);
+  await ws.clock(ramesh, ls[0].job_line_id, "clock_in");
+  await ws.clock(ramesh, ls[0].job_line_id, "clock_out");
+});
+
+test("a line not answered yet is changed in place; an answered one is not; the open quotation is withdrawn", async () => {
+  const { priya, e } = await enquiry();
+  await createQuotation(priya, e.id);
+  const l = await addEnquiryLine(priya, e.id, parsePick({ pick: "outside", description: "Alignment at supplier", unit_price: "80" }));
+  const q = await saveQuotation(priya, e.id, {});
+  const r = await updateLine(priya, l.id, { qty: "2", for_request: "Pulls to the left" });
+  assert.deepEqual(r.cancelled, [q.docNo]);
+  const row = (await adminQuery("SELECT qty, for_request FROM job_line WHERE id = $1", [l.id]))[0];
+  assert.equal(Number(row.qty), 2);
+  assert.equal(row.for_request, "Pulls to the left");
+  const q2 = await saveQuotation(priya, e.id, {});
+  const ls = await qLines(q2.id);
+  await recordDecisionsByStaff(priya, q2.id, { [ls[0].id]: "approved" }, "in_person", null);
+  await fails(updateLine(priya, l.id, { qty: "3" }), /answered/);
+  assert.throws(() => parsePick({ pick: "" }), /Choose the work or part/);
+  assert.throws(() => parsePick({ pick: "outside" }), /Describe/);
+  assert.deepEqual(parsePick({ pick: `svc:${service}` }), { line_type: "labour", service_id: service });
+});
+
+test("extra work: only the extra item goes to the customer, and once approved it is the finder's job", async () => {
+  const { priya, e } = await enquiry();
+  await createQuotation(priya, e.id);
+  await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: service });
+  const q = await saveQuotation(priya, e.id, {});
+  const ls = await qLines(q.id);
+  await recordDecisionsByStaff(priya, q.id, { [ls[0].id]: "approved" }, "in_person", null);
+  const job = await createJobCard(priya, e.id, { odometer_in: "140000" });
+  await saveCheckin(priya, job.id, {});
+  const tech = await id("app_user", "username = $1", ["ramesh"]);
+  await assignTechnician(priya, ls[0].job_line_id, tech);
+  const ramesh = await ctxFor("ramesh", "YAS");
+  await ws.clock(ramesh, ls[0].job_line_id, "clock_in");
+  const reportId = await ws.reportExtraWork(ramesh, job.id, { description: "Front brake pads worn", line_id: ls[0].job_line_id });
+  assert.equal((await ws.myExtraReports(ramesh)).find((x) => x.id === reportId)!.stage, "with_advisor");
+
+  // Send to customer: the work is added for the report and the revised quotation is saved.
+  const svc2 = (await adminQuery("SELECT id FROM service WHERE active AND id <> $1 ORDER BY name_en LIMIT 1", [service]))[0].id;
+  await addJobLine(priya, job.id, parsePick({ pick: `svc:${svc2}`, report_id: reportId }));
+  const rq = await saveQuotation(priya, e.id, {});
+  const sent = await sendQuotation(priya, rq.id);
+  const extraLine = (await adminQuery("SELECT quoted_line_id FROM extra_work_report WHERE id = $1", [reportId]))[0].quoted_line_id;
+  const extra = (await adminQuery("SELECT description, line_total FROM quotation_line WHERE quotation_id = $1 AND job_line_id = $2", [rq.id, extraLine]))[0];
+  assert.equal(sent.pendingItems, extra.description);
+  assert.equal(sent.pendingTotal, Number(extra.line_total).toFixed(2));
+  assert.equal((await ws.myExtraReports(ramesh)).find((x) => x.id === reportId)!.stage, "waiting_customer");
+
+  const rls = await adminQuery("SELECT id FROM quotation_line WHERE quotation_id = $1 AND decision = 'pending'", [rq.id]);
+  await recordDecisionsByStaff(priya, rq.id, Object.fromEntries(rls.map((x) => [x.id, "approved"])), "phone", "Customer said yes on the phone");
+  assert.equal((await adminQuery("SELECT technician_id FROM job_line WHERE id = $1", [extraLine]))[0].technician_id, tech);
+  assert.equal((await ws.myExtraReports(ramesh)).find((x) => x.id === reportId)!.stage, "approved");
+  assert.ok((await ws.myJobs(ramesh)).some((j) => j.line_id === extraLine && j.extra_work));
+});

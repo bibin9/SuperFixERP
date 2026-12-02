@@ -20,7 +20,7 @@ export default async function NewEnquiry({ searchParams }: { searchParams: Promi
     <>
       <div className="row">
         <div className="field"><label>Service asked about</label><input name="service_asked" required /></div>
-        <div className="field"><label>Source</label><select name="source" required>{src.map((s) => <option key={s.code} value={s.code}>{s.name_en}</option>)}</select></div>
+        <div className="field"><label>Source</label><select name="source" data-add="list:enquiry_source" required>{src.map((s) => <option key={s.code} value={s.code}>{s.name_en}</option>)}</select></div>
         <div className="field"><label>Follow up at</label><input type="datetime-local" name="follow_up_at" required /></div>
       </div>
       <div className="field"><label>Notes</label><textarea name="notes" /></div>

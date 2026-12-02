@@ -21,6 +21,8 @@ import { PHONE_TABLES_INLINE } from "@/lib/phone-tables";
 import { FormErrors } from "@/components/FormErrors";
 import { FieldRules } from "@/components/FieldRules";
 import { AutoLabels } from "@/components/AutoLabels";
+import { AddNewEverywhere } from "@/components/AddNewEverywhere";
+import { quickKinds } from "@/lib/services/quick-add";
 import { Suspense } from "react";
 import { cookies } from "next/headers";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -45,6 +47,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       ["/owner", "Owner dashboard", seesOwner],
       [ownerHome ? "/?home=1" : "/", "Home", true],
       ["/enquiries", "Enquiries", can("customers")],
+      ["/quotations", "Quotations", can("customers") || can("jobs")],
       ["/bookings", "Booking calendar", can("customers")],
       ["/workshop/keys", "Key drop", !!ctx.currentBranchId && can("customers"), keyDrops || undefined],
       ["/customers", "Customers & vehicles", can("customers")],
@@ -185,7 +188,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </header>
         <main className="main">{children}</main>
         {/* Labels the phone card lists before first paint, so nothing shifts when the page hydrates. */}
-        <script dangerouslySetInnerHTML={{ __html: PHONE_TABLES_INLINE }} /><PhoneTables /><ListPager user={ctx.userId} defaultSize={pageSize} /><RecentSearch user={ctx.userId} /><AutoLabels /><FileSizeGuard /><Suspense fallback={null}><FormErrors /></Suspense><FieldRules />
+        <script dangerouslySetInnerHTML={{ __html: PHONE_TABLES_INLINE }} /><PhoneTables /><ListPager user={ctx.userId} defaultSize={pageSize} /><RecentSearch user={ctx.userId} /><AutoLabels /><AddNewEverywhere kinds={quickKinds(ctx)} /><FileSizeGuard /><Suspense fallback={null}><FormErrors /></Suspense><FieldRules />
       </div>
     </div>
   );

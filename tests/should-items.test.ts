@@ -90,6 +90,8 @@ test("WF-07: a waiting approval is flagged after its reminder time and offered t
   const anil = await ctxFor("anil", "YAS");
   const item = (await adminQuery("SELECT id FROM item WHERE part_no = 'TYR-2656517'"))[0].id;
   const sup = (await adminQuery("SELECT id FROM supplier WHERE active ORDER BY code LIMIT 1"))[0].id;
+  // Only the stored workflow here: the head-office limit for purchase orders is switched off (0) for this test.
+  await adminQuery("UPDATE setting SET value = to_jsonb('0'::text) WHERE key = 'purchasing.head_office_limit' AND branch_id IS NULL");
   const po = await pu.createPo(anil, { supplier_id: sup });
   await pu.addPoLine(anil, po.id, { item_id: item, qty: "20", unit_price: "400" });   // 8,400 incl. VAT: branch manager step
   await pu.submitPo(anil, po.id);
@@ -109,6 +111,7 @@ test("WF-07: a waiting approval is flagged after its reminder time and offered t
   assert.equal(mine?.escalated, true);
   await act(maryam, t.id, "approved");
   assert.equal((await adminQuery("SELECT status FROM purchase_order WHERE id = $1", [po.id]))[0].status, "approved");
+  await adminQuery("UPDATE setting SET value = to_jsonb('2500'::text) WHERE key = 'purchasing.head_office_limit' AND branch_id IS NULL");
 });
 
 test("IN-03: tyres are received with their DOT and leave oldest first; batteries and tyres are traced by serial for warranty", async () => {

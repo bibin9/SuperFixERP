@@ -32,6 +32,8 @@ type LineRef = { id: string; branch_id: string; item_id: string | null; qty: str
  */
 export async function commitForLine(c: PoolClient, line: LineRef) {
   if (!line.item_id || !["part", "consumable"].includes(line.line_type)) return null;
+  // A service item (car wash, for example) is not stock: it is never committed, back-ordered or issued (UAT, 2 Dec).
+  if (await isServiceItem(c, line.item_id)) return null;
   const existing = await c.query("SELECT * FROM stock_commitment WHERE job_line_id = $1 AND status = 'active'", [line.id]);
   if (existing.rowCount) return existing.rows[0];
   const required = D(line.qty).minus(line.issued_qty);
@@ -42,6 +44,12 @@ export async function commitForLine(c: PoolClient, line: LineRef) {
   if (commit.gt(0)) await c.query("UPDATE stock_balance SET committed = committed + $3 WHERE item_id = $1 AND branch_id = $2", [line.item_id, line.branch_id, commit.toFixed(3)]);
   return (await c.query("INSERT INTO stock_commitment (branch_id, item_id, job_line_id, qty, back_ordered) VALUES ($1,$2,$3,$4,$5) RETURNING *",
     [line.branch_id, line.item_id, line.id, commit.toFixed(3), back.toFixed(3)])).rows[0];
+}
+
+/** Items set up as a Service item follow the service workflow, not the store. */
+export async function isServiceItem(c: PoolClient, itemId: string | null | undefined) {
+  if (!itemId) return false;
+  return (await c.query("SELECT 1 FROM item WHERE id = $1 AND item_type = 'service'", [itemId])).rowCount! > 0;
 }
 
 /** PC-04: releases a line's active commitment and gives the quantity back to free stock. */
@@ -214,6 +222,7 @@ export async function issueToLineIn(c: PoolClient, ctx: Ctx, lineId: string, qty
     const line = l.rows[0];
     assertCan(ctx, asSale ? "invoices" : "stock", asSale ? "create" : "edit", line.branch_id);
     if (!line.item_id || line.removed) throw invalid("This line has no stock part.");
+    if (await isServiceItem(c, line.item_id)) throw invalid("This is a service item, not a stock part. Nothing is issued from the store for it.");
     if (line.approval_status !== "approved") throw invalid("Parts can only be issued to a line the customer approved.");
     if ((asSale ? ["closed", "cancelled"] : ["invoiced", "closed", "cancelled"]).includes(line.job_status)) throw invalid("This job is closed.");
     if (D(line.issued_qty).plus(qty).gt(line.qty)) throw invalid("That is more than the line quantity.");

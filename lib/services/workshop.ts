@@ -66,6 +66,14 @@ export async function setAssignments(ctx: Ctx, lineId: string, techIds: string[]
     if (!ACTIVE_JOB.includes(l.job_status)) throw invalid("Work can be assigned only on an open job.");
     if (l.line_type !== "labour" && l.line_type !== "outside") throw invalid("Assign technicians to labour lines.");
     const ids = [...new Set(techIds.filter(Boolean))];
+    // Parts first, technician second (UAT, 2 Dec): before the work starts, a technician is assigned only once every
+    // approved part is issued to the job, so nobody is booked on a car whose parts are not here.
+    if (ids.length && ["approved", "awaiting_parts"].includes(l.job_status)) {
+      const missing = (await c.query(
+        `SELECT pl.description FROM job_line pl JOIN item i ON i.id = pl.item_id
+          WHERE pl.job_card_id = $1 AND NOT pl.removed AND pl.approval_status = 'approved' AND i.item_type <> 'service' AND pl.issued_qty < pl.qty`, [l.job_card_id])).rows;
+      if (missing.length) throw invalid(`Issue the parts first: ${missing.map((m) => m.description).join(", ")}. Technicians are assigned once the parts are here.`);
+    }
     for (const t of ids) if (!(await isTechnicianAt(c, t, l.branch_id))) throw invalid("Only technicians of this branch can be assigned.");
     const before = (await c.query("SELECT technician_id FROM job_assignment WHERE job_line_id = $1 ORDER BY assigned_at", [lineId])).rows.map((r) => r.technician_id);
     await c.query("DELETE FROM job_assignment WHERE job_line_id = $1 AND NOT (technician_id = ANY($2::uuid[]))", [lineId, ids]);
@@ -84,7 +92,7 @@ export async function setAssignments(ctx: Ctx, lineId: string, techIds: string[]
 export async function myJobs(ctx: Ctx) {
   return withTx(ctx, async (c) => {
     const rows = (await c.query(
-      `SELECT l.id line_id, l.description, l.standard_hours, l.line_no, j.id job_id, j.doc_no, j.status job_status, j.promised_at, j.branch_id,
+      `SELECT l.id line_id, l.description, l.standard_hours, l.line_no, l.extra_work, j.id job_id, j.doc_no, j.status job_status, j.promised_at, j.branch_id,
               v.make, v.model, v.registered_in, v.plate_code, v.plate_number, b.code bay_code,
               j.complaints, e.service_asked enquiry_asked
          FROM job_line l JOIN job_card j ON j.id = l.job_card_id JOIN vehicle v ON v.id = j.vehicle_id LEFT JOIN bay b ON b.id = j.bay_id
@@ -114,11 +122,13 @@ export async function myJobs(ctx: Ctx) {
  */
 export async function clock(ctx: Ctx, lineId: string, kind: "clock_in" | "pause" | "resume" | "clock_out", f: { reason?: string; confirmSwitch?: boolean; device?: string } = {}) {
   return withTx(ctx, async (c) => {
-    const l = (await c.query("SELECT l.*, j.status job_status, j.doc_no, j.id job_id FROM job_line l JOIN job_card j ON j.id = l.job_card_id WHERE l.id = $1", [lineId])).rows[0];
+    const l = (await c.query("SELECT l.*, j.status job_status, j.doc_no, j.id job_id, j.checked_in_at FROM job_line l JOIN job_card j ON j.id = l.job_card_id WHERE l.id = $1", [lineId])).rows[0];
     if (!l) throw notFound("Job line");
     const assigned = l.technician_id === ctx.userId || (await c.query("SELECT 1 FROM job_assignment WHERE job_line_id = $1 AND technician_id = $2", [lineId, ctx.userId])).rowCount;
     if (!assigned) throw forbidden("This work is not assigned to you.");
     if (!["approved", "awaiting_parts", "in_progress"].includes(l.job_status)) throw invalid(`The job is ${STATUS_LABEL[l.job_status] ?? l.job_status}; clocking is closed.`);
+    // Work starts only once the car is checked in (UAT, 2 Dec): a job card can now be made before the car arrives.
+    if ((kind === "clock_in" || kind === "resume") && !l.checked_in_at) throw invalid(`The car for job ${l.doc_no} is not checked in yet. Ask the branch user to check it in on the job card first.`);
     // Serialise this technician's clocking so two taps cannot both start work.
     await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [ctx.userId]);
     const lastHere = (await c.query("SELECT * FROM time_event WHERE technician_id = $1 AND job_line_id = $2 ORDER BY at DESC, created_at DESC LIMIT 1", [ctx.userId, lineId])).rows[0];
@@ -477,3 +487,34 @@ export async function techTimeline(ctx: Ctx, day: string) {
     };
   });
 }
+
+/**
+ * The extra work this technician reported, with where it stands in plain words (UAT, 2 Dec: the technician could
+ * not tell whether the customer had been asked or had said yes). Last 14 days and anything still open.
+ */
+export async function myExtraReports(ctx: Ctx) {
+  return withTx(ctx, async (c) => (await c.query(
+    `SELECT x.id, x.description, x.status, x.reported_at, x.handled_note, j.id job_id, j.doc_no, v.registered_in, v.plate_code, v.plate_number,
+            l.approval_status line_status, l.technician_id = $1 mine,
+            CASE WHEN x.status = 'open' THEN 'with_advisor'
+                 WHEN x.status = 'dismissed' THEN 'not_needed'
+                 WHEN l.approval_status = 'approved' THEN 'approved'
+                 WHEN l.approval_status = 'deferred' THEN 'declined'
+                 WHEN q.status = 'sent' THEN 'waiting_customer'
+                 ELSE 'being_quoted' END stage
+       FROM extra_work_report x JOIN job_card j ON j.id = x.job_card_id JOIN vehicle v ON v.id = j.vehicle_id
+       LEFT JOIN job_line l ON l.id = x.quoted_line_id
+       LEFT JOIN LATERAL (SELECT qq.status FROM quotation_line ql JOIN quotation qq ON qq.id = ql.quotation_id WHERE ql.job_line_id = l.id ORDER BY qq.revision DESC LIMIT 1) q ON true
+      WHERE x.reported_by = $1 AND (x.status = 'open' OR x.reported_at > now() - interval '14 days')
+      ORDER BY x.reported_at DESC LIMIT 20`, [ctx.userId])).rows);
+}
+
+/** Plain words for where a reported piece of extra work stands. */
+export const EXTRA_STAGE: Record<string, [string, string]> = {
+  with_advisor: ["With the advisor", "amber"],
+  being_quoted: ["Advisor is preparing the price", "amber"],
+  waiting_customer: ["Sent to the customer, waiting for their answer", "amber"],
+  approved: ["Customer approved: it is on your jobs", "green"],
+  declined: ["Customer declined", "red"],
+  not_needed: ["Not needed", "grey"],
+};

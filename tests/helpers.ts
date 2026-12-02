@@ -38,3 +38,14 @@ export async function appQueryAs(branchIds: string[], sql: string, params: unkno
 
 export const id = async (table: string, where: string, params: unknown[]) => (await adminQuery(`SELECT id FROM ${table} WHERE ${where}`, params))[0]?.id as string;
 export const branchId = (code: string) => id("branch", "code = $1", [code]);
+
+/**
+ * createJobCard for the older suites, with the car checked in straight away (as it always was before the job card
+ * could wait for the car, UAT 2 Dec). The check-in rule itself is tested in quote-flow.test.ts with the real call.
+ */
+export async function createJobCard(...args: Parameters<typeof import("../lib/services/enquiries").createJobCard>) {
+  const { createJobCard: real } = await import("../lib/services/enquiries");
+  const r = await real(...args);
+  await adminQuery("UPDATE job_card SET checked_in_at = coalesce(checked_in_at, now()) WHERE id = $1", [r.id]);
+  return r;
+}

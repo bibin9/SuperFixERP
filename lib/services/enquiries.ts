@@ -94,13 +94,15 @@ export async function listEnquiries(ctx: Ctx, status = "", q = "", offset = 0) {
   return toChunk(await withTx(ctx, async (c) => { await expireQuotations(c); return (await c.query(
     `SELECT e.*, b.code branch_code, c.customer_type, c.title, c.first_name, c.last_name, c.company_name, c.mobile, u.full_name assigned_name,
             v.registered_in, v.plate_code, v.plate_number, v.make, v.model, j.doc_no job_no,
+            lq.id quote_id, lq.doc_no quote_no, lq.revision quote_revision, lq.status quote_status, lq.grand_total quote_total, lq.approved_total quote_approved,
             (e.follow_up_at < now() AND e.status IN ('open','booked','quoted')) overdue
        FROM enquiry e JOIN branch b ON b.id = e.branch_id LEFT JOIN customer c ON c.id = e.customer_id LEFT JOIN app_user u ON u.id = e.assigned_to
        LEFT JOIN vehicle v ON v.id = e.vehicle_id LEFT JOIN job_card j ON j.id = e.converted_job_id
+       LEFT JOIN LATERAL (SELECT q.id, q.doc_no, q.revision, q.status, q.grand_total, q.approved_total FROM quotation q WHERE q.enquiry_id = e.id ORDER BY q.revision DESC LIMIT 1) lq ON true
       WHERE ($1 = '' OR e.status = $1 OR ($1 = 'due' AND e.follow_up_at < now() AND e.status IN ('open','booked','quoted'))) AND e.doc_no NOT LIKE 'LEGACY-%'
-        AND ($2 = '' OR concat_ws(' ', e.doc_no, e.contact_name, e.contact_mobile, e.service_asked, c.first_name, c.last_name, c.company_name, c.mobile, v.plate_code, v.plate_number, v.make, v.model) ILIKE '%' || $2 || '%')
+        AND ($2 = '' OR concat_ws(' ', e.doc_no, lq.doc_no, e.contact_name, e.contact_mobile, e.service_asked, c.first_name, c.last_name, c.company_name, c.mobile, v.plate_code, v.plate_number, v.make, v.model) ILIKE '%' || $2 || '%')
       ORDER BY e.created_at DESC ${blockSql(offset)}`, [status, q.trim().slice(0, 80)],
-  )).rows; }), offset);
+  )).rows; }).then((rows) => redact(ctx, rows, { quote_total: "selling_price", quote_approved: "selling_price" }, (r) => r.branch_id as string)), offset);
 }
 
 export async function markEnquiryLost(ctx: Ctx, id: string, reason: string) {
@@ -129,7 +131,7 @@ export async function getEnquiry(ctx: Ctx, id: string) {
     const enq = e.rows[0];
     if (!can(ctx, "customers", "view", enq.branch_id)) throw forbidden();
     const lines = (await c.query(
-      `SELECT l.*, sb.avg_cost, i.part_no, sb.on_hand - sb.committed - sb.reserved free_here
+      `SELECT l.*, sb.avg_cost, i.part_no, i.item_type, sb.on_hand - sb.committed - sb.reserved free_here
          FROM job_line l LEFT JOIN stock_balance sb ON sb.item_id = l.item_id AND sb.branch_id = l.branch_id LEFT JOIN item i ON i.id = l.item_id
         WHERE l.enquiry_id = $1 AND NOT l.removed ORDER BY l.line_no`, [id])).rows;
     await expireQuotations(c, id);
@@ -168,7 +170,11 @@ export async function createJobCardIn(c: import("pg").PoolClient, ctx: Ctx, enqu
     if (!e.rowCount) throw notFound("Enquiry");
     const enq = e.rows[0];
     assertCan(ctx, "jobs", "create", enq.branch_id);
-    if (enq.status === "converted") throw invalid("A job card already exists for this enquiry.");
+    // Convert once (UAT, 2 Dec): pressing Create job card again opens the job card already made.
+    if (enq.status === "converted" && enq.converted_job_id) {
+      const j = (await c.query("SELECT id, doc_no FROM job_card WHERE id = $1", [enq.converted_job_id])).rows[0];
+      if (j) return { id: j.id as string, docNo: j.doc_no as string, backOrdered: false, existing: true };
+    }
     if (enq.status !== "approved") throw invalid("The customer has not approved a quotation for this enquiry yet.");
     const q = (await c.query("SELECT * FROM quotation WHERE enquiry_id = $1 ORDER BY revision DESC LIMIT 1 FOR UPDATE", [enquiryId])).rows[0];
     if (!q || !["approved", "partly_approved"].includes(q.status)) throw invalid("The latest quotation is not approved. Wait for the customer's answer first.");
@@ -183,11 +189,13 @@ export async function createJobCardIn(c: import("pg").PoolClient, ctx: Ctx, enqu
       if (!o.rowCount) throw invalid("Original job not found for this vehicle.");
       originalJob = o.rows[0].job_id;
     }
+    // The job card can wait for the car (UAT, 2 Dec): the odometer is taken at check-in when the car arrives.
+    // Nobody can clock in before the car is checked in. A quick job is done with the car at the counter.
     const odo = "odometer_in" in f && str(f.odometer_in) ? optInt(f.odometer_in, "Odometer", 0, 5_000_000) : enq.odometer_in;
-    if (odo === null || odo === undefined) throw invalid("Enter the odometer reading before creating the job card.");
+    if (quick && (odo === null || odo === undefined)) throw invalid("Enter the odometer reading before creating the job card.");
     const v = (await c.query("SELECT odometer FROM vehicle WHERE id = $1", [enq.vehicle_id])).rows[0];
-    if (v?.odometer && odo < v.odometer) throw invalid(`Odometer is lower than the last recorded reading (${v.odometer} km).`);
-    if (enq.odometer_in !== null && enq.odometer_in !== undefined && odo < enq.odometer_in) throw invalid(`Odometer is lower than the reading taken at check-in (${enq.odometer_in} km).`);
+    if (odo != null && v?.odometer && odo < v.odometer) throw invalid(`Odometer is lower than the last recorded reading (${v.odometer} km).`);
+    if (odo != null && enq.odometer_in !== null && enq.odometer_in !== undefined && odo < enq.odometer_in) throw invalid(`Odometer is lower than the reading taken at check-in (${enq.odometer_in} km).`);
 
     const docNo = await nextDocNo(c, enq.branch_id, "job_card");
     const r = await c.query(
@@ -199,12 +207,15 @@ export async function createJobCardIn(c: import("pg").PoolClient, ctx: Ctx, enqu
     const job = r.rows[0];
     await c.query("INSERT INTO job_status_history (job_card_id, branch_id, from_status, to_status, reason, user_id) VALUES ($1,$2,NULL,'approved',$3,$4)",
       [job.id, job.branch_id, `Created from approved quotation ${q.doc_no}`, ctx.userId]);
-    await c.query("UPDATE job_line SET job_card_id = $2, version = version + 1 WHERE enquiry_id = $1 AND NOT removed", [enquiryId, job.id]);
+    // Only the work the customer approved (and work still to quote) goes on the job card; declined work stays
+    // on the quotation's history and the car's deferred work.
+    await c.query("UPDATE job_line SET job_card_id = $2, version = version + 1 WHERE enquiry_id = $1 AND NOT removed AND approval_status IN ('approved','pending')", [enquiryId, job.id]);
+    if (quick) await c.query("UPDATE job_card SET checked_in_at = now(), checked_in_by = $2 WHERE id = $1", [job.id, ctx.userId]);
     await c.query("UPDATE quotation SET job_card_id = $2 WHERE enquiry_id = $1", [enquiryId, job.id]);
     await c.query("UPDATE deferred_work SET job_card_id = $2 WHERE enquiry_id = $1", [enquiryId, job.id]);
-    await c.query("UPDATE vehicle SET odometer = $2 WHERE id = $1", [enq.vehicle_id, odo]);
+    if (odo != null) await c.query("UPDATE vehicle SET odometer = $2 WHERE id = $1", [enq.vehicle_id, odo]);
     await c.query(`UPDATE enquiry SET status = 'converted', converted_job_id = $2, odometer_in = $3, updated_at = now(), updated_by = $4, version = version + 1,
-                          booking_status = CASE WHEN booking_status = 'booked' THEN 'checked_in' ELSE booking_status END WHERE id = $1`,
+                          booking_status = CASE WHEN booking_status = 'booked' AND $3::int IS NOT NULL THEN 'checked_in' ELSE booking_status END WHERE id = $1`,
       [enquiryId, job.id, odo, ctx.userId]);
     // The booked bay becomes the job's bay, so the workshop board and the calendar agree.
     if (enq.booking_status === "booked" && enq.booking_bay_id) await c.query("UPDATE job_card SET bay_id = $2 WHERE id = $1 AND bay_id IS NULL", [job.id, enq.booking_bay_id]);
@@ -217,7 +228,7 @@ export async function createJobCardIn(c: import("pg").PoolClient, ctx: Ctx, enqu
     }
     if (backOrdered) await setStatus(c, ctx, job, "awaiting_parts", "Approved part is back-ordered");
     await audit(c, ctx, "job_card", job.id, "create", { doc_no: docNo, enquiry: enq.doc_no, quotation: q.doc_no, approved_total: q.approved_total }, enq.branch_id);
-    return { id: job.id as string, docNo: docNo as string, backOrdered };
+    return { id: job.id as string, docNo: docNo as string, backOrdered, existing: false };
   }
 }
 

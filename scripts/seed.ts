@@ -113,6 +113,7 @@ export async function seed(adminUrl: string, opts: { demoJobs?: boolean; history
   const ql2 = await ctxLines(adminUrl, q2.id);
   await recordDecisionsByStaff(priya, q2.id, Object.fromEntries(ql2.map((l) => [l.id, l.description.startsWith("WPR") ? "declined" : "approved"])), "in_person", null);
   const j2 = await createJobCard(priya, e2.id, { job_type: "service", promised_at: soon(3) });
+  await q(adminUrl, "UPDATE job_card SET checked_in_at = now() WHERE id = $1", [j2.id]); // the demo car is in the workshop
   for (const l of await partLines(adminUrl, j2.id)) await issueToJobLine(anil, l.id, l.qty);
   // Workshop floor: the foreman assigns Ramesh, who clocks the work; the foreman passes the quality check.
   const khalid = await ctxFor("khalid", "YAS");
@@ -140,8 +141,12 @@ export async function seed(adminUrl: string, opts: { demoJobs?: boolean; history
   const ql4 = await ctxLines(adminUrl, q4.id);
   await recordDecisionsByStaff(priya, q4.id, Object.fromEntries(ql4.map((l) => [l.id, "approved"])), "in_person", null);
   const j4 = await createJobCard(priya, e4.id, { job_type: "repair", promised_at: soon(5) });
+  await q(adminUrl, "UPDATE job_card SET checked_in_at = now() WHERE id = $1", [j4.id]); // the demo car is in the workshop
   const arjunId = (await q(adminUrl, "SELECT id FROM app_user WHERE username = 'arjun'"))[0].id;
   const bay = (await q(adminUrl, "SELECT id FROM bay WHERE branch_id = (SELECT id FROM branch WHERE code = 'YAS') AND active ORDER BY code LIMIT 1"))[0]?.id ?? null;
+  // Parts first, technician second (UAT, 2 Dec): the battery is issued before anyone is assigned.
+  const anilSeed = await ctxFor("anil", "YAS");
+  for (const p of await q(adminUrl, "SELECT id, qty FROM job_line WHERE job_card_id = $1 AND line_type = 'part' AND approval_status = 'approved'", [j4.id])) await issueToJobLine(anilSeed, p.id, p.qty);
   const l4 = await q(adminUrl, "SELECT id, description FROM job_line WHERE job_card_id = $1 AND line_type = 'labour' ORDER BY line_no", [j4.id]);
   await setAssignments(khalid, l4[0].id, [rameshId, arjunId], bay);
   if (l4[1]) await setAssignments(khalid, l4[1].id, [arjunId], bay);

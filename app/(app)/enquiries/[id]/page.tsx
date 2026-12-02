@@ -1,18 +1,16 @@
 import { RecordHistory } from "@/components/RecordHistory";
 import { docHistory } from "@/lib/services/history";
-import { headers } from "next/headers";
 import { requireCtx } from "@/lib/session";
 import { getEnquiry } from "@/lib/services/enquiries";
 import { listCustomers } from "@/lib/services/customers";
 import { masters } from "@/lib/services/masters";
 import { messagesFor } from "@/lib/services/messaging";
 import { can, canAnywhere, canSee, fieldLevel } from "@/lib/access";
-import { updateEnquiryAction, lostEnquiryAction, createJobAction, whatsappAction } from "@/app/actions";
-import { Flash, Link, Money, PageHead, Status, custName, plate, dt, label } from "@/components/ui";
-import { WorkLines, QuotationPanel } from "@/components/WorkPanel";
-import { listBundles, rankForVehicle, complaintList, suggestedServices } from "@/lib/services/bundles";
+import { updateEnquiryAction, lostEnquiryAction, whatsappAction } from "@/app/actions";
+import { Flash, Link, Money, PageHead, Status, EnquiryStatus, custName, plate, dt, label } from "@/components/ui";
+import { createQuotationAction } from "@/app/actions-quote";
+import { complaintList } from "@/lib/services/bundles";
 import { ComplaintPicker } from "@/components/ComplaintPicker";
-import { addSuggestedAction } from "@/app/actions";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { ManualMessage } from "@/components/ManualMessage";
 import { BookingCard } from "@/components/BookingCard";
@@ -21,15 +19,15 @@ import { bookAction, closeBookingAction } from "@/app/actions-front";
 import { bookingOptions } from "@/lib/services/bookings";
 import { runOptions, runsFor, canEditRuns } from "@/lib/services/runs";
 import { quoteStep } from "@/lib/next-step";
-import { StepLinks } from "@/components/StepLinks";
 import { Popup } from "@/components/Popup";
 import { withTx } from "@/lib/db";
 import { QuickAdd } from "@/components/QuickAdd";
 import { quickSpec } from "@/lib/services/quick-add";
 
 const STATUS_WORD: Record<string, string> = { approved: "waiting to start", awaiting_parts: "waiting for parts", in_progress: "work in progress", quality_check: "in quality check", ready: "ready" };
+// The enquiry ends when the quotation is created (UAT walkthrough, 2 Dec); the quotation screen takes it from there.
 const STEPS: [string, string[]][] = [
-  ["Enquiry", ["open", "booked"]], ["Quotation sent", ["quoted"]], ["Customer approved", ["approved"]], ["Job card", ["converted"]],
+  ["Enquiry", ["open", "booked"]], ["Quotation created", ["quoted", "approved"]], ["Job card created", ["converted"]],
 ];
 
 export default async function EnquiryPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
@@ -37,12 +35,8 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
   const { id } = await params;
   const sp = await searchParams;
   const { enquiry: e, vehicles, lines, quotations, quotationLines, approvals, canSeePrices } = await getEnquiry(ctx, id);
-  const [m0, bundles, complaints] = await Promise.all([masters(ctx), listBundles(ctx), complaintList(ctx)]);
-  const suggested = suggestedServices(e.complaints, complaints).filter((s) => !lines.some((l: { service_id?: string; removed?: boolean }) => l.service_id === s.id));
+  const [m, complaints] = await Promise.all([masters(ctx), complaintList(ctx)]);
   const car = vehicles.find((v: { id: string }) => v.id === e.vehicle_id) ?? null;
-  const m = { ...m0, bundles: rankForVehicle(bundles, car) };
-  const h = await headers();
-  const origin = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("host") ?? "localhost:3000"}`;
   const b = e.branch_id;
   const back = `/enquiries/${id}`;
   const open = ["open", "booked", "quoted", "approved"].includes(e.status);
@@ -63,12 +57,12 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
   const openJobs: { id: string; doc_no: string; status: string }[] = e.vehicle_id && open ? await withTx(ctx, async (c) => (await c.query(
     `SELECT id, doc_no, status FROM job_card WHERE vehicle_id = $1 AND status IN ('approved','awaiting_parts','in_progress','quality_check','ready') ORDER BY created_at`, [e.vehicle_id])).rows) : [];
   const quick = canEditEnq
-    ? { customer: !e.customer_id ? await quickSpec(ctx, "customer") : null, vehicle: await quickSpec(ctx, "vehicle"), items: await quickSpec(ctx, "items"), services: await quickSpec(ctx, "services") }
-    : { customer: null, vehicle: null, items: null, services: null };
+    ? { customer: !e.customer_id ? await quickSpec(ctx, "customer") : null, vehicle: await quickSpec(ctx, "vehicle") }
+    : { customer: null, vehicle: null };
   return (
     <>
       <PageHead title={`Enquiry ${e.doc_no}`} sub={`${e.customer_id ? custName(e) : `${e.contact_name ?? ""} ${e.contact_mobile ?? ""}`}${e.vehicle_id ? ` · ${plate(e)} · ${e.make} ${e.model}` : ""} · ${e.branch_name}`}>
-        <Status s={e.status} />
+        <EnquiryStatus s={e.status} />
         {e.vehicle_id && <Link className="btn ghost sm" href={`/vehicles/${e.vehicle_id}`}>Vehicle page</Link>}
         {e.converted_job_id && <Link className="btn" href={`/jobs/${e.converted_job_id}`}>Open job card {e.job_no}</Link>}
       </PageHead>
@@ -80,43 +74,34 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
         const pending = lines.filter((l: { removed?: boolean; approval_status?: string }) => !l.removed && l.approval_status === "pending") as { id: string; description: string }[];
         const step = quoteStep({ q, quoteLines: quotationLines, pending, approvals, canEdit: canQuote, canApprove: canAnywhere(ctx, "approvals", "view"), isJob: false, canSave: true });
         const go = (href: string, text: string) => <Link className="btn green" href={href}>{text}</Link>;
-        let title = "", hint = "", action: React.ReactNode = null;
+        let title = "", hint = "", action: React.ReactNode = null, who = "";
         if (e.status === "lost") { title = "This enquiry is closed"; hint = `Lost: ${e.lost_reason ?? ""}`; }
         else if (e.status === "converted") { title = "Job card created"; hint = "The work continues on the job card."; action = go(`/jobs/${e.converted_job_id}`, `Open job card ${e.job_no}`); }
         else if (!e.customer_id || !e.vehicle_id) { title = "Pick the customer and the car"; hint = "Needed before any work can be quoted."; action = canEditEnq ? <a className="btn green" href="#details-form">Fill in customer and car</a> : null; }
-        else if (e.status === "approved") {
-          title = "Create the job card"; hint = `The customer approved ${q?.doc_no ?? "the quotation"}. Create the job card to start the work.`;
-          if (can(ctx, "jobs", "create", b)) action = <Popup id="create-job" title="Create the job card" label="Create job card" className="btn green">
-<form action={createJobAction}>
-              <input type="hidden" name="enquiry_id" value={id} />
-              <p className="small">The customer approved {q?.doc_no} for {canSeePrices ? <>AED <Money v={q?.approved_total} /></> : "the listed work"}. Create the job card to start the work. Parts for approved lines are committed now.</p>
-              <div className="row">
-                <div className="field"><label>Job type</label><select name="job_type"><option value="service">Service</option><option value="repair">Repair</option><option value="warranty_comeback">Warranty comeback</option><option value="internal">Internal</option><option value="recovery">Recovery</option></select></div>
-                <div className="field"><label>Original job no. (comebacks)</label><input name="original_job_no" placeholder="YAS-1402" /></div>
-              </div>
-              <div className="row">
-                <div className="field"><label>Odometer (km)</label><input name="odometer_in" inputMode="numeric" defaultValue={e.odometer_in ?? ""} required /></div>
-                <div className="field"><label>Promised delivery</label><input type="datetime-local" name="promised_at" /></div>
-                <div className="field"><label>Customer LPO no. (fleet)</label><input name="lpo_no" /></div>
-              </div>
-              <button className="btn green">Create job card</button>
-</form>
-          </Popup>;
+        else if (!q) {
+          title = "Create the quotation"; hint = "The enquiry is complete. Create the quotation to price the work; the customer's request goes with it.";
+          if (canQuote && open) action = <form action={createQuotationAction}><input type="hidden" name="enquiry_id" value={id} /><button className="btn green">Create quotation</button></form>;
+          else who = "A branch user creates the quotation.";
         }
-        else if (step) { title = step.title; hint = step.hint; action = <StepLinks links={step.links} />; }
-        else { title = "Add the work to quote"; hint = "Add services and parts, or tick the suggestions from the complaints."; action = go("#lines", "Add work"); }
+        else {
+          title = "Quotation created";
+          hint = e.status === "approved"
+            ? `The customer approved ${q.doc_no}. Create the job card from the quotation.`
+            : `${q.doc_no} is ${(step?.title ?? "being prepared").toLowerCase()}. The work is priced, sent and answered on the quotation.`;
+          action = <Link className="btn green" href={`/quotations/${q.id}${e.status === "approved" ? "#create-job" : ""}`}>{e.status === "approved" ? "Create job card" : `Open quotation ${q.doc_no}`}</Link>;
+        }
         return (
           <div className="card nextstep">
             <div className="steps" aria-label="Enquiry stages">{STEPS.map(([n], i) => <span key={n} className={e.status === "lost" ? "" : i < stepAt ? "done" : i === stepAt ? "on" : ""}>{i < stepAt && e.status !== "lost" ? "✓ " : ""}{n}</span>)}{e.status === "lost" && <span className="on">Lost</span>}</div>
             <div className="nextrow">
-              <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2>{hint && <div className="small muted">{hint}</div>}</div>
+              <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2>{hint && <div className="small muted">{hint}</div>}{who && <div className="small"><b>Who does this:</b> {who}</div>}</div>
               <div className="shrink">{action}</div>
             </div>
 
             {open && canEditEnq && <div className="popbtns"><Popup id="mark-lost" title="Mark the enquiry as lost" label="Customer not going ahead? Mark as lost" className="btn ghost sm">
               <form action={lostEnquiryAction}><input type="hidden" name="id" value={id} /><input type="hidden" name="$back" value={back} />
                 <p className="small muted">The open quotation is withdrawn. The enquiry stays on record.</p>
-                <div className="field"><label>Why it was lost</label><select name="reason" required>{lost.map((l) => <option key={l.code} value={l.name_en}>{l.name_en}</option>)}</select></div>
+                <div className="field"><label>Why it was lost</label><select name="reason" data-add="list:lost_reason" required>{lost.map((l) => <option key={l.code} value={l.name_en}>{l.name_en}</option>)}</select></div>
                 <ConfirmButton className="btn red" message="Mark this enquiry as lost? Its open quotation is withdrawn.">Mark lost</ConfirmButton></form>
             </Popup></div>}
           </div>
@@ -145,9 +130,12 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
             </form>
             </Popup></div>}
           </div>
-          <p className="small">Asked about: <b>{e.service_asked}</b> · source {label(e.source)} · advisor {e.assigned_name ?? "—"} · follow up {dt(e.follow_up_at) || "—"}</p>
+          <div className="callout info" style={{ margin: "8px 0", display: "block" }} id="request"><div className="small muted">Customer request</div>
+            <div><b>{e.service_asked}</b></div>
+            {e.complaints && <div className="small" style={{ whiteSpace: "pre-wrap" }}><b>Complaints:</b> {e.complaints}</div>}</div>
+          <p className="small">Source {label(e.source)} · advisor {e.assigned_name ?? "—"} · follow up {dt(e.follow_up_at) || "—"}</p>
           <div className="small">Customer <b>{e.customer_id ? custName(e) : <span className="muted">not picked yet</span>}</b> · car <b>{car ? `${plate(car)} · ${car.make} ${car.model}` : <span className="muted">not picked yet</span>}</b></div>
-          <div className="small">Odometer <b>{e.odometer_in?.toLocaleString() ?? "—"} km</b> · fuel <b>{e.fuel_level ?? "—"}/8</b> · <b>Complaints:</b> {e.complaints || "—"}{e.valuables ? <> · <b>Valuables:</b> {e.valuables}</> : null}</div>
+          <div className="small">Odometer <b>{e.odometer_in?.toLocaleString() ?? "—"} km</b> · fuel <b>{e.fuel_level ?? "—"}/8</b>{e.valuables ? <> · <b>Valuables:</b> {e.valuables}</> : null} <span className="muted">(can be filled in later, when the car arrives)</span></div>
         </div>
 
       {showBooking && (
@@ -168,21 +156,11 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
       </div>
         </details>
       )}
-      {e.customer_id && e.vehicle_id && (
-        <>
-          {canQuote && open && suggested.length > 0 && (
-            <form action={addSuggestedAction} className="callout info">
-              <input type="hidden" name="enquiry_id" value={id} /><input type="hidden" name="$back" value={back} />
-              <div style={{ flex: 1 }}><b>Suggested from the complaints:</b>{" "}
-                {suggested.map((s) => <label key={s.id} className="shrink" style={{ marginRight: 12, whiteSpace: "nowrap" }}><input type="checkbox" name="service_id" value={s.id} defaultChecked /> {s.name}</label>)}</div>
-              <button className="btn sm">Add to quotation</button>
-            </form>
-          )}
-          <WorkLines quick={quick} owner={{ kind: "enquiry", id }} back={back} lines={lines} m={m} canEdit={canQuote} canSeePrices={canSeePrices}
-            discountEdit={fieldLevel(ctx, "discount", b) === "edit"} priceEdit={fieldLevel(ctx, "selling_price", b) === "edit"} open={open} />
-          <QuotationPanel enquiryId={id} back={back} origin={origin} quotations={quotations} quotationLines={quotationLines} lines={lines}
-            canEdit={canQuote && open} canSeePrices={canSeePrices} discountEdit={fieldLevel(ctx, "discount", b) === "edit"} open={open} isJob={false} />
-        </>
+      {q && (
+        <div className="card" id="quote"><div className="row" style={{ alignItems: "center" }}>
+          <div><h2 style={{ margin: 0 }}>Quotation <Link href={`/quotations/${q.id}`}>{q.doc_no}</Link> <Status s={q.status} /></h2>
+            <div className="small muted">{lines.length} line{lines.length === 1 ? "" : "s"}{canSeePrices && q.grand_total !== undefined && Number(q.grand_total) > 0 ? <> · quoted AED <Money v={q.grand_total} /> · approved AED <Money v={q.approved_total} /></> : null}{quotations.length > 1 ? ` · revision ${q.revision}` : ""}</div></div>
+          <div className="shrink"><Link className="btn" href={`/quotations/${q.id}`}>Open quotation</Link></div></div></div>
       )}
 
       <div className="grid2">

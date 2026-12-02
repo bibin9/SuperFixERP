@@ -34,7 +34,7 @@ export default async function MasterPage({ params, searchParams }: { params: Pro
               {locked ? <input value={label(f, v)} disabled />
                 : f.type === "bool" ? <input type="checkbox" name={f.name} defaultChecked={!!v} style={{ width: "auto", minHeight: 0 }} />
                 : f.type === "textarea" ? <textarea name={f.name} defaultValue={show(v)} required={f.required} />
-                : f.type === "select" ? <select name={f.name} defaultValue={v ?? ""} required={f.required}><option value="">—</option>{(options[f.name] ?? []).map(([o, l]) => <option key={o} value={o}>{l}</option>)}</select>
+                : f.type === "select" ? <select name={f.name} data-add={f.lookup ? `list:${f.lookup}` : undefined} defaultValue={v ?? ""} required={f.required}><option value="">—</option>{(options[f.name] ?? []).map(([o, l]) => <option key={o} value={o}>{l}</option>)}</select>
                 : f.type === "date" || f.type === "time" ? <input type={f.type} name={f.name} defaultValue={f.type === "time" ? show(v).slice(0, 5) : show(v)} required={f.required} />
                 : <input name={f.name} defaultValue={show(v)} required={f.required} inputMode={f.type === "number" ? "decimal" : undefined} title={f.hint} data-rule={f.rule} />}
             </div>

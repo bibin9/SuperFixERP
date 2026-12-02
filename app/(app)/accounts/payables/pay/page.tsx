@@ -43,7 +43,7 @@ export default async function PaySupplier({ searchParams }: { searchParams: Prom
           </table>
           {canPay ? (
             <div className="row" style={{ marginTop: 12 }}>
-              <div className="field"><label>Method</label><select name="method"><option value="bank_transfer">Bank transfer</option><option value="cheque">Cheque</option><option value="cash">Cash (petty cash)</option></select></div>
+              <div className="field"><label>Method</label><select name="method" data-add="off"><option value="bank_transfer">Bank transfer</option><option value="cheque">Cheque</option><option value="cash">Cash (petty cash)</option></select></div>
               <div className="field"><label>From bank account</label><select name="bank_account_id">{banks.map((b) => <option key={b.id} value={b.id}>{b.name} · {b.bank_name}</option>)}</select></div>
               <div className="field"><label>Amount (AED)</label><input name="amount" inputMode="decimal" required /></div>
               <div className="field"><label>Transfer reference</label><input name="reference" /></div>

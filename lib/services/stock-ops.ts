@@ -416,7 +416,7 @@ export async function storeQueue(ctx: Ctx) {
       `SELECT l.id job_line_id, l.description, l.qty, l.issued_qty, sc.qty committed, sc.back_ordered, i.part_no, j.id job_id, j.doc_no job_no, j.status job_status
          FROM job_line l JOIN job_card j ON j.id = l.job_card_id JOIN item i ON i.id = l.item_id
          LEFT JOIN stock_commitment sc ON sc.job_line_id = l.id AND sc.status = 'active'
-        WHERE l.branch_id = $1 AND NOT l.removed AND l.approval_status = 'approved' AND l.issued_qty < l.qty
+        WHERE l.branch_id = $1 AND NOT l.removed AND l.approval_status = 'approved' AND l.issued_qty < l.qty AND i.item_type <> 'service'
           AND j.status IN ('approved','awaiting_parts','in_progress','quality_check') ORDER BY j.doc_no, l.line_no`, [b])).rows;
     return { requests, toIssue };
   });

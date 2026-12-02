@@ -192,9 +192,11 @@ export async function sendQuotationAction(fd: FormData) {
   const back = String(fd.get("$back"));
   const base = await siteOrigin();
   await run(back, async () => {
-    const { token, enquiryId, jobId } = await sendQuotation(ctx, String(fd.get("quotation_id")));
-    const msg = await prepareMessage(ctx, jobId ? { jobId } : { enquiryId }, "quotation_for_approval",
-      { link: `${base}/q/${token}`, doc_no: String(fd.get("doc_no")), amount: String(fd.get("amount") || "") });
+    const { token, enquiryId, jobId, pendingTotal, pendingItems } = await sendQuotation(ctx, String(fd.get("quotation_id")));
+    // Extra work on a running job: the message names only the extra work and its cost (UAT, 2 Dec).
+    const msg = jobId
+      ? await prepareMessage(ctx, { jobId }, "extra_work_for_approval", { link: `${base}/q/${token}`, doc_no: String(fd.get("doc_no")), amount: pendingTotal, items: pendingItems })
+      : await prepareMessage(ctx, { enquiryId }, "quotation_for_approval", { link: `${base}/q/${token}`, doc_no: String(fd.get("doc_no")), amount: String(fd.get("amount") || "") });
     return withQ(back, "msg", msg.id);
   });
 }
@@ -225,6 +227,7 @@ export async function createJobAction(fd: FormData) {
   const enquiryId = String(fd.get("enquiry_id"));
   await run(`/enquiries/${enquiryId}`, async () => {
     const r = await createJobCard(ctx, enquiryId, obj(fd));
+    if (r.existing) return `/jobs/${r.id}?ok=${encodeURIComponent(`Job card ${r.docNo} was already created from this quotation`)}`;
     return `/jobs/${r.id}?ok=${encodeURIComponent(`Job card ${r.docNo} created from the approved quotation${r.backOrdered ? ". A part is back-ordered" : ""}`)}`;
   });
 }

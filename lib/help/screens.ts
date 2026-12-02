@@ -1,7 +1,7 @@
 // No server imports: used by the client Help link in the header.
 /** Which guide fits the screen at this path (longest matching prefix). */
 export const SCREEN_TOPIC: [string, string][] = [
-  ["/enquiries", "enquiries"], ["/customers", "customers"], ["/vehicles", "customers"], ["/jobs/", "job-card"], ["/jobs", "job-card"],
+  ["/enquiries", "enquiries"], ["/quotations", "quotation"], ["/customers", "customers"], ["/vehicles", "customers"], ["/jobs/", "job-card"], ["/jobs", "job-card"],
   ["/bookings", "bookings"], ["/approvals", "approvals"], ["/workshop/runs", "runs"], ["/workshop/keys", "key-drop"], ["/workshop/time", "workshop-board"], ["/workshop/tablets", "workshop-board"], ["/hr/machines", "attendance"], ["/feedback", "feedback"], ["/complaints", "feedback"], ["/print/quotation", "quotation"], ["/print/job-card", "job-card"], ["/print/receipt", "advances"], ["/workshop", "workshop-board"], ["/my-jobs", "my-jobs"],
   ["/stock/queue", "store-queue"], ["/stock/reorder", "low-stock"], ["/stock/tyres", "stock"], ["/stock/planning", "planning"], ["/stock/transfers", "transfers"], ["/stock/adjustments", "counts"], ["/stock/counts", "counts"], ["/stock", "stock"],
   ["/purchasing/rfq", "purchase-orders"], ["/purchasing/claims", "purchase-orders"], ["/purchasing/bills", "supplier-bills"], ["/purchasing/petty-cash", "petty-cash"], ["/purchasing/direct", "buy-for-job"], ["/purchasing", "purchase-orders"],

@@ -82,7 +82,7 @@ export async function getJob(ctx: Ctx, id: string) {
   return withTx(ctx, async (c) => {
     const j = await c.query(
       `SELECT j.*, b.code branch_code, b.name_en branch_name, v.make, v.model, v.model_year, v.registered_in, v.plate_code, v.plate_number, v.vin,
-              c.customer_type, c.title, c.first_name, c.last_name, c.company_name, c.mobile, c.whatsapp, c.trn, u.full_name advisor_name, e.doc_no enquiry_no,
+              c.customer_type, c.title, c.first_name, c.last_name, c.company_name, c.mobile, c.whatsapp, c.trn, u.full_name advisor_name, e.doc_no enquiry_no, (SELECT sq.doc_no FROM quotation sq WHERE sq.id = j.source_quotation_id) source_quote_no,
               e.service_asked enquiry_asked, e.notes enquiry_notes, e.doc_date::text enquiry_date, e.source enquiry_source, e.contact_name enquiry_contact,
               e.contact_mobile enquiry_contact_mobile, e.follow_up_at enquiry_follow_up, e.odometer_in enquiry_odometer, e.fuel_level enquiry_fuel,
               e.complaints enquiry_complaints, e.valuables enquiry_valuables, ea.full_name enquiry_advisor
@@ -97,7 +97,7 @@ export async function getJob(ctx: Ctx, id: string) {
       if (!mine.rowCount) throw notFound("Job card");
     }
     const lines = (await c.query(
-      `SELECT l.*, sb.avg_cost, u.full_name technician_name, i.part_no, i.category item_category, i.warranty_months,
+      `SELECT l.*, sb.avg_cost, u.full_name technician_name, i.part_no, i.category item_category, i.warranty_months, i.item_type,
               sc.qty committed_qty, sc.back_ordered,
               (SELECT string_agg(ps.serial_no, ', ' ORDER BY ps.created_at) FROM part_serial ps WHERE ps.job_line_id = l.id) serial_nos
          FROM job_line l LEFT JOIN stock_balance sb ON sb.item_id = l.item_id AND sb.branch_id = l.branch_id
@@ -204,7 +204,7 @@ export async function quoteReportIn(c: PoolClient, ctx: Ctx, owner: Owner, repor
   if (x.status !== "open") return;
   const what = label ?? (await c.query("SELECT description FROM job_line WHERE id = $1", [lineId])).rows[0]?.description ?? "";
   const note = `Added under Job lines: ${what}`;
-  await c.query("UPDATE extra_work_report SET status = 'quoted', handled_by = $2, handled_at = now(), handled_note = $3 WHERE id = $1", [rid, ctx.userId, note]);
+  await c.query("UPDATE extra_work_report SET status = 'quoted', handled_by = $2, handled_at = now(), handled_note = $3, quoted_line_id = coalesce(quoted_line_id, $4) WHERE id = $1", [rid, ctx.userId, note, lineId]);
   await audit(c, ctx, "extra_work_report", rid, "quoted", { note }, x.branch_id);
 }
 
@@ -259,10 +259,10 @@ export async function addLineIn(c: PoolClient, ctx: Ctx, owner: Owner, f: Record
     const no = (await c.query("SELECT coalesce(max(line_no),0)+1 n FROM job_line WHERE enquiry_id = $1", [o.enquiryId])).rows[0].n;
     const r = await c.query(
       `INSERT INTO job_line (enquiry_id, job_card_id, branch_id, line_no, line_type, service_id, item_id, description, qty, standard_hours, unit_price, discount_amount, vat_code,
-                             technician_id, extra_work, below_margin, created_by, bundle_id, bundle_group)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id`,
+                             technician_id, extra_work, below_margin, created_by, bundle_id, bundle_group, for_request)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
       [o.enquiryId, o.jobId, o.branchId, no, type, serviceId, itemId, description, q.toFixed(3), stdHours, unitPrice, discount.toFixed(2), vatCode,
-        o.jobId ? optStr(f.technician_id) : null, o.extra, below, ctx.userId, bundle?.id ?? null, bundle?.group ?? null],
+        o.jobId ? optStr(f.technician_id) : null, o.extra, below, ctx.userId, bundle?.id ?? null, bundle?.group ?? null, optStr(f.for_request)?.slice(0, 200) ?? null],
     );
     await audit(c, ctx, "job_line", r.rows[0].id, "create", { ref: o.ref, description, qty: q.toFixed(3), unit_price: unitPrice, discount: discount.toFixed(2), below_margin: below, extra_work: o.extra }, o.branchId);
     return { id: r.rows[0].id as string, belowMargin: below };
@@ -426,8 +426,10 @@ export async function changeStatus(ctx: Ctx, jobId: string, to: string, f: { rea
       await c.query("UPDATE extra_work_report SET status = 'dismissed', handled_by = $2, handled_at = now(), handled_note = 'Job cancelled' WHERE job_card_id = $1 AND status = 'open'", [jobId, ctx.userId]);
       await c.query("UPDATE job_card SET cancel_reason = $2 WHERE id = $1", [jobId, f.reason]);
     }
+    if (to === "in_progress" && !job.checked_in_at) throw invalid("Check the car in first: enter the odometer and save the check-in record on the job card.");
     if (to === "quality_check") {
-      const open = await c.query("SELECT 1 FROM job_line WHERE job_card_id = $1 AND NOT removed AND approval_status = 'approved' AND line_type IN ('part','consumable') AND issued_qty < qty", [jobId]);
+      const open = await c.query(`SELECT 1 FROM job_line l LEFT JOIN item i ON i.id = l.item_id WHERE l.job_card_id = $1 AND NOT l.removed AND l.approval_status = 'approved'
+                                     AND l.line_type IN ('part','consumable') AND coalesce(i.item_type, 'stock') <> 'service' AND l.issued_qty < l.qty`, [jobId]);
       if (open.rowCount) throw invalid("Some approved parts have not been issued from the store yet.");
       // Superfix rule (29 Nov): extra work still waiting for the customer's answer stops the job at this point.
       const waiting = await pendingExtraWork(c, jobId);
@@ -496,7 +498,7 @@ export async function setNewTime(ctx: Ctx, jobId: string, f: { promised_at?: str
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 /** Saves the damage marks and, when given, the customer's signature. A signature, once taken, is not replaced. */
-export async function saveCheckin(ctx: Ctx, jobId: string, f: { damage?: string; signature?: string; signed_name?: string }) {
+export async function saveCheckin(ctx: Ctx, jobId: string, f: { damage?: string; signature?: string; signed_name?: string; odometer_in?: string; fuel_level?: string }) {
   const { ZONES, KINDS } = await import("../checkin");
   let marks: { z: string; k: string }[] = [];
   try { marks = JSON.parse(f.damage || "[]"); } catch { throw invalid("The damage marks could not be read. Mark them again."); }
@@ -514,6 +516,18 @@ export async function saveCheckin(ctx: Ctx, jobId: string, f: { damage?: string;
     const job = await lockJob(c, ctx, jobId, "edit");
     if (["closed", "cancelled"].includes(job.status)) throw invalid("This job is closed.");
     if (sig && job.checkin_signature) throw invalid("The customer has signed the check-in already.");
+    // Check-in (UAT, 2 Dec): the odometer reading plus this record. Work can only start once the car is checked in.
+    const odo = str(f.odometer_in) ? optInt(f.odometer_in, "Odometer", 0, 5_000_000) : job.odometer_in;
+    if (odo === null || odo === undefined) throw invalid("Enter the odometer reading to check the car in.", { field: "odometer_in" });
+    if (odo !== job.odometer_in) {
+      const v = (await c.query("SELECT odometer FROM vehicle WHERE id = $1", [job.vehicle_id])).rows[0];
+      if (v?.odometer && odo < v.odometer && job.odometer_in == null) throw invalid(`Odometer is lower than the last recorded reading (${v.odometer} km).`, { field: "odometer_in" });
+      await c.query("UPDATE vehicle SET odometer = greatest(coalesce(odometer, 0), $2) WHERE id = $1", [job.vehicle_id, odo]);
+    }
+    const fuel = str(f.fuel_level) ? optInt(f.fuel_level, "Fuel level", 0, 8) : job.fuel_level;
+    await c.query("UPDATE job_card SET odometer_in = $2, fuel_level = $3, checked_in_at = coalesce(checked_in_at, now()), checked_in_by = coalesce(checked_in_by, $4) WHERE id = $1",
+      [jobId, odo, fuel, ctx.userId]);
+    await c.query("UPDATE enquiry SET booking_status = 'checked_in' WHERE id = $1 AND booking_status = 'booked'", [job.enquiry_id]);
     await c.query(
       `UPDATE job_card SET damage_marks = $2::jsonb,
               checkin_signature = coalesce(checkin_signature, $3), checkin_signed_name = CASE WHEN checkin_signature IS NULL AND $3::text IS NOT NULL THEN $4 ELSE checkin_signed_name END,
