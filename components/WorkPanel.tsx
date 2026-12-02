@@ -119,15 +119,16 @@ export function WorkLines(p: {
                 <optgroup label="Other"><option value="outside">Outside work (type the description)</option></optgroup>
               </select>
               {p.quick?.services && <QuickAdd spec={p.quick.services} target="pick" prefix="svc:" label="+ Service" />}
-              {p.quick?.items && <QuickAdd spec={p.quick.items} target="pick" prefix="item:" label="+ Part" />}</div>
+              {p.quick?.items && <QuickAdd spec={p.quick.items} target="pick" prefix="item:" label="+ Part" />}
+              <button form="new-line-form" className="btn green sm shrink">Add</button></div>
               <input form="new-line-form" name="description" placeholder="Description (needed for outside work)" aria-label="Description" style={{ marginTop: 4 }} />
               <ScanBox select="pick" label="Scan a part barcode" /></td>
             <td><input form="new-line-form" name="for_request" list={`req-${p.owner.id}`} placeholder="Which request it answers" aria-label="For which customer request" style={{ minWidth: 120 }} /></td>
             <td className="num"><input form="new-line-form" name="qty" placeholder="1 or std h" inputMode="decimal" aria-label="Quantity or hours" style={{ width: 70, minWidth: 60 }} /></td>
             {p.canSeePrices && <td className="num"><input form="new-line-form" name="unit_price" placeholder={p.priceEdit ? "list price" : "outside only"} inputMode="decimal" aria-label="Unit price" style={{ width: 90, minWidth: 70 }} /></td>}
             {p.canSeePrices && <td className="num">{p.discountEdit ? <input form="new-line-form" name="discount_amount" placeholder="0.00" inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /> : null}</td>}
-            <td colSpan={isJob ? 3 : 2} className="small muted">{isJob ? "Goes to the customer as extra work on a revised quotation" : "Added to this quotation"}</td>
-            <td><form id="new-line-form" action={addPickedLineAction}>{hidden}{key()}<button className="btn green sm">Add</button></form></td>
+            <td colSpan={isJob ? 3 : 2} className="small muted">{isJob ? "Extra work: goes to the customer for approval" : ""}</td>
+            <td><form id="new-line-form" action={addPickedLineAction}>{hidden}{key()}</form></td>
           </tr>
         )}</tbody>
       </table></div>
