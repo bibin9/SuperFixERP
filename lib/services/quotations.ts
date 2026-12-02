@@ -229,16 +229,23 @@ async function applyDecisions(c: PoolClient, actorId: string | null, qid: string
   const approvedTotal = approved.reduce((s, l) => s.plus(l.line_total), D(0));
   const status = approved.length === after.length ? "approved" : approved.length ? "partly_approved" : "declined";
   await c.query("UPDATE quotation SET status = $2, approved_total = $3, sent_at = coalesce(sent_at, now()), updated_at = now(), version = version + 1 WHERE id = $1", [qid, status, approvedTotal.toFixed(2)]);
+  let madeJob: { id: string; docNo: string; backOrdered: boolean } | null = null;
   if (!job) {
-    // The job card is created by the advisor from the approved quotation (FSD v0.10).
-    if (approved.length) await c.query("UPDATE enquiry SET status = 'approved', approved_at = now(), updated_at = now(), version = version + 1 WHERE id = $1", [enq.id]);
+    if (approved.length) {
+      await c.query("UPDATE enquiry SET status = 'approved', approved_at = now(), updated_at = now(), version = version + 1 WHERE id = $1", [enq.id]);
+      // UAT, 2 Dec: the customer's approval makes the job card at once, with only the approved work. Everything
+      // goes on from the job card; the car is checked in when it arrives.
+      const { createJobCardIn } = await import("./enquiries");
+      const r = await createJobCardIn(c, null, enq.id, {}, false, actorId ?? enq.assigned_to ?? qt.created_by);
+      madeJob = { id: r.id, docNo: r.docNo, backOrdered: r.backOrdered };
+    }
     else await c.query("UPDATE enquiry SET status = 'lost', lost_reason = 'Customer declined the quotation', updated_at = now(), version = version + 1 WHERE id = $1", [enq.id]);
   } else if (backOrdered && job.status === "approved") {
     await setStatus(c, null, job, "awaiting_parts", "Approved extra part is back-ordered");
   }
   await c.query("INSERT INTO audit_log (user_id, branch_id, entity, entity_id, action, changes) VALUES ($1,$2,'quotation',$3,'customer_decision',$4)",
     [actorId, qt.branch_id, qid, JSON.stringify({ channel, note, decisions })]);
-  return { status, enquiryId: enq.id as string, jobId: qt.job_card_id as string | null };
+  return { status, enquiryId: enq.id as string, jobId: (qt.job_card_id ?? madeJob?.id ?? null) as string | null, jobCreated: madeJob };
 }
 
 export const STAFF_CHANNELS = ["in_person", "phone", "email", "whatsapp_reply"] as const;

@@ -28,7 +28,7 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<Rec
         <div className="cardgrid">
           {rows.map((j) => (
             <Link key={j.id} href={`/jobs/${j.id}`} className="card lcard">
-              <div className="lc-top"><b>{j.doc_no}</b><span>{j.late && <span className="pill red">Late</span>} <Status s={j.status} /></span></div>
+              <div className="lc-top"><b>{j.doc_no}</b><span>{j.late && <span className="pill red">Late</span>} {j.draft && <span className="pill amber">Draft</span>} <Status s={j.status} /></span></div>
               <div className="lc-car"><Plate v={j} /><span className="muted small">{j.make} {j.model}{j.model_year ? <><br />{j.model_year}</> : null}</span></div>
               <div className="lc-cust">{custName(j)}</div>
               {j.summary && <div className="muted small lc-sum">{j.summary}</div>}
@@ -47,7 +47,7 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<Rec
                 <td className="small">{j.techs ?? <span className="muted">Not assigned</span>}</td>
                 <td className="num small"><Hours std={j.std_h} act={j.actual_h} /></td>
                 <td className="num">{j.value == null ? "" : Number(j.value).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                <td><Status s={j.status} /> {j.late && <span className="pill red">Late</span>}</td><td className="small">{dt(j.promised_at)}</td></tr>
+                <td>{j.draft && <span className="pill amber">Draft</span>} <Status s={j.status} /> {j.late && <span className="pill red">Late</span>}</td><td className="small">{dt(j.promised_at)}</td></tr>
             ))}</tbody>
           </table>
         </div>

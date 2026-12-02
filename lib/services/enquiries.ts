@@ -164,15 +164,42 @@ export async function createJobCard(ctx: Ctx, enquiryId: string, f: Record<strin
 }
 
 /** createJobCard inside the caller's transaction; `quick` is the one-screen quick job (OT-02). */
-export async function createJobCardIn(c: import("pg").PoolClient, ctx: Ctx, enquiryId: string, f: Record<string, unknown> = {}, quick = false) {
+export async function createJobCardIn(c: import("pg").PoolClient, ctx: Ctx | null, enquiryId: string, f: Record<string, unknown> = {}, quick = false, systemActor: string | null = null) {
   {
+    // ctx is null when the customer approved on the link: the job card is then made in the advisor's name.
     const e = await c.query("SELECT * FROM enquiry WHERE id = $1 FOR UPDATE", [enquiryId]);
     if (!e.rowCount) throw notFound("Enquiry");
     const enq = e.rows[0];
-    assertCan(ctx, "jobs", "create", enq.branch_id);
+    if (ctx) assertCan(ctx, "jobs", "create", enq.branch_id);
+    const actor = ctx?.userId ?? systemActor ?? enq.assigned_to ?? enq.created_by;
     // Convert once (UAT, 2 Dec): pressing Create job card again opens the job card already made.
     if (enq.status === "converted" && enq.converted_job_id) {
-      const j = (await c.query("SELECT id, doc_no FROM job_card WHERE id = $1", [enq.converted_job_id])).rows[0];
+      const j = (await c.query("SELECT id, doc_no, status, checked_in_at, odometer_in, vehicle_id, job_type FROM job_card WHERE id = $1 FOR UPDATE", [enq.converted_job_id])).rows[0];
+      // The customer's approval made the job card as a draft (UAT, 2 Dec). What the user gives now (odometer,
+      // job type, promised time, LPO) completes that draft; nothing is asked twice.
+      if (j && ctx && !j.checked_in_at && ["approved", "awaiting_parts"].includes(j.status)) {
+        const odo = "odometer_in" in f && str(f.odometer_in) ? optInt(f.odometer_in, "Odometer", 0, 5_000_000) : null;
+        if (odo != null) {
+          const v = (await c.query("SELECT odometer FROM vehicle WHERE id = $1", [j.vehicle_id])).rows[0];
+          if (v?.odometer && odo < v.odometer) throw invalid(`Odometer is lower than the last recorded reading (${v.odometer} km).`);
+          if (enq.odometer_in != null && odo < enq.odometer_in) throw invalid(`Odometer is lower than the reading taken at check-in (${enq.odometer_in} km).`);
+          await c.query("UPDATE vehicle SET odometer = $2 WHERE id = $1", [j.vehicle_id, odo]);
+          await c.query("UPDATE enquiry SET odometer_in = $2, booking_status = CASE WHEN booking_status = 'booked' THEN 'checked_in' ELSE booking_status END WHERE id = $1", [enquiryId, odo]);
+        }
+        const jt = str(f.job_type);
+        if (jt && !["service", "repair", "warranty_comeback", "internal", "recovery"].includes(jt)) throw invalid("Unknown job type.");
+        let originalJob: string | null = null;
+        if (jt === "warranty_comeback") {
+          const no = required(f.original_job_no, "Original job number");
+          const o = await c.query("SELECT job_id FROM vehicle_history($1) WHERE doc_no = $2", [enq.vehicle_id, no.toUpperCase()]);
+          if (!o.rowCount) throw invalid("Original job not found for this vehicle.");
+          originalJob = o.rows[0].job_id;
+        }
+        await c.query(
+          `UPDATE job_card SET odometer_in = coalesce($2, odometer_in), job_type = coalesce($3, job_type), original_job_id = coalesce($4, original_job_id),
+                  promised_at = coalesce($5::timestamptz, promised_at), lpo_no = coalesce($6, lpo_no), updated_at = now(), updated_by = $7 WHERE id = $1`,
+          [j.id, odo, jt || null, originalJob, optStr(f.promised_at), optStr(f.lpo_no), actor]);
+      }
       if (j) return { id: j.id as string, docNo: j.doc_no as string, backOrdered: false, existing: true };
     }
     if (enq.status !== "approved") throw invalid("The customer has not approved a quotation for this enquiry yet.");
@@ -203,20 +230,20 @@ export async function createJobCardIn(c: import("pg").PoolClient, ctx: Ctx, enqu
                              complaints, valuables, advisor_id, promised_at, lpo_no, status, created_by, updated_by)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'approved',$16,$16) RETURNING *`,
       [enq.branch_id, docNo, jobType, enq.customer_id, enq.vehicle_id, enquiryId, q.id, originalJob, odo, enq.fuel_level, enq.complaints, enq.valuables,
-        enq.assigned_to ?? ctx.userId, optStr(f.promised_at), optStr(f.lpo_no), ctx.userId]);
+        enq.assigned_to ?? actor, optStr(f.promised_at), optStr(f.lpo_no), actor]);
     const job = r.rows[0];
     await c.query("INSERT INTO job_status_history (job_card_id, branch_id, from_status, to_status, reason, user_id) VALUES ($1,$2,NULL,'approved',$3,$4)",
-      [job.id, job.branch_id, `Created from approved quotation ${q.doc_no}`, ctx.userId]);
+      [job.id, job.branch_id, `Created from approved quotation ${q.doc_no}`, actor]);
     // Only the work the customer approved (and work still to quote) goes on the job card; declined work stays
     // on the quotation's history and the car's deferred work.
     await c.query("UPDATE job_line SET job_card_id = $2, version = version + 1 WHERE enquiry_id = $1 AND NOT removed AND approval_status IN ('approved','pending')", [enquiryId, job.id]);
-    if (quick) await c.query("UPDATE job_card SET checked_in_at = now(), checked_in_by = $2 WHERE id = $1", [job.id, ctx.userId]);
+    if (quick) await c.query("UPDATE job_card SET checked_in_at = now(), checked_in_by = $2 WHERE id = $1", [job.id, actor]);
     await c.query("UPDATE quotation SET job_card_id = $2 WHERE enquiry_id = $1", [enquiryId, job.id]);
     await c.query("UPDATE deferred_work SET job_card_id = $2 WHERE enquiry_id = $1", [enquiryId, job.id]);
     if (odo != null) await c.query("UPDATE vehicle SET odometer = $2 WHERE id = $1", [enq.vehicle_id, odo]);
     await c.query(`UPDATE enquiry SET status = 'converted', converted_job_id = $2, odometer_in = $3, updated_at = now(), updated_by = $4, version = version + 1,
                           booking_status = CASE WHEN booking_status = 'booked' AND $3::int IS NOT NULL THEN 'checked_in' ELSE booking_status END WHERE id = $1`,
-      [enquiryId, job.id, odo, ctx.userId]);
+      [enquiryId, job.id, odo, actor]);
     // The booked bay becomes the job's bay, so the workshop board and the calendar agree.
     if (enq.booking_status === "booked" && enq.booking_bay_id) await c.query("UPDATE job_card SET bay_id = $2 WHERE id = $1 AND bay_id IS NULL", [job.id, enq.booking_bay_id]);
 

@@ -759,3 +759,64 @@ input[type=color]{width:56px!important;height:38px;padding:2px;min-width:56px;fl
 .linetable td input{min-height:34px}
 .linetable tr.newline td{background:var(--soft, #fafafa)}
 .addnew-host{display:inline-flex;align-items:center;margin:4px 0 0 6px;vertical-align:middle}.field>.addnew-host{margin-left:0}
+
+/* Vehicle photos at the top of the job card (UAT, 2 Dec). */
+.jobthumbs { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0 12px; }
+.jobthumbs a img { width: 92px; height: 68px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line, #ddd); display: block; }
+@media print { .jobthumbs { display: none; } }
+
+/* Job card print, standard workshop layout (UAT, 2 Dec). One A4 page. */
+.jobcard-print .jc-no{font-size:20px;font-weight:800;letter-spacing:.5px}
+.jobcard-print .jc-draft{display:inline-block;margin-top:4px;padding:2px 8px;border:2px solid #b45309;color:#b45309;font-weight:700;font-size:11px;border-radius:4px}
+.jobcard-print .jc-boxes{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:12px}
+.jobcard-print .jc-boxes section,.jobcard-print .jc-cond section{border:1px solid #c7cfdb;border-radius:6px;padding:6px 8px}
+.jobcard-print h4{margin:0 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.6px;color:#334155;border-bottom:1px solid #e3e8ef;padding-bottom:3px}
+.jobcard-print dl{display:grid;grid-template-columns:auto 1fr;gap:2px 8px;margin:0;font-size:12px}
+.jobcard-print dt{color:#5b6779;white-space:nowrap}.jobcard-print dd{margin:0;font-weight:600;word-break:break-word}
+.jobcard-print .jc-plate{font-size:13px;letter-spacing:.5px}
+.jobcard-print .mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px}
+.jobcard-print .jc-strip{display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-top:8px;padding:6px 8px;border:1px solid #c7cfdb;border-radius:6px;font-size:12.5px}
+.jobcard-print .jc-strip .k{color:#5b6779}
+.jobcard-print .jc-fuel{display:inline-flex;align-items:center;gap:2px;vertical-align:middle}
+.jobcard-print .jc-fuel i{width:12px;height:12px;border:1px solid #64748b;display:inline-block}.jobcard-print .jc-fuel i.on{background:#334155}
+.jobcard-print .jc-fuel span{margin:0 4px;color:#5b6779}
+.jobcard-print .jc-h{margin:10px 0 4px;font-size:12.5px;text-transform:uppercase;letter-spacing:.5px;color:#0f172a}
+.jobcard-print .jc-complaints{margin:0;padding-inline-start:20px;font-size:12.5px}
+.jobcard-print table.jc-work{width:100%;border-collapse:collapse;font-size:12px}
+.jobcard-print table.jc-work th{background:#f1f4f8;border:1px solid #c7cfdb;padding:4px 6px;text-align:start;font-size:11px}
+.jobcard-print table.jc-work td{border:1px solid #c7cfdb;padding:4px 6px;vertical-align:top}
+.jobcard-print .jc-tick{display:inline-block;width:14px;height:14px;border:1.5px solid #334155;border-radius:2px}
+.jobcard-print .jc-cond{display:grid;grid-template-columns:1fr 1.3fr;gap:8px;margin-top:8px}
+.jobcard-print .jc-cond .jc-h{margin-top:0}
+.jobcard-print .jc-dmg .cardiag{max-width:160px}
+.jobcard-print .jc-dmg .dmg-legend{gap:10px;flex-wrap:wrap}.jobcard-print .jc-dmg .dmg-legend span{white-space:nowrap}
+.jobcard-print .jc-lines i{display:block;border-bottom:1px solid #c7cfdb;height:22px}
+.jobcard-print .jc-sign{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:18px}
+.jobcard-print .jc-sign>div{display:flex;flex-direction:column;justify-content:flex-start}
+.jobcard-print .jc-sign img{height:44px;max-width:100%;object-fit:contain;align-self:flex-start}
+.jobcard-print .jc-sign>div>span{display:block;height:44px}
+.jobcard-print .jc-sign .line{border-top:1px solid #64748b;padding-top:3px;font-size:11.5px}
+@media print{
+  @page{size:A4;margin:9mm}
+  html,body,.app,.main{background:#fff!important}
+  .jobcard-print{font-size:12px}
+  .jobcard-print .printhead img{width:70px;height:auto}
+  .jobcard-print .jc-boxes,.jobcard-print .jc-cond,.jobcard-print .jc-sign,.jobcard-print table.jc-work tr{break-inside:avoid}
+  .jobcard-print .cardiag .zone{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .jobcard-print .jc-fuel i.on,.jobcard-print table.jc-work th{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+
+/* Printed documents keep their table layout at A4 width (about 794px), which the phone rule above would turn into
+   cards: that broke the alignment of every printed document with five or more columns (UAT, 2 Dec). */
+@media(max-width:900px){
+  .main .printdoc table{display:table!important;width:100%}
+  .main .printdoc thead{display:table-header-group!important}
+  .main .printdoc tbody{display:table-row-group!important}
+  .main .printdoc tr{display:table-row!important;border:0;border-radius:0;padding:0;margin:0;background:none}
+  .main .printdoc td{display:table-cell!important;width:auto!important;padding:4px 6px;font-size:inherit;font-weight:inherit}
+  .main .printdoc td::before{content:none!important}
+  .main .printdoc[dir=ltr] td:not(.num){text-align:left}.main .printdoc[dir=rtl] td:not(.num){text-align:right}
+  .main .printdoc[dir=ltr] td.num{text-align:right}.main .printdoc[dir=rtl] td.num{text-align:left}
+  .main .printdoc table.jc-work td{border:1px solid #c7cfdb}
+  .main .printdoc td:empty{display:table-cell!important}
+}

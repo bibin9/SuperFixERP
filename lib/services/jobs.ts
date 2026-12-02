@@ -8,7 +8,7 @@ import { claimRequest, finishRequest } from "./requests";
 import { nextDocNo } from "./numbering";
 import { getSetting } from "./settings";
 import { D, r2, parseDec } from "../money";
-import { optStr, required, optInt, str } from "../validate";
+import { optStr, required, optInt, str, normaliseVin } from "../validate";
 import { releaseCommitment } from "./stock";
 import { history as approvalHistory } from "./workflow";
 
@@ -59,6 +59,7 @@ export async function listJobs(ctx: Ctx, status = "", q = "", offset = 0) {
             c.customer_type, c.title, c.first_name, c.last_name, c.company_name, u.full_name advisor_name,
             (SELECT string_agg(x.description, ' + ' ORDER BY x.line_no) FROM (SELECT l.description, l.line_no FROM job_line l WHERE l.job_card_id = j.id AND l.line_type IN ('labour','part') ORDER BY l.line_no LIMIT 2) x) summary,
             (j.promised_at < now() AND j.status NOT IN ('ready','delivered','invoiced','closed','cancelled')) late,
+            (j.checked_in_at IS NULL AND j.status IN ('approved','awaiting_parts')) draft,
             j.branch_id,
             (SELECT string_agg(DISTINCT tu.full_name, ', ') FROM job_line l JOIN job_assignment a ON a.job_line_id = l.id JOIN app_user tu ON tu.id = a.technician_id WHERE l.job_card_id = j.id AND NOT l.removed) techs,
             (SELECT coalesce(sum(l.standard_hours), 0) FROM job_line l WHERE l.job_card_id = j.id AND l.line_type = 'labour' AND l.approval_status = 'approved' AND NOT l.removed) std_h,
@@ -81,7 +82,7 @@ export const Q_FIELDS = { gross_amount: "selling_price", discount_total: "discou
 export async function getJob(ctx: Ctx, id: string) {
   return withTx(ctx, async (c) => {
     const j = await c.query(
-      `SELECT j.*, b.code branch_code, b.name_en branch_name, v.make, v.model, v.model_year, v.registered_in, v.plate_code, v.plate_number, v.vin,
+      `SELECT j.*, b.code branch_code, b.name_en branch_name, v.make, v.model, v.model_year, v.registered_in, v.plate_code, v.plate_number, v.vin, v.colour, v.odometer vehicle_odometer,
               c.customer_type, c.title, c.first_name, c.last_name, c.company_name, c.mobile, c.whatsapp, c.trn, u.full_name advisor_name, e.doc_no enquiry_no, (SELECT sq.doc_no FROM quotation sq WHERE sq.id = j.source_quotation_id) source_quote_no,
               e.service_asked enquiry_asked, e.notes enquiry_notes, e.doc_date::text enquiry_date, e.source enquiry_source, e.contact_name enquiry_contact,
               e.contact_mobile enquiry_contact_mobile, e.follow_up_at enquiry_follow_up, e.odometer_in enquiry_odometer, e.fuel_level enquiry_fuel,
@@ -498,7 +499,7 @@ export async function setNewTime(ctx: Ctx, jobId: string, f: { promised_at?: str
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 /** Saves the damage marks and, when given, the customer's signature. A signature, once taken, is not replaced. */
-export async function saveCheckin(ctx: Ctx, jobId: string, f: { damage?: string; signature?: string; signed_name?: string; odometer_in?: string; fuel_level?: string }) {
+export async function saveCheckin(ctx: Ctx, jobId: string, f: { damage?: string; signature?: string; signed_name?: string; odometer_in?: string; fuel_level?: string; vin?: string; colour?: string }) {
   const { ZONES, KINDS } = await import("../checkin");
   let marks: { z: string; k: string }[] = [];
   try { marks = JSON.parse(f.damage || "[]"); } catch { throw invalid("The damage marks could not be read. Mark them again."); }
@@ -525,6 +526,18 @@ export async function saveCheckin(ctx: Ctx, jobId: string, f: { damage?: string;
       await c.query("UPDATE vehicle SET odometer = greatest(coalesce(odometer, 0), $2) WHERE id = $1", [job.vehicle_id, odo]);
     }
     const fuel = str(f.fuel_level) ? optInt(f.fuel_level, "Fuel level", 0, 8) : job.fuel_level;
+    // Vehicle details still missing on the car's record are completed here (draft job card, UAT 2 Dec); what is
+    // already known is shown, not asked again.
+    const vin = normaliseVin(f.vin);
+    const colour = optStr(f.colour);
+    if (vin || colour) {
+      const v = (await c.query("SELECT vin, colour FROM vehicle WHERE id = $1 FOR UPDATE", [job.vehicle_id])).rows[0];
+      if (vin && !v.vin) {
+        if ((await c.query("SELECT 1 FROM vehicle WHERE vin = $1 AND id <> $2", [vin, job.vehicle_id])).rowCount) throw invalid("Another vehicle already has this VIN.", { field: "vin" });
+        await c.query("UPDATE vehicle SET vin = $2, vin_missing_reason = NULL, updated_at = now(), updated_by = $3 WHERE id = $1", [job.vehicle_id, vin, ctx.userId]);
+      }
+      if (colour && colour !== v.colour) await c.query("UPDATE vehicle SET colour = $2, updated_at = now(), updated_by = $3 WHERE id = $1", [job.vehicle_id, colour, ctx.userId]);
+    }
     await c.query("UPDATE job_card SET odometer_in = $2, fuel_level = $3, checked_in_at = coalesce(checked_in_at, now()), checked_in_by = coalesce(checked_in_by, $4) WHERE id = $1",
       [jobId, odo, fuel, ctx.userId]);
     await c.query("UPDATE enquiry SET booking_status = 'checked_in' WHERE id = $1 AND booking_status = 'booked'", [job.enquiry_id]);

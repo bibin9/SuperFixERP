@@ -205,7 +205,11 @@ export async function staffDecisionAction(fd: FormData) {
   const ctx = await requireCtx();
   const f = obj(fd);
   const decisions = Object.fromEntries(Object.entries(f).filter(([k]) => k.startsWith("d_")).map(([k, v]) => [k.slice(2), v as "approved" | "declined"]));
-  await run(String(fd.get("$back")), async () => { await recordDecisionsByStaff(ctx, f.quotation_id, decisions, f.channel as StaffChannel, f.note || null); }, "Customer decision recorded");
+  await run(String(fd.get("$back")), async () => {
+    const r = await recordDecisionsByStaff(ctx, f.quotation_id, decisions, f.channel as StaffChannel, f.note || null);
+    // The approval made the job card (UAT, 2 Dec): open it.
+    if (r.jobCreated) return `/jobs/${r.jobCreated.id}?ok=${encodeURIComponent(`Customer's answer recorded. Job card ${r.jobCreated.docNo} created as a draft with the approved work${r.jobCreated.backOrdered ? ". A part is not in stock: find it from its line" : ""}. Complete it when the car arrives`)}`;
+  }, "Customer decision recorded");
 }
 
 export async function publicDecisionAction(fd: FormData) {
@@ -266,7 +270,18 @@ export async function newTimeAction(fd: FormData) {
 export async function checkinAction(fd: FormData) {
   const ctx = await requireCtx();
   const jobId = String(fd.get("job_id"));
-  await run(`/jobs/${jobId}`, () => saveCheckin(ctx, jobId, obj(fd)), "Check-in saved");
+  const draft = fd.get("$draft") === "1";
+  // One press on a draft job card (UAT, 2 Dec): odometer, fuel, vehicle details, damage, signature and the photos
+  // taken now are saved together, and the job card becomes active.
+  const photos: { label: string; file: { name: string; type: string; bytes: Buffer } }[] = [];
+  for (const [k, v] of fd.entries()) {
+    if (!k.startsWith("photo_") || !(v instanceof File) || !v.size) continue;
+    photos.push({ label: k.slice(6).replace(/_/g, " "), file: { name: v.name, type: v.type, bytes: Buffer.from(await v.arrayBuffer()) } });
+  }
+  await run(`/jobs/${jobId}`, async () => {
+    await saveCheckin(ctx, jobId, obj(fd));
+    for (const p of photos) await addCheckinPhoto(ctx, jobId, p.label, p.file);
+  }, draft ? `Job card saved${photos.length ? ` with ${photos.length} photo${photos.length === 1 ? "" : "s"}` : ""}. The car is checked in and work can start` : "Check-in saved");
 }
 
 export async function checkinPhotoAction(fd: FormData) {
