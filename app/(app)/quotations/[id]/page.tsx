@@ -8,7 +8,7 @@ import { quickSpec } from "@/lib/services/quick-add";
 import { can, canAnywhere, fieldLevel } from "@/lib/access";
 import { addSuggestedAction } from "@/app/actions";
 import { createJobFromQuoteAction, addComplaintWorkAction } from "@/app/actions-quote";
-import { WorkLines, QuotationPanel } from "@/components/WorkPanel";
+import { WorkLines, QuotationPanel, SaveQuoteForm, needsSave } from "@/components/WorkPanel";
 import { Flash, Link, Money, PageHead, Status, custName, plate, dt } from "@/components/ui";
 import { ManualMessage } from "@/components/ManualMessage";
 import { StepLinks } from "@/components/StepLinks";
@@ -40,7 +40,9 @@ export default async function QuotationPage({ params, searchParams }: { params: 
   const h = await headers();
   const origin = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("host") ?? "localhost:3000"}`;
   const suggested = open ? suggestedServices(e.complaints, complaints).filter((s) => !lines.some((l: { service_id?: string }) => l.service_id === s.id)) : [];
-  const withWork = open && canQuote ? await complaintsWithWork(ctx) : [];
+  // Hidden for now at the client's request (UAT, 2 Dec): the quotation already opens with the complaints' standard work.
+  const SHOW_COMPLAINT_PICKER = false;
+  const withWork = SHOW_COMPLAINT_PICKER && open && canQuote ? await complaintsWithWork(ctx) : [];
   const quick = open && canQuote ? { items: await quickSpec(ctx, "items"), services: await quickSpec(ctx, "services") } : { items: null, services: null };
   const requests = requestsOf(e.service_asked, e.complaints);
   const approvedLines = lines.filter((l) => l.approval_status === "approved");
@@ -120,10 +122,10 @@ export default async function QuotationPage({ params, searchParams }: { params: 
               <span className="small muted">The service and parts set up for that complaint are added, each marked for it. Change them in the table.</span>
             </form>
           )}
-          {!converted && <WorkLines quick={quick} owner={{ kind: "enquiry", id: e.id }} back={back} lines={lines} m={m} canEdit={canQuote} canSeePrices={canSeePrices}
+          {!converted && <WorkLines save={needsSave(canQuote, open, lines) ? <SaveQuoteForm enquiryId={e.id} back={back} discountEdit={fieldLevel(ctx, "discount", b) === "edit"} isJob={false} q={quotations[0]} /> : null} quick={quick} owner={{ kind: "enquiry", id: e.id }} back={back} lines={lines} m={m} canEdit={canQuote} canSeePrices={canSeePrices}
             discountEdit={fieldLevel(ctx, "discount", b) === "edit"} priceEdit={fieldLevel(ctx, "selling_price", b) === "edit"} open={open} requests={requests} />}
           <QuotationPanel enquiryId={e.id} back={back} origin={origin} quotations={quotations} quotationLines={quotationLines} lines={lines}
-            canEdit={canQuote && open} canSeePrices={canSeePrices} discountEdit={fieldLevel(ctx, "discount", b) === "edit"} open={open && !converted} isJob={false} />
+            canEdit={canQuote && open} canSeePrices={canSeePrices} discountEdit={fieldLevel(ctx, "discount", b) === "edit"} open={open && !converted} isJob={false} saveBelowLines={!converted} />
         </>
       ) : (
         <div className="card"><h2>Lines on {q.doc_no}</h2>

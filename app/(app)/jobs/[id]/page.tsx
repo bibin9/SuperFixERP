@@ -16,7 +16,7 @@ import { askFeedbackAction } from "@/app/actions-front";
 import { CarDamage } from "@/components/CarDamage";
 import { SignaturePad } from "@/components/SignaturePad";
 import { PHOTO_LABELS } from "@/lib/checkin";
-import { WorkLines, QuotationPanel } from "@/components/WorkPanel";
+import { WorkLines, QuotationPanel, SaveQuoteForm, needsSave } from "@/components/WorkPanel";
 import { listBundles, rankForVehicle } from "@/lib/services/bundles";
 import { ManualMessage } from "@/components/ManualMessage";
 import { messagesFor } from "@/lib/services/messaging";
@@ -377,11 +377,11 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         </div>
       </details>
 
-      <WorkLines quick={quick} sourcing={sourcing} owner={{ kind: "job", id }} back={back} lines={lines} m={m} canEdit={canEdit} canSeePrices={canSeePrices} canIssue={canIssue} canWithdraw={can(ctx, "jobs", "cancel", b) && !["closed", "cancelled"].includes(job.status)} billedIds={invoicedLineIds}
+      <WorkLines save={needsSave(canEdit, open, lines) ? <SaveQuoteForm enquiryId={job.enquiry_id} back={back} discountEdit={discountEdit} isJob q={quotations[0]} /> : null} quick={quick} sourcing={sourcing} owner={{ kind: "job", id }} back={back} lines={lines} m={m} canEdit={canEdit} canSeePrices={canSeePrices} canIssue={canIssue} canWithdraw={can(ctx, "jobs", "cancel", b) && !["closed", "cancelled"].includes(job.status)} billedIds={invoicedLineIds}
         discountEdit={discountEdit} priceEdit={fieldLevel(ctx, "selling_price", b) === "edit"} open={open} reports={reports} requests={requestsOf(job.enquiry_asked, job.enquiry_complaints ?? job.complaints)} />
       <div id="parts"><WorkshopPanel ctx={ctx} job={job} lines={lines} m={m} back={back} quick={quick} canAddUsers={can(ctx, "admin", "edit")} /></div>
       <QuotationPanel enquiryId={job.enquiry_id} back={back} origin={origin} quotations={quotations} quotationLines={quotationLines} lines={lines}
-        canEdit={canEdit && open} canAnswer={canEdit && !["closed", "cancelled"].includes(job.status)} canSeePrices={canSeePrices} discountEdit={discountEdit} open={open} isJob />
+        canEdit={canEdit && open} canAnswer={canEdit && !["closed", "cancelled"].includes(job.status)} canSeePrices={canSeePrices} discountEdit={discountEdit} open={open} isJob saveBelowLines />
 
       <details className="card history no-print"><summary><h2>Approval and status history <span className="small muted">({approvals.length + statusHistory.length})</span></h2></summary>
         <div className="grid2">

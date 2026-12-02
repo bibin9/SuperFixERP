@@ -2,7 +2,7 @@
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { AppError } from "@/lib/errors";
+import { AppError, invalid } from "@/lib/errors";
 import { safePath } from "@/lib/safe-path";
 import { siteOrigin } from "@/lib/origin";
 import { allow } from "@/lib/rate-limit";
@@ -101,7 +101,15 @@ export async function driverAction(fd: FormData) {
 export async function createEnquiryAction(fd: FormData) {
   const ctx = await requireCtx();
   await run(String(fd.get("$back") || "/enquiries/new"), async () => {
+    if (fd.get("$quote") === "1" && !fd.get("vehicle_id")) throw invalid("Choose the car to quote for.");
     const r = await createEnquiry(ctx, obj(fd));
+    // New quotation (UAT, 2 Dec): the enquiry is made in the background and the quotation opens, already filled
+    // with the standard work for the complaints.
+    if (fd.get("$quote") === "1") {
+      const { createQuotation } = await import("@/lib/services/quote-flow");
+      const q = await createQuotation(ctx, r.id);
+      return `/quotations/${q.id}?ok=${encodeURIComponent(`Quotation ${q.docNo} created from the complaints. Check the work and prices, then save it`)}`;
+    }
     return `/enquiries/${r.id}?ok=${encodeURIComponent(`Enquiry ${r.docNo} saved`)}`;
   });
 }
