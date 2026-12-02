@@ -81,27 +81,80 @@ export async function setBranchActive(ctx: Ctx, id: string, active: boolean) {
 }
 
 // ---------- users ----------
-export async function listUsers(ctx: Ctx) {
+/** Users screen: active logins first; switched-off ones only when asked; archived ones (UAT clean-up) never. */
+export async function listUsers(ctx: Ctx, showOff = false) {
   assertCan(ctx, "admin", "view");
   return withTx(ctx, async (c) => (await c.query(
     `SELECT u.id, u.username, u.full_name, u.mobile, u.email, u.status, u.language, u.locked_until, db.code default_branch,
-            coalesce(json_agg(json_build_object('branch', coalesce(b.code,'ALL'), 'branch_id', ubr.branch_id, 'role', r.name, 'role_id', r.id) ORDER BY b.code) FILTER (WHERE r.id IS NOT NULL), '[]') grants
+            u.pin_hash IS NOT NULL has_pin, e.emp_no,
+            coalesce(json_agg(json_build_object('branch', coalesce(b.code,'ALL'), 'branch_id', ubr.branch_id, 'role', r.name, 'role_id', r.id, 'role_code', r.code) ORDER BY b.code) FILTER (WHERE r.id IS NOT NULL), '[]') grants
        FROM app_user u LEFT JOIN user_branch_role ubr ON ubr.user_id = u.id LEFT JOIN role r ON r.id = ubr.role_id
        LEFT JOIN branch b ON b.id = ubr.branch_id LEFT JOIN branch db ON db.id = u.default_branch_id
-      GROUP BY u.id, db.code ORDER BY u.status, u.full_name`)).rows);
+       LEFT JOIN employee e ON e.user_id = u.id
+      WHERE u.archived_at IS NULL AND ($1 OR u.status = 'active')
+      GROUP BY u.id, db.code, e.emp_no ORDER BY u.status, u.full_name`, [showOff])).rows);
 }
 
+/** The four roles; Admin and Procurement cover every branch, the others the branches picked. */
+async function grantAccess(c: import("pg").PoolClient, userId: string, roleId: unknown, branchIds: unknown) {
+  const role = (await c.query("SELECT id, code, is_admin FROM role WHERE id = $1 AND active", [str(roleId)])).rows[0];
+  if (!role) throw invalid("Choose the role: Admin, Branch user, Technician or Procurement.", { field: "role_id" });
+  const all = role.is_admin || role.code === "procurement";
+  const ids = [...new Set((Array.isArray(branchIds) ? branchIds : str(branchIds) ? [branchIds] : []).map((x) => str(x)).filter(Boolean))];
+  if (!all && !ids.length) throw invalid("Tick at least one branch.", { field: "branch_ids" });
+  if (!all && (await c.query("SELECT count(*)::int n FROM branch WHERE id = ANY($1::uuid[]) AND active", [ids])).rows[0].n !== ids.length) throw invalid("Choose branches from the list.", { field: "branch_ids" });
+  await c.query("DELETE FROM user_branch_role WHERE user_id = $1", [userId]);
+  if (all) await c.query("INSERT INTO user_branch_role (user_id, branch_id, role_id) VALUES ($1, NULL, $2)", [userId, role.id]);
+  else for (const b of ids) await c.query("INSERT INTO user_branch_role (user_id, branch_id, role_id) VALUES ($1, $2, $3)", [userId, b, role.id]);
+  return { role: role.code as string, branches: all ? "ALL" : ids };
+}
+
+/** New user in one step: name, login, password, role and branch(es). */
 export async function createUser(ctx: Ctx, f: Record<string, unknown>) {
   assertCan(ctx, "admin", "create");
   const pw = required(f.password, "Password");
-  if (pw.length < 8) throw invalid("Password must be at least 8 characters.");
+  if (pw.length < 8) throw invalid("Password must be at least 8 characters.", { field: "password" });
   return withTx(ctx, async (c) => {
+    const branchIds = Array.isArray(f.branch_ids) ? f.branch_ids : str(f.branch_ids) ? [f.branch_ids] : [];
+    const def = optStr(f.default_branch_id) ?? (branchIds[0] ? str(branchIds[0]) : null);
     const r = await c.query(
       "INSERT INTO app_user (username, full_name, mobile, email, password_hash, language, default_branch_id, created_by, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8) RETURNING id",
-      [required(f.username, "User name").toLowerCase(), required(f.full_name, "Name"), optRule("mobile", f.mobile, "mobile"), optRule("email", f.email, "email"), hashPassword(pw), str(f.language) || "en", optStr(f.default_branch_id), ctx.userId],
-    ).catch((e) => { if (e.code === "23505") throw invalid("That user name is taken."); throw e; });
-    await audit(c, ctx, "app_user", r.rows[0].id, "create", { username: f.username });
-    return { id: r.rows[0].id };
+      [required(f.username, "Login").toLowerCase(), required(f.full_name, "Name"), optRule("mobile", f.mobile, "mobile"), optRule("email", f.email, "email"), hashPassword(pw), str(f.language) || "en", def, ctx.userId],
+    ).catch((e) => { if (e.code === "23505") throw invalid("That login is taken.", { field: "username" }); throw e; });
+    const id = r.rows[0].id;
+    const access = f.role_id === undefined ? null : await grantAccess(c, id, f.role_id, branchIds);
+    await audit(c, ctx, "app_user", id, "create", { username: f.username, ...(access ?? {}) });
+    return { id };
+  });
+}
+
+/** Change a user's role and branches in one go (replaces whatever they had). */
+export async function setUserAccess(ctx: Ctx, userId: string, roleId: unknown, branchIds: unknown) {
+  assertCan(ctx, "admin", "edit");
+  return withTx(ctx, async (c) => {
+    const u = (await c.query("SELECT id, status FROM app_user WHERE id = $1 FOR UPDATE", [userId])).rows[0];
+    if (!u) throw notFound("User");
+    const before = (await c.query("SELECT r.code, ubr.branch_id FROM user_branch_role ubr JOIN role r ON r.id = ubr.role_id WHERE ubr.user_id = $1", [userId])).rows;
+    const wasAdmin = (await c.query("SELECT 1 FROM user_branch_role ubr JOIN role r ON r.id = ubr.role_id WHERE ubr.user_id = $1 AND r.is_admin", [userId])).rowCount;
+    const after = await grantAccess(c, userId, roleId, branchIds);
+    if (wasAdmin && after.role !== "admin") {
+      const left = (await c.query(`SELECT count(DISTINCT u.id)::int n FROM app_user u JOIN user_branch_role ubr ON ubr.user_id = u.id JOIN role r ON r.id = ubr.role_id
+                                    WHERE r.is_admin AND u.status = 'active'`)).rows[0].n;
+      if (!left) throw invalid("This is the last Admin. Make someone else Admin first.");
+    }
+    await audit(c, ctx, "user_branch_role", userId, "permission", { before, after });
+  });
+}
+
+/** The Admin sets a technician's 4-digit PIN for the bay tablet (they can change it themselves later). */
+export async function setUserPin(ctx: Ctx, userId: string, pin: string) {
+  assertCan(ctx, "admin", "edit");
+  const p = str(pin);
+  if (!/^\d{4}$/.test(p)) throw invalid("PIN must be 4 digits.", { field: "pin" });
+  if (new Set(["0000", "1111", "2222", "3333", "4444", "5555", "6666", "7777", "8888", "9999", "1234", "4321", "1212", "0123", "9876", "2580"]).has(p)) throw invalid("That PIN is too easy to guess. Choose another.", { field: "pin" });
+  return withTx(ctx, async (c) => {
+    if (!(await c.query("UPDATE app_user SET pin_hash = $2, pin_set_at = now(), updated_at = now() WHERE id = $1 AND status = 'active'", [userId, hashPassword(p)])).rowCount) throw notFound("User");
+    await audit(c, ctx, "app_user", userId, "pin_set", { by_admin: true });
   });
 }
 
@@ -131,7 +184,7 @@ export async function resetPassword(ctx: Ctx, userId: string, password: string) 
 export async function listRoles(ctx: Ctx) {
   assertCan(ctx, "admin", "view");
   return withTx(ctx, async (c) => {
-    const roles = (await c.query("SELECT r.*, (SELECT count(*) FROM user_branch_role WHERE role_id = r.id) holders FROM role r ORDER BY r.active DESC, r.name")).rows;
+    const roles = (await c.query("SELECT r.*, (SELECT count(*) FROM user_branch_role WHERE role_id = r.id) holders FROM role r WHERE r.active ORDER BY r.is_admin DESC, r.name")).rows;
     const perms = (await c.query("SELECT * FROM permission")).rows;
     const fields = (await c.query("SELECT * FROM field_permission")).rows;
     const groups = (await c.query("SELECT * FROM field_group ORDER BY code")).rows;

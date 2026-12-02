@@ -334,12 +334,20 @@ export async function branchActiveAction(fd: FormData) {
 }
 export async function createUserAction(fd: FormData) {
   const ctx = await requireCtx();
-  await run("/admin/users", async () => { await admin.createUser(ctx, obj(fd)); }, "User created");
+  await run("/admin/users", async () => { await admin.createUser(ctx, { ...obj(fd), branch_ids: fd.getAll("branch_ids").map(String) }); }, "User created");
 }
 export async function userRoleAction(fd: FormData) {
   const ctx = await requireCtx();
   const b = String(fd.get("branch_id"));
   await run("/admin/users", () => admin.setUserBranchRole(ctx, String(fd.get("user_id")), b === "ALL" ? null : b, String(fd.get("role_id")) || null), "Access updated");
+}
+export async function userAccessAction(fd: FormData) {
+  const ctx = await requireCtx();
+  await run("/admin/users", () => admin.setUserAccess(ctx, String(fd.get("user_id")), fd.get("role_id"), fd.getAll("branch_ids").map(String)), "Access updated");
+}
+export async function userPinAction(fd: FormData) {
+  const ctx = await requireCtx();
+  await run("/admin/users", () => admin.setUserPin(ctx, String(fd.get("user_id")), String(fd.get("pin") ?? "")), "PIN set");
 }
 export async function disableUserAction(fd: FormData) {
   const ctx = await requireCtx();
