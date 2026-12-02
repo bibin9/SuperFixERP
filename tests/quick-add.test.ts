@@ -13,12 +13,16 @@ after(async () => { await closePool(); });
 test("+ New from a picker: same rights and checks as the master screens; the new record comes back for the picker", async () => {
   const yousef = await ctxFor("yousef", "YAS"), admin = await ctxFor("admin", "YAS"), ramesh = await ctxFor("ramesh", "YAS");
 
-  // Parts are kept by settings users: a branch manager gets no form and the server refuses the save.
-  assert.equal(canQuickAdd(yousef, "items"), false);
-  assert.equal(await quickSpec(yousef, "items"), null);
-  await assert.rejects(quickSave(yousef, "items", { part_no: "QA-1", description: "x", category: "filters", uom: "EA", list_price: "1", vat_code: "SR", item_type: "stock" }),
+  // UAT, 2 Dec: a part can be added from the dropdown by whoever raises stock documents (the branch user);
+  // a technician cannot, gets no form, and the server refuses the save.
+  assert.equal(canQuickAdd(yousef, "items"), true);
+  assert.equal(canQuickAdd(ramesh, "items"), false);
+  assert.equal(await quickSpec(ramesh, "items"), null);
+  await assert.rejects(quickSave(ramesh, "items", { part_no: "QA-1", description: "x", category: "filters", uom: "EA", list_price: "1", vat_code: "SR", item_type: "stock" }),
     (e: unknown) => e instanceof AppError && e.code === "forbidden");
   assert.equal((await adminQuery("SELECT count(*)::int n FROM item WHERE part_no = 'QA-1'"))[0].n, 0);
+  // Adding from a dropdown never opens the master to editing: tax codes stay with the Admin.
+  assert.equal(canQuickAdd(yousef, "tax-codes"), false);
 
   // The administrator adds a part; fields not on the short form cannot be smuggled in.
   const spec = await quickSpec(admin, "items");
