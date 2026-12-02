@@ -13,7 +13,9 @@ const live = new Map<HTMLSelectElement, () => void>();
 
 function enhance(sel: HTMLSelectElement) {
   if (sel.dataset.ss || sel.multiple || sel.size > 1 || sel.dataset.search === "off") return;
-  if (sel.options.length < MIN_OPTIONS) return;
+  // Work, part and service pickers can always be searched, however short the list (UAT, 2 Dec).
+  const always = sel.dataset.search === "on" || /(item_id|service_id|pick|\.item)$/.test(sel.name);
+  if (!always && sel.options.length < MIN_OPTIONS) return;
   sel.dataset.ss = "1";
 
   const input = document.createElement("input");
@@ -46,7 +48,7 @@ function enhance(sel: HTMLSelectElement) {
     const o = current();
     const blank = !o || !o.value;
     input.value = blank ? "" : o.text;
-    input.placeholder = blank ? (o?.text ?? "Choose…") : "";
+    input.placeholder = blank ? `${(o?.text ?? "Choose").replace(/…$/, "")} (type to search)` : "";
     input.disabled = sel.disabled;
     input.required = false;
   };

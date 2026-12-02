@@ -30,7 +30,7 @@ const BY_NAME: Record<string, string> = {
 function kindOf(sel: HTMLSelectElement): string | null {
   const tag = sel.dataset.add;
   if (tag) return tag === "off" ? null : tag;
-  const name = sel.name.replace(/\[.*\]$/, "").replace(/^(new_|x_|l_)/, "");
+  const name = sel.name.replace(/\[.*\]$/, "").replace(/^(new_|x_|l_|l\d+_)/, "");
   return BY_NAME[name] ?? null;
 }
 
