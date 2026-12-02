@@ -8,7 +8,8 @@ import { resetTestDb, adminQuery, branchId } from "./helpers";
 import { closePool, withTx } from "../lib/db";
 import { ctxFor } from "../lib/ctx-helper";
 import { techniciansAt, isTechnicianAt, technicianGaps } from "../lib/services/technicians";
-import { hashPassword } from "../lib/services/auth";
+import { hashPassword, login } from "../lib/services/auth";
+import * as hr from "../lib/services/hr";
 
 let qus: string, yas: string;
 const role = async (code: string) => (await adminQuery("SELECT id FROM role WHERE code = $1", [code]))[0].id;
@@ -79,4 +80,47 @@ test("the dialog explains each person who looks like a technician but cannot be 
   // none of them can be picked
   assert.deepEqual((await asOmar((c) => techniciansAt(c, qus))).map((t) => t.full_name), ["Tariq Tech"]);
   assert.equal(await asOmar((c) => isTechnicianAt(c, d, qus)), false);
+});
+
+test("HR: a technician added in HR gets a login with the Technician role and can be assigned at once", async () => {
+  const fatima = await ctxFor("fatima.hr", "HQ");
+  const tech = (await adminQuery("SELECT id FROM designation WHERE code = 'TECH'"))[0].id;
+  const dept = (await adminQuery("SELECT id FROM department ORDER BY code LIMIT 1"))[0].id;
+  const base = { branch_id: qus, first_name: "Suresh", last_name: "Nair", nationality: "IN", date_of_birth: "1990-04-02", gender: "male",
+    mobile: "055 210 3399", department_id: dept, designation_id: tech, joining_date: "2026-11-01", pay_method: "iban" };
+  const { id: empId, empNo } = await hr.createEmployee(fatima, base);
+  const e = (await adminQuery("SELECT user_id FROM employee WHERE id = $1", [empId]))[0];
+  assert.ok(e.user_id, "a login was created and linked");
+  const u = (await adminQuery("SELECT username, full_name, status FROM app_user WHERE id = $1", [e.user_id]))[0];
+  assert.equal(u.username, empNo.toLowerCase());
+  assert.equal(u.full_name, "Suresh Nair");
+  assert.ok((await asOmar((c) => techniciansAt(c, qus))).some((t) => t.full_name === "Suresh Nair"));
+  // nobody knows the random password
+  await assert.rejects(login(u.username, "Superfix@2026"));
+  // saving again does not create a second login
+  const ver = async () => (await adminQuery("SELECT version FROM employee WHERE id = $1", [empId]))[0].version;
+  await hr.updateEmployee(fatima, empId, { ...base, user_id: e.user_id, version: await ver() });
+  assert.equal((await adminQuery("SELECT count(*)::int n FROM app_user WHERE full_name = 'Suresh Nair'"))[0].n, 1);
+  // HR choosing "Not linked" on purpose is respected
+  await hr.updateEmployee(fatima, empId, { ...base, user_id: "", version: await ver() });
+  assert.equal((await adminQuery("SELECT user_id FROM employee WHERE id = $1", [empId]))[0].user_id, null);
+  assert.equal((await adminQuery("SELECT count(*)::int n FROM app_user WHERE full_name = 'Suresh Nair'"))[0].n, 1);
+  await hr.updateEmployee(fatima, empId, { ...base, user_id: e.user_id, version: await ver() });
+
+  // a transfer moves the Technician role with the employee
+  await hr.transferEmployee(fatima, { employee_id: empId, to_branch_id: yas, effective_date: "2026-11-15", reason: "cover" });
+  assert.ok(!(await asOmar((c) => techniciansAt(c, qus))).some((t) => t.full_name === "Suresh Nair"));
+  const atYas = await adminQuery(`SELECT 1 FROM user_branch_role ubr JOIN role r ON r.id = ubr.role_id WHERE ubr.user_id = $1 AND ubr.branch_id = $2 AND r.code = 'technician'`, [e.user_id, yas]);
+  assert.equal(atYas.length, 1);
+});
+
+test("HR: other staff (an advisor, a foreman) get no automatic login", async () => {
+  const fatima = await ctxFor("fatima.hr", "HQ");
+  const dept = (await adminQuery("SELECT id FROM department ORDER BY code LIMIT 1"))[0].id;
+  for (const code of ["ADVISOR", "FOREMAN"]) {
+    const d = (await adminQuery("SELECT id FROM designation WHERE code = $1", [code]))[0].id;
+    const { id: empId } = await hr.createEmployee(fatima, { branch_id: qus, first_name: "Staff", last_name: code, nationality: "IN", date_of_birth: "1990-04-02",
+      gender: "male", mobile: "055 210 3398", department_id: dept, designation_id: d, joining_date: "2026-11-01", pay_method: "iban" });
+    assert.equal((await adminQuery("SELECT user_id FROM employee WHERE id = $1", [empId]))[0].user_id, null, code);
+  }
 });
