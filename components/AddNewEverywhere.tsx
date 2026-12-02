@@ -23,6 +23,8 @@ const BY_NAME: Record<string, string> = {
   wps_agent_id: "wps-agents", shift_id: "shifts", leave_type: "leave-types", vat_code: "tax-codes", method: "payment-methods",
   title: "titles", registered_in: "plates", nationality: "countries", country_code: "countries", template_code: "letter-templates",
   component: "salary-components", delay_reason: "list:delay_reason", price_level: "list:price_level", licence_authority: "list:licence_authority",
+  make: "vehicle-makes", model: "vehicle-models", colour: "vehicle-colours", insurance_company: "insurance-companies",
+  payment_terms_days: "payment-terms", skill_id: "skills",
   emirate: "list:emirate", expense_type: "list:expense_type", uom: "list:uom", bay_type: "list:bay_type",
 };
 

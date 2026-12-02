@@ -17,13 +17,13 @@ export type Bundle = Row & { lines: Row[] };
 export async function listBundles(ctx: Ctx, opts: { all?: boolean } = {}): Promise<Bundle[]> {
   return withTx(ctx, async (c) => {
     const bundles = (await c.query(
-      `SELECT b.*, coalesce(sum(CASE WHEN l.service_id IS NOT NULL THEN l.qty * s.standard_hours * s.labour_rate ELSE l.qty * i.list_price END), 0)::numeric(14,2) price,
+      `SELECT b.*, coalesce(sum(CASE WHEN l.service_id IS NOT NULL THEN l.qty * s.standard_hours * coalesce(l.unit_price, s.labour_rate) ELSE l.qty * coalesce(l.unit_price, i.list_price) END), 0)::numeric(14,2) price,
               count(l.service_id)::int labour_lines, count(l.item_id)::int part_lines
          FROM service_bundle b LEFT JOIN service_bundle_line l ON l.bundle_id = b.id
          LEFT JOIN service s ON s.id = l.service_id LEFT JOIN item i ON i.id = l.item_id
         WHERE ($1 OR b.active) GROUP BY b.id ORDER BY b.name_en`, [!!opts.all])).rows;
     const lines = (await c.query(
-      `SELECT l.*, s.name_en service_name, s.standard_hours, i.part_no, i.description item_name
+      `SELECT l.*, s.name_en service_name, s.standard_hours, s.labour_rate, i.part_no, i.description item_name, i.list_price
          FROM service_bundle_line l LEFT JOIN service s ON s.id = l.service_id LEFT JOIN item i ON i.id = l.item_id ORDER BY l.line_no`)).rows;
     return bundles.map((b): Bundle => ({ ...b, lines: lines.filter((l) => l.bundle_id === b.id) }));
   });
@@ -54,8 +54,8 @@ export async function addBundle(ctx: Ctx, owner: Owner, bundleId: string, f: Rec
     let below = false, first = "";
     for (const l of lines) {
       const r = l.service_id
-        ? await addLineIn(c, ctx, owner, { line_type: "labour", service_id: l.service_id, qty: D(l.qty).mul(l.standard_hours ?? 0).gt(0) ? D(l.qty).mul(l.standard_hours).toFixed(3) : "", technician_id: f.technician_id }, false, tag)
-        : await addLineIn(c, ctx, owner, { line_type: "part", item_id: l.item_id, qty: D(l.qty).toString() }, false, tag);
+        ? await addLineIn(c, ctx, owner, { line_type: "labour", service_id: l.service_id, qty: D(l.qty).mul(l.standard_hours ?? 0).gt(0) ? D(l.qty).mul(l.standard_hours).toFixed(3) : "", technician_id: f.technician_id, bundle_price: l.unit_price }, false, tag)
+        : await addLineIn(c, ctx, owner, { line_type: "part", item_id: l.item_id, qty: D(l.qty).toString(), bundle_price: l.unit_price }, false, tag);
       below ||= r.belowMargin; first ||= r.id;
     }
     await quoteReportIn(c, ctx, owner, f.report_id, first, b.rows[0].name_en);
@@ -64,7 +64,7 @@ export async function addBundle(ctx: Ctx, owner: Owner, bundleId: string, f: Rec
   });
 }
 
-type LineIn = { kind: string; ref: string; qty: string };
+type LineIn = { kind: string; ref: string; qty: string; price?: string };
 
 /** Creates or updates a bundle with its lines. Lines are replaced as a whole. */
 export async function saveBundle(ctx: Ctx, f: Record<string, string>, lines: LineIn[]) {
@@ -73,7 +73,8 @@ export async function saveBundle(ctx: Ctx, f: Record<string, string>, lines: Lin
     const vals = [required(f.code, "Code").toUpperCase(), required(f.name_en, "Name"), optStr(f.name_ar), optStr(f.for_vehicles), f.active !== "0"];
     const clean = lines.filter((l) => l.ref).map((l, i) => {
       if (!["labour", "part"].includes(l.kind)) throw invalid(`Line ${i + 1}: choose labour or part.`);
-      return { ...l, qty: parseDec(l.qty || "1", `Line ${i + 1} quantity`, { min: "0.001", dp: 3 }).toFixed(3) };
+      return { ...l, qty: parseDec(l.qty || "1", `Line ${i + 1} quantity`, { min: "0.001", dp: 3 }).toFixed(3),
+        price: l.price?.trim() ? parseDec(l.price, `Line ${i + 1} price`, { min: 0, dp: 2 }).toFixed(2) : null };
     });
     if (!clean.length) throw invalid("Add at least one labour or part line.");
     let id = f.id;
@@ -90,11 +91,22 @@ export async function saveBundle(ctx: Ctx, f: Record<string, string>, lines: Lin
     }
     let n = 0;
     for (const l of clean) {
-      await c.query("INSERT INTO service_bundle_line (bundle_id, line_no, service_id, item_id, qty) VALUES ($1,$2,$3,$4,$5)",
-        [id, ++n, l.kind === "labour" ? l.ref : null, l.kind === "part" ? l.ref : null, l.qty]);
+      await c.query("INSERT INTO service_bundle_line (bundle_id, line_no, service_id, item_id, qty, unit_price) VALUES ($1,$2,$3,$4,$5,$6)",
+        [id, ++n, l.kind === "labour" ? l.ref : null, l.kind === "part" ? l.ref : null, l.qty, l.price]);
     }
     await audit(c, ctx, "service_bundle", id, f.id ? "update" : "create", { code: vals[0], lines: clean.length }, null);
     return id;
+  });
+}
+
+/** Switches a bundle on or off from the list (UAT, 2 Dec). An inactive bundle is no longer offered on quotations. */
+export async function setBundleActive(ctx: Ctx, id: string, active: boolean) {
+  if (!canAnywhere(ctx, "settings", "edit")) throw forbidden();
+  return withTx(ctx, async (c) => {
+    const r = await c.query("UPDATE service_bundle SET active = $2, updated_at = now(), updated_by = $3, version = version + 1 WHERE id = $1 RETURNING name_en", [id, active, ctx.userId]);
+    if (!r.rowCount) throw notFound("Service bundle");
+    await audit(c, ctx, "service_bundle", id, "update", { active }, null);
+    return r.rows[0].name_en as string;
   });
 }
 

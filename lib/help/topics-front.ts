@@ -14,7 +14,7 @@ export const FRONT: HelpTopic[] = [
       ], tips: ["Do not share your user name. Everything you do is recorded under your name in the audit log."] },
       { h: "Use the menu", steps: [
         "The menu is on the left. On a phone, press **☰ Menu** at the top to open or close it.",
-        "The menu is in groups: Front office, Workshop, Parts, Purchasing, Billing, Accounting, HR, Payroll, Reports, Administration and Help. Press a group name to open or close it.",
+        "The menu is in groups: Workshop (enquiries to invoices), Stock & purchase, Accounting, HR (with payroll), Reports and Settings. Press a group name to open or close it. Help and Sign out are under your name at the top right.",
         "You only see the screens your role allows. If you need a screen you cannot see, ask your branch manager or administrator.",
         "The page you are on is highlighted in the menu.",
       ] },
@@ -200,7 +200,7 @@ export const FRONT: HelpTopic[] = [
         "Bundles that fit this car are marked **Fits this car** and shown first.",
         "Each bundle shows its labour, its parts and the price today. Press **Add bundle**.",
         "Every labour line and part is added at once, priced from the master lists. Remove any line the customer does not need with **Remove**.",
-      ], tips: ["The administrator sets up bundles under **Administration, Service bundles**."] },
+      ], tips: ["The administrator sets up bundles under **Settings, Masters, Workshop, Service bundles**."] },
       { h: "Build the quotation", steps: [
         "Open the quotation. The **Customer request** is at the top, so you can see what the customer asked for beside the work you propose.",
         "Add work in the empty row at the bottom of the table. Under **Work or part** pick the labour, the part or **Outside work**. Then fill in **Qty / hrs**, the price and any discount, and press **Add**. Leave qty and price empty to use the master list.",
@@ -380,7 +380,7 @@ export const FRONT: HelpTopic[] = [
       { h: "Customer complaints on the enquiry", steps: [
         "On a new enquiry, choose what the customer says from **Customer complaints** (for example *AC not cooling*), and add extra notes in the customer's own words.",
         "The enquiry then suggests the services for those complaints. Press **Add to quotation** to add them.",
-        "The list of complaints and the services they suggest is kept under **Administration, Master forms, Customer complaints**.",
+        "The list of complaints and the services they suggest is kept under **Settings, Masters, Customer complaints**.",
       ] },
     ],
   },

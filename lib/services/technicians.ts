@@ -8,9 +8,11 @@ const TECH_ROLE_SQL = `r.code = 'technician'`;
 /** Roles and designations that make someone look like a technician, for explaining who is missing. */
 const LOOKS_TECH_ROLE_SQL = `r.code IN ('technician','foreman')`;
 
-export async function techniciansAt(c: PoolClient, branchId: string): Promise<{ id: string; full_name: string }[]> {
+export async function techniciansAt(c: PoolClient, branchId: string): Promise<{ id: string; full_name: string; skills: string | null }[]> {
   return (await c.query(
-    `SELECT DISTINCT u.id, u.full_name FROM user_branch_role ubr JOIN app_user u ON u.id = ubr.user_id JOIN role r ON r.id = ubr.role_id
+    `SELECT DISTINCT u.id, u.full_name,
+       (SELECT string_agg(s.name, ', ' ORDER BY s.name) FROM technician_skill ts JOIN skill s ON s.id = ts.skill_id WHERE ts.user_id = u.id AND ts.active AND s.active) skills
+     FROM user_branch_role ubr JOIN app_user u ON u.id = ubr.user_id JOIN role r ON r.id = ubr.role_id
       WHERE ${TECH_ROLE_SQL} AND ubr.branch_id = $1 AND u.status = 'active' ORDER BY u.full_name`, [branchId])).rows;
 }
 

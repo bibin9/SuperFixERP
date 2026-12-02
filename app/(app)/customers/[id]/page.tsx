@@ -1,4 +1,5 @@
 import { VinField } from "@/components/VinField";
+import { MakeModel, NameSelect } from "@/components/CarFields";
 import { requireCtx } from "@/lib/session";
 import { getCustomer } from "@/lib/services/customers";
 import { masters } from "@/lib/services/masters";
@@ -49,10 +50,12 @@ export default async function CustomerPage({ params, searchParams }: { params: P
               <div className="field"><label>If no VIN, reason</label><input name="vin_missing_reason" defaultValue={vf.vin_missing_reason} /></div>
             </div>
             <div className="row">
-              <div className="field"><label>Make</label><input name="make" defaultValue={vf.make} required /></div>
-              <div className="field"><label>Model</label><input name="model" defaultValue={vf.model} required /></div>
+              <MakeModel makes={m.makes} make={vf.make} model={vf.model} />
               <div className="field"><label>Year</label><input name="model_year" defaultValue={vf.model_year} inputMode="numeric" required /></div>
-              <div className="field"><label>Colour</label><input name="colour" defaultValue={vf.colour} /></div>
+            </div>
+            <div className="row">
+              <NameSelect name="colour" label="Colour" values={m.colours} value={vf.colour} add="vehicle-colours" />
+              <NameSelect name="insurance_company" label="Insurance company" values={m.insurers} value={vf.insurance_company} add="insurance-companies" />
               <div className="field"><label>Odometer</label><input name="odometer" defaultValue={vf.odometer} /></div>
               <div className="field"><label>Mulkiya expiry</label><input type="date" name="mulkiya_expiry" defaultValue={vf.mulkiya_expiry} /></div>
               <div className="shrink"><button className="btn green">Add vehicle</button></div>
@@ -77,7 +80,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           </div>
         </form>}
       </div>}
-      {can(ctx, "customers", "edit") && <div className="card"><h2>Details</h2><CustomerForm back={back} countries={m.countries} titles={m.titles} lookups={m.lookups} c={c} dups={sp.dups ? JSON.parse(sp.dups) : undefined} /></div>}
+      {can(ctx, "customers", "edit") && <div className="card"><h2>Details</h2><CustomerForm back={back} countries={m.countries} titles={m.titles} lookups={m.lookups} terms={m.paymentTerms} c={c} dups={sp.dups ? JSON.parse(sp.dups) : undefined} /></div>}
       {consents.length > 0 && <div className="card"><h2>Consent history (PDPL)</h2>
         <table><tbody>{consents.map((x) => <tr key={x.id}><td>{x.consent ? "Opted in" : "Not opted in"}</td><td>{label(x.channel)}</td><td className="muted">{dt(x.at)}</td></tr>)}</tbody></table>
       </div>}

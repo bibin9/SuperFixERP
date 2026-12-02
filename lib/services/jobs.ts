@@ -250,6 +250,8 @@ export async function addLineIn(c: PoolClient, ctx: Ctx, owner: Owner, f: Record
       if (priceLevel !== "edit" && unitPrice !== null && D(str(f.unit_price)).cmp(unitPrice) !== 0) throw forbidden("You cannot change the selling price.");
       unitPrice = parseDec(f.unit_price, "Unit price", { min: 0, dp: 2 }).toFixed(2);
     }
+    // A bundle line may carry the price set on the bundle by the administrator.
+    if (bundle && f.bundle_price !== null && f.bundle_price !== undefined && str(f.bundle_price)) unitPrice = D(str(f.bundle_price)).toFixed(2);
     if (unitPrice === null) throw invalid("Enter the price for outside work.");
     const q = parseDec(qty, "Quantity", { min: "0.001", dp: 3 });
     if (q.lte(0)) throw invalid("Quantity must be more than zero.");

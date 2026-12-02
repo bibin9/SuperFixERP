@@ -42,6 +42,7 @@ export default async function VehiclePage({ params, searchParams }: { params: Pr
           <span>Odometer <b>{v.odometer ? `${Number(v.odometer).toLocaleString()} km` : "—"}</b></span>
           <span>Fuel <b>{v.fuel ? label(v.fuel) : "—"}</b></span>
           <span>Mulkiya expires <b>{d(v.mulkiya_expiry) || "—"}</b></span>
+          {v.insurance_company && <span>Insurance <b>{v.insurance_company}</b></span>}
           <span>Next service{" "}
             {due ? <b className={due.overdue ? "late" : due.soon ? "amberText" : ""} data-testid="next-service">
               {d(due.dueDate)}{due.dueKm ? ` or ${due.dueKm.toLocaleString()} km` : ""}{due.overdue ? " · overdue" : due.soon ? " · due soon" : ""}</b>

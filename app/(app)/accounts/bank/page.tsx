@@ -56,7 +56,7 @@ export default async function Bank({ searchParams }: { searchParams: Promise<Rec
           <thead><tr><th>Name</th><th>Bank</th><th>Account no.</th><th>IBAN</th><th>Ledger</th>{bal && <th className="num">Book balance</th>}</tr></thead>
           <tbody>{banks.map((b) => <tr key={b.id}><td>{b.name}</td><td>{b.bank_name}</td><td>{b.account_no}</td><td className="small">{b.iban}</td><td><Link href={`/accounts/ledger?account=${b.account_code}&from=2000-01-01`}>{b.account_code}</Link></td>{bal && <td className="num"><Money v={bal.get(b.account_id) ?? 0} /></td>}</tr>)}</tbody>
         </table>
-        <p className="small muted">Add or change bank accounts under Administration, Master forms.</p>
+        <p className="small muted">Add or change bank accounts under Settings, Masters.</p>
       </div>
       {statements.length > 0 && <div className="card"><h2>Statements</h2>
         <table>

@@ -1,5 +1,7 @@
 import { requireCtx } from "@/lib/session";
 import { getMaster, masterModule } from "@/lib/services/master-forms";
+import { MasterTabs, masterTabs } from "@/components/MasterTabs";
+import { Popup } from "@/components/Popup";
 import { can } from "@/lib/access";
 import { saveMasterAction, masterActiveAction } from "@/app/actions";
 import { ConfirmButton } from "@/components/ConfirmButton";
@@ -46,10 +48,12 @@ export default async function MasterPage({ params, searchParams }: { params: Pro
   );
   return (
     <>
-      <PageHead title={def.title} sub={def.note}><Link className="btn ghost sm" href="/admin/masters">All master forms</Link></PageHead>
+      <PageHead title="Masters" sub={`${def.title}: ${def.note}`}>
+        {!editing && canCreate && <Popup id="add-master" wide title={`Add to ${def.title}`} label="+ Add new" className="btn sm">{form(null)}</Popup>}
+      </PageHead>
+      <MasterTabs list={masterTabs(ctx)} at={key} />
       <Flash sp={sp} />
       {editing && canEdit && <div className="card"><h2>Edit</h2>{form(editing)}</div>}
-      {!editing && canCreate && <div className="card"><h2>Add</h2>{form(null)}</div>}
       <div className="card">
         <table>
           <thead><tr>{def.fields.map((f) => <th key={f.name}>{f.label}</th>)}{def.hasActive && <th>Active</th>}<th><span className="vh">Actions</span></th></tr></thead>
@@ -69,3 +73,4 @@ export default async function MasterPage({ params, searchParams }: { params: Pro
     </>
   );
 }
+
