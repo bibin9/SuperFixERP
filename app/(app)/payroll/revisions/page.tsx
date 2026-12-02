@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { Popup } from "@/components/Popup";
 import { requireCtx } from "@/lib/session";
 import { listRevisions, isPayroll } from "@/lib/services/payroll";
 import { hrLookups, today } from "@/lib/services/hr";
@@ -16,11 +17,9 @@ export default async function Revisions({ searchParams }: { searchParams: Promis
   const nextFirst = (() => { const x = new Date(`${today().slice(0, 7)}-01T00:00:00Z`); x.setUTCMonth(x.getUTCMonth() + 1); return x.toISOString().slice(0, 10); })();
   return (
     <>
-      <PageHead title="Salary updates" sub="Raises, new allowances and corrections for one or many employees, from a date. The owner approves before payroll uses them." />
-      <HrTabs group="payroll" at="/payroll/revisions" />
-      <Flash sp={sp} />
-      {isPayroll(ctx) && (
-        <form className="card" action={salaryRevisionAction}><h2>Update salary</h2>
+      <PageHead title="Salary updates" sub="Raises, new allowances and corrections for one or many employees, from a date. The owner approves before payroll uses them.">
+        {isPayroll(ctx) && <Popup id="update-salary" wide title="Update salary" label="Update salary" className="btn sm">
+          <form action={salaryRevisionAction}>
           <div className="row"><div className="field"><label htmlFor="ef">From</label><input id="ef" type="date" name="effective_date" defaultValue={nextFirst} required /></div>
             <div className="field" style={{ flexGrow: 3 }}><label htmlFor="rr">Reason</label><input id="rr" name="reason" required placeholder="For example: annual increment 2027" /></div></div>
           <table><thead><tr><th>Employee</th><th>Component</th><th>New monthly amount (AED)</th></tr></thead><tbody>
@@ -31,7 +30,10 @@ export default async function Revisions({ searchParams }: { searchParams: Promis
           </tbody></table>
           <button className="btn">Send for approval</button>
         </form>
-      )}
+        </Popup>}
+      </PageHead>
+      <HrTabs group="payroll" at="/payroll/revisions" />
+      <Flash sp={sp} />
       <div className="card"><h2>Updates</h2>
         <table><thead><tr><th>No.</th><th>From</th><th>Changes</th><th>Change a month</th><th>Reason</th><th>By</th><th>Status</th></tr></thead>
           <tbody>{rows.map((r: any) => <tr key={r.id}><td>{r.doc_no ?? "—"}</td><td>{d(r.eff)}</td><td className="small">{(r.lines as any[]).map((x) => `${x.emp_no} ${x.name}: ${x.component} ${x.old} → ${x.new}`).join("; ")}</td>

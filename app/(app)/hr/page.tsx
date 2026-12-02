@@ -49,8 +49,8 @@ export default async function HrHome({ searchParams }: { searchParams: Promise<R
           {x.onLeave.length ? <table><tbody>{x.onLeave.map((r) => <tr key={r.id}><td>{r.emp_no} {r.full_name}</td><td>{r.branch_code}</td><td>{r.leave_type}</td><td>back after {d(r.to_date)}</td></tr>)}</tbody></table> : <p className="muted small">Nobody is on leave today.</p>}
           <h3>Headcount by branch</h3>
           <table><tbody>{x.byBranch.map((b) => <tr key={b.code}><td>{b.code} · {b.name_en}</td><td className="num">{b.n}</td></tr>)}</tbody></table>
-          <h3>Overtime this month (approved hours)</h3>
-          {x.overtime.length ? <table><tbody>{x.overtime.map((o) => <tr key={o.code}><td>{o.code}</td><td className="num">{Number(o.hours).toFixed(2)} h</td></tr>)}</tbody></table> : <p className="muted small">None yet.</p>}
+          {x.overtime.length > 0 && <><h3>Overtime this month (approved hours)</h3>
+          <table><tbody>{x.overtime.map((o) => <tr key={o.code}><td>{o.code}</td><td className="num">{Number(o.hours).toFixed(2)} h</td></tr>)}</tbody></table></>}
         </div>
         <div className="card"><h2>By nationality</h2><table><tbody>{x.byNationality.map((n) => <tr key={n.name}><td>{n.name}</td><td className="num">{n.n}</td></tr>)}</tbody></table></div>
         <div className="card"><h2>Joiners and leavers this year</h2>

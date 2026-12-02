@@ -1,3 +1,4 @@
+import { Popup } from "@/components/Popup";
 import { requireCtx } from "@/lib/session";
 import { listDevices } from "@/lib/services/punch-devices";
 import { hrLookups } from "@/lib/services/hr";
@@ -17,7 +18,19 @@ export default async function Machines({ searchParams }: { searchParams: Promise
   const on = list.filter((d) => d.active && d.online).length, act = list.filter((d) => d.active).length;
   return (
     <>
-      <PageHead title="Punching machines" sub="Each machine sends its punches here by itself. A machine that has sent nothing for 30 minutes shows as offline." />
+      <PageHead title="Punching machines" sub="Each machine sends its punches here by itself. A machine that has sent nothing for 30 minutes shows as offline.">
+        {mine.length > 0 && <Popup id="add-machine" wide title="Add a machine" label="Add a machine" className="btn sm">
+          <form action={addDeviceAction}>
+            <div className="row">
+              <div className="field"><label htmlFor="mb">Branch</label><select id="mb" name="branch_id" required defaultValue={ctx.currentBranchId ?? ""}>{mine.map((b) => <option key={b.id} value={b.id}>{b.code} · {b.name_en}</option>)}</select></div>
+              <div className="field"><label htmlFor="mc">Machine code</label><input id="mc" name="code" required placeholder="YAS-ZK2" pattern="[A-Za-z0-9-]{2,20}" /></div>
+              <div className="field"><label htmlFor="mn">Name</label><input id="mn" name="name" required placeholder="Workshop back door" /></div>
+              <div className="field"><label htmlFor="mm">Model</label><input id="mm" name="model" placeholder="ZKTeco K40" /></div>
+            </div>
+            <button className="btn sm">Add machine</button>
+          </form>
+        </Popup>}
+      </PageHead>
       <HrTabs group="hr" at="/hr/machines" />
       <Flash sp={sp} />
       <div className="grid4" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(170px,1fr))" }}>
@@ -37,16 +50,6 @@ export default async function Machines({ searchParams }: { searchParams: Promise
         {!list.length && <p className="muted small">No machines yet.</p>}
       </div>
       <div className="grid2">
-        {mine.length > 0 && <div className="card"><h2>Add a machine</h2>
-          <form action={addDeviceAction}>
-            <div className="row">
-              <div className="field"><label htmlFor="mb">Branch</label><select id="mb" name="branch_id" required defaultValue={ctx.currentBranchId ?? ""}>{mine.map((b) => <option key={b.id} value={b.id}>{b.code} · {b.name_en}</option>)}</select></div>
-              <div className="field"><label htmlFor="mc">Machine code</label><input id="mc" name="code" required placeholder="YAS-ZK2" pattern="[A-Za-z0-9-]{2,20}" /></div>
-              <div className="field"><label htmlFor="mn">Name</label><input id="mn" name="name" required placeholder="Workshop back door" /></div>
-              <div className="field"><label htmlFor="mm">Model</label><input id="mm" name="model" placeholder="ZKTeco K40" /></div>
-            </div>
-            <button className="btn sm">Add machine</button>
-          </form></div>}
         <div className="card"><h2>How a machine sends punches</h2>
           <p className="small">Press <b>Make key</b> and type the key into the machine&apos;s cloud or push settings (or the small sync program on the branch PC). The machine then sends every punch to:</p>
           <p className="small"><code>POST /api/punch</code> with the header <code>Authorization: Bearer &lt;key&gt;</code></p>

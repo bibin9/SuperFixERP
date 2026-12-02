@@ -1,3 +1,4 @@
+import { Popup } from "@/components/Popup";
 import { requireCtx } from "@/lib/session";
 import { listUsers, listBranches, listRoles } from "@/lib/services/admin";
 import { createUserAction, userAccessAction, userPinAction, disableUserAction, resetPasswordAction } from "@/app/actions";
@@ -29,10 +30,9 @@ export default async function Users({ searchParams }: { searchParams: Promise<Re
   );
   return (
     <>
-      <PageHead title="Users and access" sub="Four roles: Admin, Branch user, Technician, Procurement (head office). Admin and Procurement cover every branch. Everyone added in HR gets a login here automatically: just set a password or a PIN." />
-      <Flash sp={sp} />
-      <div className="card"><h2>New user</h2>
-        <form action={createUserAction}>
+      <PageHead title="Users and access" sub="Four roles: Admin, Branch user, Technician, Procurement (head office). Admin and Procurement cover every branch. Everyone added in HR gets a login here automatically: just set a password or a PIN.">
+        <Popup id="new-user" wide title="New user" label="+ New user" className="btn sm">
+          <form action={createUserAction}>
           <div className="row">
             <div className="field"><label>Name</label><input name="full_name" required /></div>
             <div className="field"><label>Login</label><input name="username" required autoComplete="off" /></div>
@@ -43,7 +43,9 @@ export default async function Users({ searchParams }: { searchParams: Promise<Re
           <button className="btn">Create user</button>
         </form>
         <ul className="small muted" style={{ marginTop: 8 }}>{roles.map((r) => <li key={r.id}><b>{r.name}</b>: {ROLE_HELP[r.code] ?? ""}</li>)}</ul>
-      </div>
+        </Popup>
+      </PageHead>
+      <Flash sp={sp} />
       <div className="card">
         <div className="row"><h2>Users</h2><span className="shrink small">{showOff ? <Link href="/admin/users">Hide switched-off users</Link> : <Link href="/admin/users?off=1">Show switched-off users</Link>}</span></div>
         <table>
