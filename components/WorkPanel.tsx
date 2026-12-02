@@ -220,7 +220,8 @@ export function QuotationPanel(p: {
             {p.canSeePrices && <div className="right">Taxable <Money v={q.taxable_total} /> · VAT <Money v={q.vat_total} /> · <b>Total AED <Money v={q.grand_total} /></b> · approved <Money v={q.approved_total} /></div>}
           </div>
           {q.internal_approval_reason && <div className="flash warn" style={{ marginTop: 8 }}>{q.internal_approval_reason}</div>}
-          {p.canSeePrices && (
+          {/* On the job card the work is listed once, in Job lines (UAT, 2 Dec: it showed twice); the quotation shows its totals. */}
+          {p.canSeePrices && !p.isJob && (
             <table style={{ marginTop: 8 }}>
               <thead><tr><th>#</th><th>Line</th><th className="num">Qty</th><th className="num">Amount</th><th className="num">Discount</th><th className="num">Taxable</th><th className="num">VAT</th><th className="num">Total</th><th>Customer</th></tr></thead>
               <tbody>{p.quotationLines.map((l) => (

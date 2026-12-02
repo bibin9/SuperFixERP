@@ -222,6 +222,17 @@ async function applyDecisions(c: PoolClient, actorId: string | null, qid: string
             AND NOT EXISTS (SELECT 1 FROM job_assignment a WHERE a.job_line_id = l.id)
             AND EXISTS (SELECT 1 FROM user_branch_role ubr JOIN role r ON r.id = ubr.role_id WHERE ubr.user_id = x.reported_by AND ubr.branch_id = l.branch_id AND r.code = 'technician')`,
         [l.job_line_id]);
+      // Otherwise (UAT, 2 Dec) it goes to the technician already working on that job: the one on the line the report
+      // was about, else the one given the job's most recent work.
+      await c.query(
+        `UPDATE job_line l SET technician_id = t.tid, version = l.version + 1
+           FROM (SELECT coalesce(
+                   (SELECT rl.technician_id FROM extra_work_report x JOIN job_line rl ON rl.id = x.job_line_id WHERE x.quoted_line_id = $1 AND rl.technician_id IS NOT NULL LIMIT 1),
+                   (SELECT o.technician_id FROM job_line o WHERE o.job_card_id = $2 AND o.id <> $1 AND o.technician_id IS NOT NULL AND NOT o.removed ORDER BY o.line_no DESC LIMIT 1)) tid) t
+          WHERE l.id = $1 AND t.tid IS NOT NULL AND l.technician_id IS NULL AND l.line_type IN ('labour','outside')
+            AND NOT EXISTS (SELECT 1 FROM job_assignment a WHERE a.job_line_id = l.id)
+            AND EXISTS (SELECT 1 FROM user_branch_role ubr JOIN role r ON r.id = ubr.role_id WHERE ubr.user_id = t.tid AND ubr.branch_id = l.branch_id AND r.code = 'technician')`,
+        [l.job_line_id, job.id]);
     }
   }
   const after = lines.map((l) => ({ ...l, decision: l.decision === "pending" ? decisions[l.id] : l.decision }));

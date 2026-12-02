@@ -198,6 +198,25 @@ test("extra work: only the extra item goes to the customer, and once approved it
   assert.ok((await ws.myJobs(ramesh)).some((j) => j.line_id === extraLine && j.extra_work));
 });
 
+test("extra work the advisor adds without a report goes, once approved, to the technician already on the job", async () => {
+  const { priya, e } = await enquiry();
+  await createQuotation(priya, e.id);
+  await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: service });
+  const q = await saveQuotation(priya, e.id, {});
+  const ls = await qLines(q.id);
+  await recordDecisionsByStaff(priya, q.id, { [ls[0].id]: "approved" }, "in_person", null);
+  const job = (await adminQuery("SELECT converted_job_id id FROM enquiry WHERE id = $1", [e.id]))[0];
+  await saveCheckin(priya, job.id, { odometer_in: "140000" });
+  const tech = await id("app_user", "username = $1", ["ramesh"]);
+  await assignTechnician(priya, ls[0].job_line_id, tech);
+  const svc2 = (await adminQuery("SELECT id FROM service WHERE active AND id <> $1 ORDER BY name_en LIMIT 1", [service]))[0].id;
+  const extra = await addJobLine(priya, job.id, parsePick({ pick: `svc:${svc2}` }));
+  const rq = await saveQuotation(priya, e.id, {});
+  const rls = await adminQuery("SELECT id FROM quotation_line WHERE quotation_id = $1 AND decision = 'pending'", [rq.id]);
+  await recordDecisionsByStaff(priya, rq.id, Object.fromEntries(rls.map((x) => [x.id, "approved"])), "phone", "Yes on the phone");
+  assert.equal((await adminQuery("SELECT technician_id FROM job_line WHERE id = $1", [extra.id]))[0].technician_id, tech);
+});
+
 test("a complaint fills in its standard work: the service and parts set up for it, each line for that complaint; the approval makes the job card", async () => {
   const priya = await ctxFor("priya", "YAS");
   const e = await createEnquiry(priya, { follow_up_at: "2026-12-05T10:00", customer_id: cust, vehicle_id: veh, service_asked: "Service", source: "walk_in", complaints: "Oil change due" });

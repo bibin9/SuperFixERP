@@ -837,3 +837,9 @@ dialog .ss-list{z-index:2000}
 /* Save quotation, under the line items (UAT, 2 Dec). */
 .savebar{margin-top:12px;padding:10px 12px;border:1px solid var(--line);border-left:4px solid var(--green,#16a34a);border-radius:10px;background:var(--bg2,#f6f8fb)}
 .ss-input{min-width:170px}
+
+/* UAT, 2 Dec: the Save / next-step button sits at the bottom of the page, before the history. */
+.main:has(> .nextact){display:flex;flex-direction:column}
+.main > *{min-width:0}
+.main > .nextact{order:90}
+.main > details.history,.main > .after-next{order:95}

@@ -91,10 +91,15 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
           action = <Link className="btn green" href={`/quotations/${q.id}${e.status === "approved" ? "#create-job" : ""}`}>{e.status === "approved" ? "Create job card" : `Open quotation ${q.doc_no}`}</Link>;
         }
         return (
+          <>
           <div className="card nextstep">
             <div className="steps" aria-label="Enquiry stages">{STEPS.map(([n], i) => <span key={n} className={e.status === "lost" ? "" : i < stepAt ? "done" : i === stepAt ? "on" : ""}>{i < stepAt && e.status !== "lost" ? "✓ " : ""}{n}</span>)}{e.status === "lost" && <span className="on">Lost</span>}</div>
+            <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2>{hint && <div className="small muted">{hint}</div>}{who && <div className="small"><b>Who does this:</b> {who}</div>}</div>
+          </div>
+          {/* The button for the next step is at the bottom of the page (UAT, 2 Dec). */}
+          <div className="card nextstep nextact">
             <div className="nextrow">
-              <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2>{hint && <div className="small muted">{hint}</div>}{who && <div className="small"><b>Who does this:</b> {who}</div>}</div>
+              <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2></div>
               <div className="shrink">{action}</div>
             </div>
 
@@ -105,6 +110,7 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
                 <ConfirmButton className="btn red" message="Mark this enquiry as lost? Its open quotation is withdrawn.">Mark lost</ConfirmButton></form>
             </Popup></div>}
           </div>
+          </>
         );
       })()}
 

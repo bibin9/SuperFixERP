@@ -87,11 +87,15 @@ export default async function QuotationPage({ params, searchParams }: { params: 
 
       <div className="card nextstep">
         <div className="steps" aria-label="Quotation stages">{STEPS.map((n, i) => <span key={n} className={i < stepAt ? "done" : i === stepAt ? "on" : ""}>{i < stepAt ? "✓ " : ""}{n}</span>)}</div>
+        <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2>{hint && <div className="small muted">{hint}</div>}</div>
+      </div>
+      {/* The button for the next step is at the bottom of the page (UAT, 2 Dec). */}
+      {action && <div className="card nextstep nextact">
         <div className="nextrow">
-          <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2>{hint && <div className="small muted">{hint}</div>}</div>
+          <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2></div>
           <div className="shrink">{action}</div>
         </div>
-      </div>
+      </div>}
 
       <div className="card" id="request">
         <h2>Customer request</h2>
@@ -135,7 +139,7 @@ export default async function QuotationPage({ params, searchParams }: { params: 
         </div>
       )}
 
-      <details className="card fold" open={view.revisions.length > 1}><summary><h2>Revisions <span className="small muted">({view.revisions.length})</span></h2></summary>
+      <details className="card fold after-next" open={view.revisions.length > 1}><summary><h2>Revisions <span className="small muted">({view.revisions.length})</span></h2></summary>
         <table><thead><tr><th>Revision</th><th>Status</th>{canSeePrices && <th className="num">Quoted</th>}{canSeePrices && <th className="num">Approved</th>}<th>Sent</th></tr></thead>
           <tbody>{view.revisions.map((r) => <tr key={r.id}><td>{r.id === id ? <b>{r.doc_no}</b> : <Link href={`/quotations/${r.id}`}>{r.doc_no}</Link>}</td><td><Status s={r.shown} /></td>
             {canSeePrices && <td className="num"><Money v={r.grand_total} /></td>}{canSeePrices && <td className="num"><Money v={r.approved_total} /></td>}<td className="small muted">{dt(r.sent_at) || "—"}</td></tr>)}</tbody></table>
