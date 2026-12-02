@@ -27,7 +27,9 @@ import { D } from "@/lib/money";
 import { withTx } from "@/lib/db";
 import { Popup } from "@/components/Popup";
 import { quickSpec } from "@/lib/services/quick-add";
+import { requestsOf } from "@/lib/services/quote-flow";
 import { technicianGaps, techniciansAt } from "@/lib/services/technicians";
+import { jobSourcing } from "@/lib/services/part-sourcing";
 
 export default async function JobPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
@@ -68,6 +70,12 @@ export default async function JobPage({ params, searchParams }: { params: Promis
       WHERE x.job_card_id = $1 AND x.status = 'open' ORDER BY x.reported_at`, [id])).rows);
   const quick = { items: await quickSpec(ctx, "items"), services: await quickSpec(ctx, "services") };
   const canAssignTech = can(ctx, "workshop", "edit", b) || canEdit;
+  // Parts first, technician second (UAT, 2 Dec): what is out of stock, what is on its way, what the store still has to issue.
+  const sourcing = ["approved", "awaiting_parts", "in_progress", "quality_check"].includes(job.status) ? await jobSourcing(ctx, id) : null;
+  const shortLines = lines.filter((l) => sourcing?.lines[l.id]);
+  const toFind = shortLines.filter((l) => !sourcing!.lines[l.id].status);
+  const onTheWay = shortLines.filter((l) => sourcing!.lines[l.id].status);
+  const toIssueNow = lines.filter((l) => !l.removed && l.approval_status === "approved" && l.item_id && l.item_type !== "service" && !sourcing?.lines[l.id] && D(l.issued_qty).lt(l.qty));
   // Other finished job cards of the same customer at this branch: they can go on one combined invoice.
   const otherJobs = ["ready", "delivered", "invoiced"].includes(job.status) && unbilled > 0 && can(ctx, "invoices", "create", b)
     ? await withTx(ctx, async (c) => Number((await c.query(
@@ -80,13 +88,13 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   return (
     <>
       <PageHead title={`Job card ${job.doc_no}`} sub={`${plate(job)} · ${job.make} ${job.model} ${job.model_year ?? ""} · ${custName(job)} · ${job.mobile} · ${job.branch_name}`}>
-        <Status s={job.status} />{late && <span className="pill red">Late</span>}
+        <Status s={job.status} />{late && <span className="pill red">Late</span>}{!job.checked_in_at && !["cancelled", "closed"].includes(job.status) && <span className="pill amber">Car not checked in</span>}
         <Link className="btn ghost sm" href={`/vehicles/${job.vehicle_id}`}>Vehicle page</Link>
         <Link className="btn ghost sm" href={`/print/job-card/${job.id}`}>Print job card</Link>
       </PageHead>
       <Flash sp={sp} />
       <ManualMessage ctx={ctx} id={sp.msg} back={`${back}?msg=${sp.msg ?? ""}`} />
-      <p className="small muted">Created from enquiry <Link href={`/enquiries/${job.enquiry_id}`}>{job.enquiry_no}</Link> after the customer approved the quotation.</p>
+      <p className="small muted">Created from enquiry <Link href={`/enquiries/${job.enquiry_id}`}>{job.enquiry_no}</Link>{job.source_quote_no ? <> and the approved quotation <Link href={`/quotations/${job.source_quotation_id}`}>{job.source_quote_no}</Link></> : " after the customer approved the quotation"}.</p>
 
       {(() => {
         // One clear next step for the stage the job is at; everything else stays below or under "More".
@@ -108,9 +116,34 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         const go = (href: string, text: string) => <Link className="btn green" href={href}>{text}</Link>;
         if (job.status === "cancelled") { title = "This job was cancelled"; hint = job.cancel_reason ? `Reason: ${job.cancel_reason}` : ""; }
         else if (job.status === "closed") { title = "Job finished"; hint = "Paid and handed over. Nothing left to do."; }
+        else if ((job.status === "approved" || job.status === "awaiting_parts") && !job.checked_in_at) {
+          // The job card can be made before the car arrives (UAT, 2 Dec); work starts only after check-in.
+          title = "Check the car in when it arrives";
+          hint = `The job card waits for the car. When it is here, enter the odometer and save the check-in (damage, photos, signature). Nobody can clock in before that.${toFind.length ? ` Meanwhile, find the parts that are not in stock: ${toFind.map((l) => l.description).join(", ")}.` : ""}`;
+          if (canEdit) primary = <>{<a className="btn green" href="#checkin-form">Check the car in</a>}{toFind.length > 0 && <> <a className="btn ghost" href={`#source-${toFind[0].id}`}>Find the missing parts</a></>}</>;
+          else who = "A branch user checks the car in.";
+        }
+        else if ((job.status === "approved" || job.status === "awaiting_parts") && toFind.length > 0) {
+          // Out of stock here: the popup shows the other branches that have it (transfer request) or raises a purchase order.
+          title = "Get the parts that are not in stock";
+          hint = `Not in stock here: ${toFind.map((l) => `${l.description} (${sourcing!.lines[l.id].short} short)`).join(", ")}. Ask a branch that has it for a transfer, or order it from a supplier. Technicians are assigned once the parts are here.`;
+          if (sourcing!.canTransfer || sourcing!.canOrder) primary = <a className="btn green" href={`#source-${toFind[0].id}`}>Find the part</a>;
+          else who = "A branch user or Procurement orders the part.";
+        }
+        else if ((job.status === "approved" || job.status === "awaiting_parts") && onTheWay.length > 0) {
+          title = "Waiting for parts";
+          hint = `${onTheWay.map((l) => `${l.description}: ${sourcing!.lines[l.id].status}`).join(". ")}. When the part is received it is issued to this job, then technicians are assigned.`;
+          primary = <a className="btn ghost" href={`#source-${onTheWay[0].id}`}>See where the part is</a>;
+        }
+        else if ((job.status === "approved" || job.status === "awaiting_parts") && toIssueNow.length > 0) {
+          title = "Issue the parts";
+          hint = `Issue ${toIssueNow.map((l) => l.description).join(", ")} to this job first. Technicians are assigned once the parts are issued.`;
+          if (canIssue) primary = <a className="btn green" href={`#line-${toIssueNow[0].id}`}>Issue the parts</a>;
+          else who = "Procurement or a branch user with store access issues them.";
+        }
         else if ((job.status === "approved" || job.status === "awaiting_parts") && unassigned > 0) {
           if (canAssignTech) {
-            title = "Assign technicians"; hint = `${unassigned} work line${unassigned > 1 ? "s have" : " has"} no technician yet. Choose who does each job, then start the work.`;
+            title = "Assign technicians"; hint = `The parts are here. ${unassigned} work line${unassigned > 1 ? "s have" : " has"} no technician yet. Choose who does each job, then start the work.`;
             primary = <a className="btn green" href={`#assign-${unassignedIds[0]}`}>Assign technicians</a>;
           } else { title = "Waiting for technicians to be assigned"; hint = `${unassigned} work line${unassigned > 1 ? "s have" : " has"} no technician yet.`; who = "A branch user assigns technicians."; }
         } else if (job.status === "approved" || job.status === "awaiting_parts") {
@@ -126,8 +159,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           // A technician found more work: the advisor adds it so it can be quoted (UAT, 2 Dec: it was not in Next step at all).
           const found = reports.map((r) => `${r.description}${r.reported_name ? ` (${r.reported_name})` : ""}`).join(", ");
           title = "Quote the extra work the technician found";
-          hint = `Found: ${found}. Add it as labour or a part so it goes on a new quotation for the customer, or mark it Not needed under Extra work found.`;
-          if (canEdit) primary = <StepLinks links={[{ href: "#add-labour", text: "Add labour for it" }, { href: "#add-part", text: "Add a part for it", ghost: true }, { href: "#extra", text: "Not needed", ghost: true }]} />;
+          hint = `Found: ${found}. Send it to the customer: pick the work or part and a revised quotation is made. Or mark it Not needed.`;
+          if (canEdit) primary = <StepLinks links={[{ href: `#send-extra-${reports[0].id}`, text: "Send to customer" }, { href: `#no-extra-${reports[0].id}`, text: "Not needed", ghost: true }]} />;
           else who = "The service advisor does this step.";
           at = job.status === "in_progress" ? "Work" : "Quality check";
         } else if (["in_progress", "quality_check"].includes(job.status) && unassigned > 0 && !qstep) {
@@ -145,11 +178,15 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           if (!qstep.links.length && !canEdit) who = "The service advisor does this step.";
           at = job.status === "in_progress" ? "Work" : job.status === "quality_check" ? "Quality check" : "";
         } else if (job.status === "in_progress") {
-          const toIssue = lines.filter((l) => !l.removed && l.approval_status === "approved" && ["part", "consumable"].includes(l.line_type) && D(l.issued_qty).lt(l.qty));
+          const toIssue = lines.filter((l) => !l.removed && l.approval_status === "approved" && ["part", "consumable"].includes(l.line_type) && l.item_type !== "service" && D(l.issued_qty).lt(l.qty));
           const failed = lastQc?.result === "fail" ? (lastQc.items as { label: string; result: string; note?: string }[]).filter((i) => i.result === "failed") : [];
           if (toIssue.length) {
-            title = "Issue the parts"; hint = `The store still has to issue ${toIssue.map((l) => l.description).join(", ")}. Then send the job to quality check.`;
-            if (canIssue) primary = go("#lines", "Issue the parts"); else who = "The store keeper issues them from the Store queue. Ask the store if the technician is waiting.";
+            const short = toIssue.find((l) => sourcing?.lines[l.id] && !sourcing.lines[l.id].status);
+            title = short ? "Get the part that is not in stock" : "Issue the parts";
+            hint = short ? `${short.description} is not in stock here. Ask a branch that has it for a transfer, or order it from a supplier.`
+              : `The store still has to issue ${toIssue.map((l) => l.description).join(", ")}. Then send the job to quality check.`;
+            if (short && (sourcing!.canTransfer || sourcing!.canOrder)) primary = <a className="btn green" href={`#source-${short.id}`}>Find the part</a>;
+            else if (canIssue) primary = <a className="btn green" href={`#line-${(toIssueNow[0] ?? toIssue[0]).id}`}>Issue the parts</a>; else who = "Procurement or a branch user with store access issues them. Ask them if the technician is waiting.";
           } else {
             title = failed.length ? "Fix what failed the quality check" : "Send to quality check";
             hint = failed.length
@@ -274,14 +311,18 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         </div>
       </div>
 
-      <details className="card fold" id="checkin" open={!job.checkin_signature && ["approved", "awaiting_parts"].includes(job.status)}>
-        <summary><h2>Check-in record: damage, photos and signature <span className="small muted">{job.checkin_signature ? `signed by ${job.checkin_signed_name} · ${photos.length} photo${photos.length === 1 ? "" : "s"}` : "not signed yet"}</span></h2></summary>
+      <details className="card fold" id="checkin" open={!job.checked_in_at || (!job.checkin_signature && ["approved", "awaiting_parts"].includes(job.status))}>
+        <summary><h2>Check-in: odometer, damage, photos and signature <span className="small muted">{!job.checked_in_at ? "car not checked in yet" : job.checkin_signature ? `checked in · signed by ${job.checkin_signed_name} · ${photos.length} photo${photos.length === 1 ? "" : "s"}` : `checked in ${dt(job.checked_in_at)} · not signed yet`}</span></h2></summary>
         <div className="checkin-grid">
           <div>
             <h3>Damage on arrival</h3>
             {canEdit && !["closed", "cancelled"].includes(job.status) ? (
-              <form action={checkinAction}>
+              <form action={checkinAction} id="checkin-form">
                 <input type="hidden" name="job_id" value={id} />
+                <div className="row">
+                  <div className="field"><label>Odometer (km){job.checked_in_at ? "" : " *"}</label><input name="odometer_in" inputMode="numeric" defaultValue={job.odometer_in ?? ""} required={!job.odometer_in} /></div>
+                  <div className="field"><label>Fuel (0 to 8)</label><input name="fuel_level" type="number" min={0} max={8} defaultValue={job.fuel_level ?? ""} /></div>
+                </div>
                 <CarDamage initial={job.damage_marks ?? []} />
                 {!job.checkin_signature && <>
                   <h3>Customer&apos;s signature</h3>
@@ -289,7 +330,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                   <div className="field"><label>Signed by</label><input name="signed_name" defaultValue={custName(job)} /></div>
                   <SignaturePad />
                 </>}
-                <button className="btn sm" style={{ marginTop: 10 }}>Save check-in</button>
+                <button className={job.checked_in_at ? "btn sm" : "btn green sm"} style={{ marginTop: 10 }}>{job.checked_in_at ? "Save check-in" : "Check the car in"}</button>
               </form>
             ) : <CarDamage initial={job.damage_marks ?? []} readOnly />}
             {job.checkin_signature && <div className="sigshow"><div className="small muted">Signed by <b>{job.checkin_signed_name}</b> · {dt(job.checkin_signed_at)}</div>
@@ -314,8 +355,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         </div>
       </details>
 
-      <WorkLines quick={quick} owner={{ kind: "job", id }} back={back} lines={lines} m={m} canEdit={canEdit} canSeePrices={canSeePrices} canIssue={canIssue} canWithdraw={can(ctx, "jobs", "cancel", b) && !["closed", "cancelled"].includes(job.status)} billedIds={invoicedLineIds}
-        discountEdit={discountEdit} priceEdit={fieldLevel(ctx, "selling_price", b) === "edit"} open={open} reports={reports} />
+      <WorkLines quick={quick} sourcing={sourcing} owner={{ kind: "job", id }} back={back} lines={lines} m={m} canEdit={canEdit} canSeePrices={canSeePrices} canIssue={canIssue} canWithdraw={can(ctx, "jobs", "cancel", b) && !["closed", "cancelled"].includes(job.status)} billedIds={invoicedLineIds}
+        discountEdit={discountEdit} priceEdit={fieldLevel(ctx, "selling_price", b) === "edit"} open={open} reports={reports} requests={requestsOf(job.enquiry_asked, job.enquiry_complaints ?? job.complaints)} />
       <div id="parts"><WorkshopPanel ctx={ctx} job={job} lines={lines} m={m} back={back} quick={quick} canAddUsers={can(ctx, "admin", "edit")} /></div>
       <QuotationPanel enquiryId={job.enquiry_id} back={back} origin={origin} quotations={quotations} quotationLines={quotationLines} lines={lines}
         canEdit={canEdit && open} canAnswer={canEdit && !["closed", "cancelled"].includes(job.status)} canSeePrices={canSeePrices} discountEdit={discountEdit} open={open} isJob />

@@ -34,7 +34,7 @@ export default async function NewCreditNote({ params, searchParams }: { params: 
           })}</tbody>
         </table>
         <div className="row" style={{ marginTop: 12 }}>
-          <div className="field"><label>Reason</label><select name="reason" required defaultValue=""><option value="" disabled>Choose</option>{reasons.map((r) => <option key={r.code} value={r.code}>{r.name_en}</option>)}</select></div>
+          <div className="field"><label>Reason</label><select name="reason" data-add="list:credit_note_reason" required defaultValue=""><option value="" disabled>Choose</option>{reasons.map((r) => <option key={r.code} value={r.code}>{r.name_en}</option>)}</select></div>
           <div className="field" style={{ flex: 2 }}><label>Note (needed for Other)</label><input name="note" /></div>
         </div>
         <ConfirmButton className="btn" message="Send this credit note for approval?">Create credit note</ConfirmButton>

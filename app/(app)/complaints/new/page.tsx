@@ -28,7 +28,7 @@ export default async function NewComplaint({ searchParams }: { searchParams: Pro
             <input type="hidden" name="$back" value={back} /><input type="hidden" name="customer_id" value={ctxRow.id} />{ctxRow.job_id && <input type="hidden" name="job_card_id" value={ctxRow.job_id} />}
             <div className="field"><label>What is the complaint?</label><textarea name="description" rows={4} required /></div>
             <div className="row">
-              <div className="field"><label>How it came in</label><select name="source" defaultValue="walk_in">{o.sources.filter((s) => s.code !== "feedback").map((s) => <option key={s.code} value={s.code}>{s.name_en}</option>)}</select></div>
+              <div className="field"><label>How it came in</label><select name="source" data-add="list:complaint_source" defaultValue="walk_in">{o.sources.filter((s) => s.code !== "feedback").map((s) => <option key={s.code} value={s.code}>{s.name_en}</option>)}</select></div>
               <div className="field"><label>Who deals with it</label><select name="owner_id" defaultValue={ctx.userId}>{o.owners.map((u) => <option key={u.id} value={u.id}>{u.full_name}</option>)}</select></div>
               <div className="shrink"><button className="btn">Open the complaint</button></div>
             </div>

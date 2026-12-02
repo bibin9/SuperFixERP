@@ -753,3 +753,9 @@ html[data-density=compact] .main{padding-top:14px}
 .stylepreview .pv-side{background:var(--pv-menu);padding:10px;color:#fff;font-size:12px}
 .stylepreview .pv-main{padding:12px;background:var(--bg)}
 input[type=color]{width:56px!important;height:38px;padding:2px;min-width:56px;flex:0 0 56px}
+/* A line in the line table opens its actions in a popup (UAT, 2 Dec: fewer buttons on the job card). */
+.linkbtn{background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;text-align:left;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
+.linkbtn:hover{color:var(--red, #d33)}
+.linetable td input{min-height:34px}
+.linetable tr.newline td{background:var(--soft, #fafafa)}
+.addnew-host{display:inline-flex;align-items:center;margin:4px 0 0 6px;vertical-align:middle}.field>.addnew-host{margin-left:0}

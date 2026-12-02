@@ -57,9 +57,9 @@ export async function quotationPrint(ctx: Ctx, quotationId: string) {
   if (!owner.canSeePrices) throw forbidden();
   return withTx(ctx, async (c) => {
     const q = (await c.query(
-      `SELECT q.*, coalesce(e.customer_id, j.customer_id) customer_id, coalesce(e.vehicle_id, j.vehicle_id) vehicle_id FROM quotation q
+      `SELECT q.*, coalesce(e.customer_id, j.customer_id) customer_id, coalesce(e.vehicle_id, j.vehicle_id) vehicle_id, e.service_asked, e.complaints enquiry_complaints FROM quotation q
          LEFT JOIN enquiry e ON e.id = q.enquiry_id LEFT JOIN job_card j ON j.id = q.job_card_id WHERE q.id = $1`, [quotationId])).rows[0];
-    const lines = (await c.query("SELECT * FROM quotation_line WHERE quotation_id = $1 ORDER BY line_no", [quotationId])).rows;
+    const lines = (await c.query("SELECT ql.*, jl.for_request FROM quotation_line ql LEFT JOIN job_line jl ON jl.id = ql.job_line_id WHERE ql.quotation_id = $1 ORDER BY ql.line_no", [quotationId])).rows;
     const cust = (await c.query("SELECT customer_type, title, first_name, last_name, company_name, name_ar, mobile, trn FROM customer WHERE id = $1", [q.customer_id])).rows[0];
     const veh = q.vehicle_id ? (await c.query("SELECT make, model, model_year, registered_in, plate_code, plate_number, vin FROM vehicle WHERE id = $1", [q.vehicle_id])).rows[0] : null;
     const names = await arabicNamesIn(c, lines.map((l) => l.job_line_id).filter(Boolean), []);

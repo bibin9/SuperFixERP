@@ -22,7 +22,7 @@ const STATUS_COLOR: Record<string, string> = {
   booked: "", quoted: "amber", approved: "green", prepared: "amber", sent_manually: "green", awaiting_parts: "amber", in_progress: "violet",
   quality_check: "violet", ready: "green", delivered: "green", invoiced: "grey", closed: "grey", cancelled: "red",
   sent: "amber", ready_to_send: "", draft: "grey", pending_internal_approval: "amber", partly_approved: "green", declined: "red", expired: "grey", superseded: "grey",
-  open: "amber", converted: "green", lost: "red", pending: "amber", rejected: "red", sent_back: "amber",
+  open: "amber", converted: "green", quotation_created: "violet", job_card_created: "green", lost: "red", pending: "amber", rejected: "red", sent_back: "amber",
   pending_approval: "amber", posted: "green", held: "amber", cleared: "green", bounced: "red", submitted: "amber", signed_off: "green",
   settled: "green", overdue: "red", scheduled: "", on_the_way: "violet", completed: "green", no_show: "red", checked_in: "green", issued: "amber", finished: "green", loaded: "amber", active: "green", disposed: "grey",
   calculated: "amber", wps_created: "violet", paid: "green", left: "grey", present: "green", absent: "red", late: "amber", early_leave: "amber", missing_out: "amber",
@@ -30,7 +30,7 @@ const STATUS_COLOR: Record<string, string> = {
 };
 
 const WORDS: Record<string, string> = {
-  part_for_job: "Part bought for a job", whatsapp: "WhatsApp", whatsapp_reply: "WhatsApp reply", whatsapp_link: "WhatsApp link", walk_in: "Walk-in", in_person: "In person",
+  part_for_job: "Part bought for a job", job_card_created: "Job card created", pending_internal_approval: "Waiting for manager", whatsapp: "WhatsApp", whatsapp_reply: "WhatsApp reply", whatsapp_link: "WhatsApp link", walk_in: "Walk-in", in_person: "In person",
   sms: "SMS", email: "Email", lpo: "LPO", vat: "VAT", trn: "TRN", job_no: "Job number", doc_no: "Document number", max_pct: "Maximum %",
   sent_manually: "Sent manually", wps_created: "WPS file created", missing_out: "No check-out", not_in_yet: "Not in yet", worked_off_day: "Worked on day off", worked_holiday: "Worked on holiday", early_leave: "Left early", rest_day: "Rest day", wps_card: "WPS card", iban: "IBAN", end_of_contract: "End of contract", job_card: "Job card", credit_note: "Credit note", purchase_order: "Purchase order",
   transfer: "Transfer order", stock_transfer: "Transfer order", voucher: "Voucher (before 17 Nov)", voucher_journal: "Journal voucher", voucher_payment: "Payment voucher",
@@ -46,9 +46,20 @@ export const label = (v: string | null | undefined) => {
   return v.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()).replace(/\bwhatsapp\b/gi, "WhatsApp");
 };
 
-export function Status({ s }: { s: string }) {
-  const label = STATUS_LABEL[s] ?? WORDS[s] ?? s.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+export function Status({ s, text }: { s: string; text?: string }) {
+  const label = text ?? STATUS_LABEL[s] ?? WORDS[s] ?? s.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
   return <span className={`pill ${STATUS_COLOR[s] ?? ""}`}>{label}</span>;
+}
+
+/**
+ * Enquiry stages in words (UAT walkthrough, 2 Dec): the enquiry ends at Quotation created; from there the
+ * quotation carries the status (sent, approved, job card created).
+ */
+export const ENQUIRY_LABEL: Record<string, string> = {
+  open: "Open", booked: "Open, booked", quoted: "Quotation created", approved: "Quotation approved", converted: "Job card created", lost: "Closed – Lost",
+};
+export function EnquiryStatus({ s }: { s: string }) {
+  return <Status s={s === "quoted" ? "quotation_created" : s} text={ENQUIRY_LABEL[s]} />;
 }
 
 export const plate = (v: { registered_in?: string; plate_code?: string | null; plate_number?: string }) =>

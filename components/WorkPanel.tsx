@@ -1,6 +1,8 @@
 import { ScanBox } from "@/components/ScanBox";
-import { addLineAction, addBundleAction, removeBundleAction, removeLineAction, saveQuotationAction, sendQuotationAction, staffDecisionAction, issueAction, returnToStoreAction, withdrawLineAction } from "@/app/actions";
+import { addBundleAction, removeBundleAction, removeLineAction, saveQuotationAction, sendQuotationAction, staffDecisionAction, issueAction, returnToStoreAction, withdrawLineAction } from "@/app/actions";
 import { serialAction } from "@/app/actions-ops";
+import { addPickedLineAction, updateLineAction, requestPartFromBranchAction, orderPartAction } from "@/app/actions-quote";
+import type { LineSourcing } from "@/lib/services/part-sourcing";
 import { Link, Money, Status } from "./ui";
 import { D } from "@/lib/money";
 import { Popup } from "./Popup";
@@ -18,17 +20,16 @@ type Masters = { services: Row[]; items: Row[]; technicians: Row[]; bundles?: Ro
 export function WorkLines(p: {
   owner: { kind: "enquiry" | "job"; id: string }; back: string; lines: Row[]; m: Masters; canEdit: boolean; canSeePrices: boolean;
   canIssue?: boolean; canWithdraw?: boolean; billedIds?: string[]; discountEdit: boolean; priceEdit: boolean; open: boolean; quick?: { items?: QuickSpec | null; services?: QuickSpec | null };
-  /** Open "Found extra work" reports on the job: a line added for one closes it as quoted. */
+  /** Open "Found extra work" reports on the job: a bundle added for the only one closes it as quoted. */
   reports?: { id: string; description: string; reported_name?: string }[];
+  /** The customer's request and complaints, offered in the "For customer request" column. */
+  requests?: string[];
+  /** Job card: parts not in stock here, with the other branches that have them and what is under way. */
+  sourcing?: { lines: Record<string, LineSourcing>; limit: number | null; suppliers: { id: string; name_en: string }[]; seeCost: boolean; canTransfer: boolean; canOrder: boolean } | null;
 }) {
   const isJob = p.owner.kind === "job";
-  const forReport = isJob && p.reports?.length ? (
-    <div className="field"><label>For the extra work the technician found</label>
-      <select name="report_id" defaultValue={p.reports[0].id}>
-        {p.reports.map((r) => <option key={r.id} value={r.id}>{r.description}{r.reported_name ? ` (${r.reported_name})` : ""}</option>)}
-        <option value="">Not for a technician&apos;s report</option>
-      </select></div>
-  ) : null;
+  // Technicians are assigned once the approved parts are issued (UAT, 2 Dec).
+  const partsWaiting = isJob && p.lines.some((l) => !l.removed && l.approval_status === "approved" && l.item_id && l.item_type !== "service" && D(l.issued_qty ?? 0).lt(l.qty));
   // Each form gets its own request key, so a double press adds the line (or bundle) only once.
   const hidden = (<><input type="hidden" name="owner_kind" value={p.owner.kind} /><input type="hidden" name="owner_id" value={p.owner.id} /><input type="hidden" name="$back" value={p.back} /></>);
   const key = () => <input type="hidden" name="request_key" value={crypto.randomUUID()} />;
@@ -41,47 +42,92 @@ export function WorkLines(p: {
   return (
     <div className="card" id="lines">
       <h2>{isJob ? "Job lines" : "Work to quote"}</h2>
-      <table>
-        <thead><tr><th>#</th><th>Work or part</th><th className="num">Qty / hrs</th>{p.canSeePrices && <th className="num">Unit price</th>}{p.canSeePrices && <th className="num">Discount</th>}<th>Customer</th><th>Parts</th>{isJob && <th>Technician</th>}<th><span className="vh">Actions</span></th></tr></thead>
-        <tbody>{p.lines.map((l) => (
+      {/* Lines are changed in the table itself (UAT, 2 Dec): a line the customer has not answered can be edited in
+          place, and the empty row at the bottom adds work: pick the work or part first, then qty and price. */}
+      {p.requests && p.requests.length > 0 && <datalist id={`req-${p.owner.id}`}>{p.requests.map((r) => <option key={r} value={r} />)}</datalist>}
+      <div className="tablewrap"><table className="linetable">
+        <thead><tr><th>#</th><th>Work or part</th><th>For customer request</th><th className="num">Qty / hrs</th>{p.canSeePrices && <th className="num">Unit price</th>}{p.canSeePrices && <th className="num">Discount</th>}<th>Customer</th><th>Parts</th>{isJob && <th>Technician</th>}<th><span className="vh">Actions</span></th></tr></thead>
+        <tbody>{p.lines.map((l) => {
+          // Editable in place: not answered by the customer yet, nothing issued, and the page is open for changes.
+          const ed = p.canEdit && p.open && l.approval_status === "pending" && !D(l.issued_qty ?? 0).gt(0);
+          const fid = `ln-${l.id}`;
+          const service = l.item_type === "service";
+          return (
           <tr key={l.id}>
             <td>{l.line_no}</td>
-            <td>{l.description}<div className="small muted">{l.line_type}{l.bundle_group ? ` · from ${bundleName(l.bundle_id)}` : ""}{l.extra_work ? " · extra work found" : ""}{l.standard_hours ? ` · std ${D(l.standard_hours).toFixed(2)} h` : ""}</div>
+            <td>{(() => {
+              // Click the line to see what can be done with it (UAT, 2 Dec: too many buttons on the job card).
+              const canIssueHere = isJob && p.canIssue && !service && !!l.item_id && l.approval_status === "approved" && D(l.issued_qty).lt(l.qty);
+              const canReturn = isJob && p.canIssue && D(l.issued_qty ?? 0).gt(0) && !p.billedIds?.includes(l.id);
+              const canSerial = isJob && (p.canIssue || p.canEdit) && Number(l.warranty_months) > 0 && D(l.issued_qty ?? 0).gt(0) && (l.serial_nos ? l.serial_nos.split(", ").length : 0) < D(l.issued_qty).toNumber();
+              const canWithdraw = isJob && p.canWithdraw && l.approval_status === "approved" && !p.billedIds?.includes(l.id);
+              const canRemove = p.canEdit && p.open && l.approval_status === "pending";
+              const editDesc = ed && l.line_type === "outside";
+              if (!(canIssueHere || canReturn || canSerial || canWithdraw || canRemove || editDesc)) return <span>{l.description}</span>;
+              return (
+                <Popup id={`line-${l.id}`} title={`Line ${l.line_no}: ${l.description}`} label={l.description} className="linkbtn">
+                  <p className="small muted" style={{ marginTop: 0 }}><Status s={l.approval_status} /> {l.line_type === "outside" ? "outside work" : service ? "service item" : l.line_type}{l.technician_name ? ` · ${l.technician_name}` : ""}{l.item_id && !service && isJob ? ` · issued ${D(l.issued_qty).toString()} of ${D(l.qty).toString()}` : ""}</p>
+                  {editDesc && <form action={updateLineAction}><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={`${p.back}#lines`} />
+                    <div className="field"><label>Description</label><input name="description" defaultValue={l.description} required /></div><button className="btn sm">Save description</button></form>}
+                  {p.sourcing?.lines[l.id] && <p className="flash warn small">Not in stock here: {p.sourcing.lines[l.id].short} short. <a href={`#source-${l.id}`}>{p.sourcing.lines[l.id].status ? "See where the part is" : "Find the part in another branch or order it"}</a></p>}
+                  {canIssueHere && <form action={issueAction} className="row" style={{ marginTop: 8, alignItems: "flex-end" }}><input type="hidden" name="job_id" value={p.owner.id} /><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="request_key" value={crypto.randomUUID()} />
+                    <div className="field"><label>Issue from the store (qty)</label><input name="qty" defaultValue={D(l.qty).minus(l.issued_qty).toString()} /></div><button className="btn shrink">Issue</button></form>}
+                  {canReturn && <form action={returnToStoreAction} className="row" style={{ marginTop: 8, alignItems: "flex-end" }}><input type="hidden" name="job_id" value={p.owner.id} /><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={`${p.back}#lines`} /><input type="hidden" name="request_key" value={crypto.randomUUID()} />
+                    <div className="field"><label>Return to the store (qty)</label><input name="qty" defaultValue={D(l.issued_qty).toString()} /></div><button className="btn ghost shrink">Return to store</button></form>}
+                  {canSerial && <form action={serialAction} className="row" style={{ marginTop: 8, alignItems: "flex-end" }}><input type="hidden" name="job_id" value={p.owner.id} /><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={`${p.back}#lines`} />
+                    <div className="field"><label>{l.item_category === "tyres" ? "Tyre serial" : "Battery serial"}</label><input name="serial_no" /></div><button className="btn shrink">Save serial</button></form>}
+                  {canWithdraw && <details style={{ marginTop: 10 }}><summary className="small">Customer withdrew this work</summary>
+                    <form action={withdrawLineAction}><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={`${p.back}#lines`} />
+                      <p className="small muted">The line is not done or billed and is saved as deferred work on the car. Return any issued parts to the store first.</p>
+                      <div className="field"><label>Reason</label><input name="reason" required minLength={3} placeholder="For example: customer will do it later" /></div>
+                      <button className="btn red">Withdraw this line</button></form></details>}
+                  {canRemove && <form action={removeLineAction} style={{ marginTop: 10 }}><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={p.back} /><button className="btn ghost">Remove this line</button></form>}
+                </Popup>
+              );
+            })()}
+              <div className="small muted">{service ? "service item" : l.line_type === "outside" ? "outside work" : l.line_type}{l.bundle_group ? ` · from ${bundleName(l.bundle_id)}` : ""}{l.standard_hours ? ` · std ${D(l.standard_hours).toFixed(2)} h` : ""}</div>
+              {l.extra_work && <span className="pill violet">Extra work{l.approval_status === "pending" ? ": waiting for the customer" : l.approval_status === "approved" ? ": customer approved" : ""}</span>}
               {l.below_margin && <span className="pill red">Needs manager approval: price below allowed level</span>}</td>
-            <td className="num">{D(l.qty).toString()}</td>
-            {p.canSeePrices && <td className="num"><Money v={l.unit_price} /></td>}
-            {p.canSeePrices && <td className="num">{"discount_amount" in l ? <Money v={l.discount_amount} /> : "—"}</td>}
+            <td className="small">{ed ? <input form={fid} name="for_request" defaultValue={l.for_request ?? ""} list={`req-${p.owner.id}`} placeholder="e.g. noise from front" aria-label="For which customer request" style={{ minWidth: 120 }} /> : (l.for_request ?? <span className="muted">—</span>)}</td>
+            <td className="num">{ed ? <input form={fid} name="qty" defaultValue={D(l.qty).toString()} inputMode="decimal" aria-label="Quantity or hours" style={{ width: 70, minWidth: 60 }} /> : D(l.qty).toString()}</td>
+            {p.canSeePrices && <td className="num">{ed && (p.priceEdit || l.line_type === "outside") && "unit_price" in l ? <input form={fid} name="unit_price" defaultValue={D(l.unit_price).toFixed(2)} inputMode="decimal" aria-label="Unit price" style={{ width: 90, minWidth: 70 }} /> : <Money v={l.unit_price} />}</td>}
+            {p.canSeePrices && <td className="num">{ed && p.discountEdit && "discount_amount" in l ? <input form={fid} name="discount_amount" defaultValue={D(l.discount_amount).toFixed(2)} inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /> : "discount_amount" in l ? <Money v={l.discount_amount} /> : "—"}</td>}
             <td><Status s={l.approval_status} /></td>
-            <td className="small">{l.item_id && l.approval_status !== "deferred" ? (isJob ? <>
-              {l.committed_qty !== null && l.committed_qty !== undefined && <div>committed {D(l.committed_qty).toString()}{D(l.back_ordered ?? 0).gt(0) && <span className="pill amber"> back-ordered {D(l.back_ordered).toString()}</span>}</div>}
+            <td className="small">{service ? <span className="muted">service, not from the store</span> : l.item_id && l.approval_status !== "deferred" ? (isJob ? <>
+              {l.committed_qty !== null && l.committed_qty !== undefined && <div>committed {D(l.committed_qty).toString()}{D(l.back_ordered ?? 0).gt(0) && !p.sourcing?.lines[l.id] && <span className="pill amber"> back-ordered {D(l.back_ordered).toString()}</span>}</div>}
+              {p.sourcing?.lines[l.id] && <SourcePopup l={l} s={p.sourcing.lines[l.id]} all={p.sourcing} back={p.back} />}
               <div>issued {D(l.issued_qty).toString()} of {D(l.qty).toString()}</div>
-              {p.canIssue && l.approval_status === "approved" && D(l.issued_qty).lt(l.qty) && (
-                <form action={issueAction} className="row" style={{ marginTop: 4 }}><input type="hidden" name="job_id" value={p.owner.id} /><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="request_key" value={crypto.randomUUID()} />
-                  <input name="qty" defaultValue={D(l.qty).minus(l.issued_qty).toString()} style={{ width: 70, minWidth: 60 }} /><button className="btn sm shrink">Issue</button></form>
-              )}
-              {p.canIssue && D(l.issued_qty).gt(0) && !p.billedIds?.includes(l.id) && (
-                <form action={returnToStoreAction} className="row" style={{ marginTop: 4 }}><input type="hidden" name="job_id" value={p.owner.id} /><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={`${p.back}#lines`} /><input type="hidden" name="request_key" value={crypto.randomUUID()} />
-                  <input name="qty" defaultValue={D(l.issued_qty).toString()} aria-label="Quantity to return" style={{ width: 70, minWidth: 60 }} /><button className="btn ghost sm shrink">Return to store</button></form>
-              )}
-              {l.serial_nos && <div>serial {l.serial_nos}</div>}
-              {(p.canIssue || p.canEdit) && Number(l.warranty_months) > 0 && D(l.issued_qty).gt(0) && (l.serial_nos ? l.serial_nos.split(", ").length : 0) < D(l.issued_qty).toNumber() && (
-                <form action={serialAction} className="row" style={{ marginTop: 4 }}><input type="hidden" name="job_id" value={p.owner.id} /><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={`${p.back}#lines`} />
-                  <input name="serial_no" placeholder={l.item_category === "tyres" ? "Tyre serial" : "Battery serial"} aria-label="Serial number" style={{ width: 130, minWidth: 90 }} /><button className="btn sm shrink">Save serial</button></form>
-              )}</> : <>{D(l.free_here ?? 0).gte(l.qty) ? <span className="pill green">in stock here</span> : <span className="pill amber">short here</span>}<div className="muted">committed when the job card is created</div></>)
+              {l.serial_nos && <div>serial {l.serial_nos}</div>}</> : <>{D(l.free_here ?? 0).gte(l.qty) ? <span className="pill green">in stock here</span> : <span className="pill amber">short here</span>}<div className="muted">committed when the job card is created</div></>)
             : <span className="muted">—</span>}</td>
-            {isJob && <td className="small">{l.technician_name ?? (l.line_type === "labour" && p.open ? <span className="muted">assign below</span> : "")}</td>}
-            <td>{isJob && p.canWithdraw && l.approval_status === "approved" && !p.billedIds?.includes(l.id) && (
-              <Popup id={`withdraw-${l.id}`} title={`Customer withdrew: ${l.description}`} label="Customer withdrew" className="btn ghost sm">
-                <form action={withdrawLineAction}><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={`${p.back}#lines`} />
-                  <p className="small muted">The line is not done or billed and is saved as deferred work on the car. Return any issued parts to the store first.</p>
-                  <div className="field"><label>Reason</label><input name="reason" required minLength={3} placeholder="For example: customer will do it later" /></div>
-                  <button className="btn red">Withdraw this line</button></form>
-              </Popup>)}
-              {p.canEdit && p.open && l.approval_status === "pending" && <form action={removeLineAction}><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={p.back} /><button className="btn ghost sm">Remove</button></form>}</td>
+            {isJob && <td className="small">{l.technician_name ?? (l.line_type === "labour" && p.open && l.approval_status === "approved" ? <span className="muted">{partsWaiting ? "after the parts are issued" : "assign below"}</span> : "")}</td>}
+            <td style={{ whiteSpace: "nowrap" }}>
+              {ed && <form id={fid} action={updateLineAction} style={{ display: "inline" }}><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={`${p.back}#lines`} /><button className="btn sm">Save</button></form>}</td>
           </tr>
-        ))}
-        {!p.lines.length && <tr><td colSpan={9} className="muted">No work added yet.</td></tr>}</tbody>
-      </table>
+          );
+        })}
+        {!p.lines.length && !(p.canEdit && p.open) && <tr><td colSpan={10} className="muted">No work added yet.</td></tr>}
+        {p.canEdit && p.open && (
+          <tr className="newline" id="new-line" data-scan-scope>
+            <td className="muted">+</td>
+            <td><div className="picker"><select form="new-line-form" name="pick" required defaultValue="" aria-label="Work or part">
+                <option value="" disabled>Pick the work or part…</option>
+                <optgroup label="Labour and services">{p.m.services.map((s) => <option key={s.id} value={`svc:${s.id}`}>{s.name_en} · {D(s.standard_hours).toString()} h{p.canSeePrices && s.labour_rate ? ` · AED ${s.labour_rate}` : ""}</option>)}</optgroup>
+                <optgroup label="Parts and service items">{p.m.items.map((i) => <option key={i.id} value={`item:${i.id}`} data-codes={i.codes}>{i.part_no} · {i.description}{i.item_type === "service" ? " (service)" : ""}{p.canSeePrices ? ` · AED ${i.list_price}` : ""}</option>)}</optgroup>
+                <optgroup label="Other"><option value="outside">Outside work (type the description)</option></optgroup>
+              </select>
+              {p.quick?.services && <QuickAdd spec={p.quick.services} target="pick" prefix="svc:" label="+ Service" />}
+              {p.quick?.items && <QuickAdd spec={p.quick.items} target="pick" prefix="item:" label="+ Part" />}</div>
+              <input form="new-line-form" name="description" placeholder="Description (needed for outside work)" aria-label="Description" style={{ marginTop: 4 }} />
+              <ScanBox select="pick" label="Scan a part barcode" /></td>
+            <td><input form="new-line-form" name="for_request" list={`req-${p.owner.id}`} placeholder="Which request it answers" aria-label="For which customer request" style={{ minWidth: 120 }} /></td>
+            <td className="num"><input form="new-line-form" name="qty" placeholder="1 or std h" inputMode="decimal" aria-label="Quantity or hours" style={{ width: 70, minWidth: 60 }} /></td>
+            {p.canSeePrices && <td className="num"><input form="new-line-form" name="unit_price" placeholder={p.priceEdit ? "list price" : "outside only"} inputMode="decimal" aria-label="Unit price" style={{ width: 90, minWidth: 70 }} /></td>}
+            {p.canSeePrices && <td className="num">{p.discountEdit ? <input form="new-line-form" name="discount_amount" placeholder="0.00" inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /> : null}</td>}
+            <td colSpan={isJob ? 3 : 2} className="small muted">{isJob ? "Goes to the customer as extra work on a revised quotation" : "Added to this quotation"}</td>
+            <td><form id="new-line-form" action={addPickedLineAction}>{hidden}{key()}<button className="btn green sm">Add</button></form></td>
+          </tr>
+        )}</tbody>
+      </table></div>
       {p.canEdit && p.open && groups.some((x) => x.removable) && (
         <div className="small" style={{ marginTop: 8, display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
           <span className="muted">Bundles added:</span>
@@ -89,32 +135,6 @@ export function WorkLines(p: {
             <form key={x.g} action={removeBundleAction} className="shrink"><input type="hidden" name="bundle_group" value={x.g} /><input type="hidden" name="$back" value={p.back} />
               <button className="btn ghost sm" title={`Removes the ${x.lines.length} lines of this bundle. To drop only some of them, use Remove on those lines.`}>Remove {x.name} ({x.lines.length} lines)</button></form>
           ))}
-        </div>
-      )}
-      {p.canEdit && p.open && (
-        <div className="popbtns">
-          <Popup id="add-labour" title={isJob ? "Add labour (extra work)" : "Add labour"} label="+ Add labour" className="btn sm">
-            <form action={addLineAction}>{hidden}{key()}<input type="hidden" name="line_type" value="labour" />{forReport}
-              <div className="field"><label>Service or labour</label><div className="picker"><select name="service_id" required>{p.m.services.map((s) => <option key={s.id} value={s.id}>{s.name_en} · {D(s.standard_hours).toString()} h{s.is_quick ? " · quick" : ""}</option>)}</select>
-                {p.quick?.services && <QuickAdd spec={p.quick.services} target="service_id" label="+ New service" />}</div></div>
-              {p.discountEdit && <div className="field"><label>Discount AED (optional)</label><input name="discount_amount" inputMode="decimal" placeholder="0.00" /></div>}
-              <button className="btn green">Add labour</button></form>
-          </Popup>
-          <Popup id="add-part" title={isJob ? "Add a part (extra work)" : "Add a part"} label="+ Add part" className="btn sm">
-            <form action={addLineAction}>{hidden}{key()}<input type="hidden" name="line_type" value="part" />{forReport}
-              <ScanBox />
-              <div className="field"><label>Part</label><div className="picker"><select name="item_id" required>{p.m.items.map((i) => <option key={i.id} value={i.id} data-codes={i.codes}>{i.part_no} · {i.description}{p.canSeePrices ? ` · AED ${i.list_price}` : ""}</option>)}</select>
-                {p.quick?.items && <QuickAdd spec={p.quick.items} target="item_id" label="+ New part" />}</div></div>
-              <div className="row"><div className="field"><label>Qty</label><input name="qty" defaultValue="1" inputMode="decimal" required /></div>{p.discountEdit && <div className="field"><label>Discount AED (optional)</label><input name="discount_amount" inputMode="decimal" placeholder="0.00" /></div>}</div>
-              {p.priceEdit && <div className="field"><label>Override unit price (manager, optional)</label><input name="unit_price" inputMode="decimal" /></div>}
-              <button className="btn green" style={{ marginTop: 6 }}>Add part</button></form>
-          </Popup>
-          <Popup id="add-outside" title={isJob ? "Add outside work (extra work)" : "Add outside work"} label="+ Add outside work" className="btn sm">
-            <form action={addLineAction}>{hidden}{key()}<input type="hidden" name="line_type" value="outside" />{forReport}
-              <div className="field"><label>Description</label><input name="description" required /></div>
-              <div className="row"><div className="field"><label>Price AED</label><input name="unit_price" inputMode="decimal" required /></div>{p.discountEdit && <div className="field"><label>Discount AED (optional)</label><input name="discount_amount" inputMode="decimal" placeholder="0.00" /></div>}</div>
-              <button className="btn green" style={{ marginTop: 6 }}>Add outside work</button></form>
-          </Popup>
         </div>
       )}
       {p.canEdit && p.open && !!p.m.bundles?.length && (
@@ -133,6 +153,48 @@ export function WorkLines(p: {
         </details>
       )}
     </div>
+  );
+}
+
+/** Out of stock on the job card: other branches that have the part (transfer request), or a purchase order. */
+function SourcePopup({ l, s, all, back }: { l: Row; s: LineSourcing; all: NonNullable<Parameters<typeof WorkLines>[0]["sourcing"]>; back: string }) {
+  const ret = `${back}#lines`;
+  const hidden = <><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={ret} /></>;
+  const limit = all.limit ? `AED ${all.limit.toLocaleString("en-US")}` : null;
+  return (
+    <Popup id={`source-${l.id}`} wide title={`Not in stock: ${s.partNo} · ${l.description}`} label={s.status ? "Part on its way" : `Out of stock (${s.short} short): find it`} className={s.status ? "btn ghost sm" : "btn amber sm"}>
+      {s.status ? (
+        <>
+          <p><b>{s.status}.</b></p>
+          {s.sourceId && <p><Link href={s.sourceType === "transfer" ? `/stock/transfers/${s.sourceId}` : `/purchasing/${s.sourceId}`}>Open {s.sourceRef}</Link></p>}
+          <p className="small muted">When the part is received at this branch it is kept for this job. Then issue it from this line, and assign the technician.</p>
+        </>
+      ) : (
+        <>
+          <p className="small muted" style={{ marginTop: 0 }}>This branch needs {s.short} more. Technicians are assigned once the part is here and issued.</p>
+          <h3>1. Another branch</h3>
+          {s.elsewhere.length ? (
+            <table><thead><tr><th>Branch</th><th className="num">Free stock</th><th></th></tr></thead><tbody>
+              {s.elsewhere.map((b) => <tr key={b.branch_id}><td>{b.code} · {b.name}</td><td className="num">{D(b.free).toString()}</td>
+                <td>{all.canTransfer ? <form action={requestPartFromBranchAction}>{hidden}<input type="hidden" name="from_branch_id" value={b.branch_id} /><button className="btn green sm">Request transfer from {b.code}</button></form> : <span className="small muted">A branch user asks for it</span>}</td></tr>)}
+            </tbody></table>
+          ) : <p className="small">No other branch has it free.</p>}
+          <p className="small muted">That branch is notified, picks the part and sends it. It is received here and kept for this job.</p>
+          <h3>2. {s.elsewhere.length ? "Or buy it from a supplier" : "Buy it from a supplier"}</h3>
+          {all.canOrder ? (
+            <form action={orderPartAction}>{hidden}
+              <div className="row">
+                <div className="field"><label>Supplier</label><select name="supplier_id" required defaultValue={s.supplierId ?? ""}><option value="" disabled>Choose the supplier…</option>{all.suppliers.map((x) => <option key={x.id} value={x.id}>{x.name_en}</option>)}</select></div>
+                {all.seeCost && <div className="field"><label>Unit cost AED (excl. VAT)</label><input name="unit_price" inputMode="decimal" defaultValue={s.unitCost ?? ""} /></div>}
+                <div className="field"><label>Expected delivery</label><input type="date" name="delivery_date" /></div>
+              </div>
+              <p className="small muted">{limit ? `An order above ${limit} (incl. VAT) goes to head office (Procurement) for approval first. At or below ${limit} the branch orders it directly.` : "The order follows the purchase approval rules."}</p>
+              <button className="btn green">Raise purchase order for {s.short}</button>
+            </form>
+          ) : <p className="small muted">A branch user or Procurement raises the purchase order.</p>}
+        </>
+      )}
+    </Popup>
   );
 }
 

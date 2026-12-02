@@ -68,7 +68,8 @@ export async function invoiceBasis(c: PoolClient, jobId: string, lineIds?: strin
   // Lines come only from approved job lines (IV-01), priced as on the latest approved quotation line.
   const all = (await c.query(
     `SELECT l.id job_line_id, l.line_no, l.line_type, l.description, l.qty, l.issued_qty, l.item_id, ql.unit_price, ql.line_discount, ql.doc_discount_share,
-            ql.taxable_amount, ql.vat_code, ql.vat_rate, ql.vat_amount, ql.line_total, ql.quotation_id
+            ql.taxable_amount, ql.vat_code, ql.vat_rate, ql.vat_amount, ql.line_total, ql.quotation_id,
+            EXISTS (SELECT 1 FROM item si WHERE si.id = l.item_id AND si.item_type = 'service') service_item
        FROM job_line l
        JOIN LATERAL (SELECT ql.* FROM quotation_line ql JOIN quotation q ON q.id = ql.quotation_id
                       WHERE ql.job_line_id = l.id AND ql.decision = 'approved' ORDER BY q.revision DESC LIMIT 1) ql ON true
@@ -83,7 +84,7 @@ export async function invoiceBasis(c: PoolClient, jobId: string, lineIds?: strin
   const taxable = lines.reduce((s, l) => s.plus(l.taxable_amount), D(0));
   const vat = lines.reduce((s, l) => s.plus(l.vat_amount), D(0));
   const total = taxable.plus(vat);
-  const notIssued = lines.filter((l) => ["part", "consumable"].includes(l.line_type) && D(l.issued_qty).lt(l.qty));
+  const notIssued = lines.filter((l) => ["part", "consumable"].includes(l.line_type) && !l.service_item && D(l.issued_qty).lt(l.qty));
   // IV-01: every part issued to the job must be on an approved line.
   const strayIssue = (await c.query(
     `SELECT DISTINCT i.part_no FROM stock_move m JOIN job_line l ON l.id = m.job_line_id JOIN item i ON i.id = m.item_id

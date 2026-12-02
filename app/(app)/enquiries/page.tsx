@@ -3,10 +3,10 @@ import { offsetOf } from "@/lib/paging";
 import { requireCtx } from "@/lib/session";
 import { listEnquiries, enquiryCounts } from "@/lib/services/enquiries";
 import { can } from "@/lib/access";
-import { Flash, Link, PageHead, Status, custName, dt, Plate } from "@/components/ui";
+import { Flash, Link, Money, PageHead, EnquiryStatus, custName, dt, Plate } from "@/components/ui";
 import { ListToolbar } from "@/components/ListToolbar";
 
-const TABS: [string, string][] = [["", "All"], ["open", "Open"], ["booked", "Booked"], ["quoted", "Quoted"], ["approved", "Approved, job card to create"], ["converted", "Job card created"], ["lost", "Lost"], ["due", "Follow-up due"]];
+const TABS: [string, string][] = [["", "All"], ["open", "Open"], ["booked", "Open, booked"], ["quoted", "Quotation created"], ["approved", "Quotation approved, job card to create"], ["converted", "Job card created"], ["lost", "Closed – Lost"], ["due", "Follow-up due"]];
 
 export default async function Enquiries({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
@@ -24,7 +24,7 @@ export default async function Enquiries({ searchParams }: { searchParams: Promis
         <div className="cardgrid">
           {rows.map((e) => (
             <Link key={e.id} href={e.converted_job_id ? `/jobs/${e.converted_job_id}` : `/enquiries/${e.id}`} className="card lcard">
-              <div className="lc-top"><b>{e.doc_no}</b><Status s={e.status} /></div>
+              <div className="lc-top"><b>{e.doc_no}</b><EnquiryStatus s={e.status} /></div>
               {e.vehicle_id && <div className="lc-car"><Plate v={e} /><span className="muted small">{e.make} {e.model}</span></div>}
               <div className="lc-cust">{e.customer_id ? custName(e) : `${e.contact_name ?? ""} ${e.contact_mobile ?? ""}`}</div>
               <div className="muted small lc-sum">{e.service_asked}</div>
@@ -36,7 +36,7 @@ export default async function Enquiries({ searchParams }: { searchParams: Promis
       ) : (
       <div className="card">
         <table>
-          <thead><tr><th>No.</th><th>Branch</th><th>Customer</th><th>Vehicle</th><th>Service asked</th><th>Follow up</th><th>Status</th><th>Job card</th></tr></thead>
+          <thead><tr><th>No.</th><th>Branch</th><th>Customer</th><th>Vehicle</th><th>Service asked</th><th>Follow up</th><th>Status</th><th>Quotation</th><th className="num">Approved</th><th>Next</th></tr></thead>
           <tbody>{rows.map((e) => (
             <tr key={e.id}>
               <td><Link href={`/enquiries/${e.id}`}>{e.doc_no}</Link></td><td>{e.branch_code}</td>
@@ -44,14 +44,18 @@ export default async function Enquiries({ searchParams }: { searchParams: Promis
               <td className="small">{e.vehicle_id ? <><Plate v={e} /> {e.make} {e.model}</> : <span className="muted">—</span>}</td>
               <td>{e.service_asked}</td>
               <td className={e.overdue ? "" : "muted"} style={e.overdue ? { color: "var(--late)" } : {}}>{dt(e.follow_up_at)}</td>
-              <td><Status s={e.status} /></td>
+              <td><EnquiryStatus s={e.status} /></td>
+              <td className="small">{e.quote_id ? <><Link href={`/quotations/${e.quote_id}`}>{e.quote_no}</Link>{e.quote_revision > 1 ? <div className="muted">revision {e.quote_revision}</div> : null}</> : <span className="muted">—</span>}</td>
+              <td className="num small">{e.quote_id && Number(e.quote_approved ?? 0) > 0 ? <Money v={e.quote_approved} /> : <span className="muted">—</span>}</td>
               <td style={{ whiteSpace: "nowrap" }}>
-                {e.converted_job_id ? <Link href={`/jobs/${e.converted_job_id}`}>{e.job_no}</Link>
-                  : <Link className="btn sm ghost" href={`/enquiries/${e.id}`}>{e.status === "approved" ? "Create job card" : "Open"}</Link>}
+                {e.converted_job_id ? <Link className="btn sm ghost" href={`/jobs/${e.converted_job_id}`}>Open job card {e.job_no}</Link>
+                  : e.status === "approved" && e.quote_id ? <Link className="btn sm green" href={`/quotations/${e.quote_id}#create-job`}>Create job card</Link>
+                  : e.quote_id ? <Link className="btn sm ghost" href={`/quotations/${e.quote_id}`}>Open quotation</Link>
+                  : <Link className="btn sm ghost" href={`/enquiries/${e.id}`}>{["open", "booked"].includes(e.status) ? "Create quotation" : "Open"}</Link>}
               </td>
             </tr>
           ))}
-          {!rows.length && <tr><td colSpan={8} className="muted">No enquiries.</td></tr>}</tbody>
+          {!rows.length && <tr><td colSpan={10} className="muted">No enquiries.</td></tr>}</tbody>
         </table>
       </div>
       )}

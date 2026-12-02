@@ -42,27 +42,36 @@ export default async function TradeOrder({ params, searchParams }: { params: Pro
 
       <div className="card">
         <h2>Parts</h2>
-        <table>
-          <thead><tr><th>#</th><th>Part</th><th className="num">Qty</th>{g.showPrices && <th className="num">Unit price</th>}{g.showPrices && <th className="num">Discount</th>}{g.showPrices && <th className="num">Total incl. VAT</th>}<th className="num">Free here</th><th className="num">Delivered</th><th className="num">Invoiced</th>{quote && g.canEdit && <th><span className="vh">Remove</span></th>}</tr></thead>
-          <tbody>{lines.map((l) => (
-            <tr key={l.id}><td>{l.line_no}</td><td>{l.description}</td><td className="num">{D(l.qty).toString()}</td>
-              {g.showPrices && <td className="num"><Money v={l.unit_price} /></td>}{g.showPrices && <td className="num">{Number(l.discount_amount) ? <Money v={l.discount_amount} /> : ""}</td>}{g.showPrices && <td className="num"><Money v={l.line_total} /></td>}
+        {/* Lines are changed in the table itself (UAT, 2 Dec): edit qty, price or discount in place; add a part in the empty row. */}
+        <div className="tablewrap"><table className="linetable">
+          <thead><tr><th>#</th><th>Part</th><th className="num">Qty</th>{g.showPrices && <th className="num">Unit price</th>}{g.showPrices && <th className="num">Discount</th>}{g.showPrices && <th className="num">Total incl. VAT</th>}<th className="num">Free here</th><th className="num">Delivered</th><th className="num">Invoiced</th>{quote && g.canEdit && <th><span className="vh">Actions</span></th>}</tr></thead>
+          <tbody>{lines.map((l) => {
+            const ed = quote && g.canEdit && g.showPrices;
+            const fid = `tl-${l.id}`;
+            return (
+            <tr key={l.id}><td>{l.line_no}</td><td>{l.description}</td>
+              <td className="num">{ed ? <input form={fid} name="qty" defaultValue={D(l.qty).toString()} inputMode="decimal" aria-label="Quantity" style={{ width: 80, minWidth: 60 }} /> : D(l.qty).toString()}</td>
+              {g.showPrices && <td className="num">{ed ? <input form={fid} name="price" placeholder={D(l.unit_price).toFixed(2)} inputMode="decimal" aria-label="Unit price (blank keeps the price list)" title="Blank keeps the price list" style={{ width: 100, minWidth: 70 }} /> : <Money v={l.unit_price} />}</td>}
+              {g.showPrices && <td className="num">{ed ? <input form={fid} name="discount" defaultValue={Number(l.discount_amount) ? D(l.discount_amount).toFixed(2) : ""} placeholder="0.00" inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /> : Number(l.discount_amount) ? <Money v={l.discount_amount} /> : ""}</td>}
+              {g.showPrices && <td className="num"><Money v={l.line_total} /></td>}
               <td className="num">{D(l.free).lt(D(l.qty).minus(l.delivered_qty)) ? <span className="pill amber">{D(l.free).toString()}</span> : D(l.free).toString()}</td>
               <td className="num">{D(l.delivered_qty).toString()}</td><td className="num">{D(l.invoiced_qty).toString()}</td>
-              {quote && g.canEdit && <td><form action={tradeStepAction}>{hidden}<input type="hidden" name="line_id" value={l.id} /><button className="btn ghost sm" name="step" value="remove">Remove</button></form></td>}</tr>
-          ))}
-          {!lines.length && <tr><td colSpan={10} className="muted">No parts yet.</td></tr>}</tbody>
-        </table>
-        {quote && g.canEdit && (
-          <form action={tradeStepAction} className="row" data-scan-scope style={{ marginTop: 12, alignItems: "flex-end" }}>{hidden}
-            <ScanBox />
-            <div className="field" style={{ minWidth: 260 }}><label htmlFor="item_id">Part</label><select id="item_id" name="item_id" required>{g.items.map((i) => <option key={i.id} value={i.id} data-codes={i.codes}>{i.part_no} · {i.description}</option>)}</select></div>
-            <div className="field" style={{ maxWidth: 110 }}><label htmlFor="qty">Qty</label><input id="qty" name="qty" defaultValue="1" inputMode="decimal" required /></div>
-            <div className="field" style={{ maxWidth: 150 }}><label htmlFor="price">Unit price (blank = price list)</label><input id="price" name="price" inputMode="decimal" /></div>
-            <div className="field" style={{ maxWidth: 130 }}><label htmlFor="discount">Discount AED</label><input id="discount" name="discount" inputMode="decimal" placeholder="0.00" /></div>
-            <div className="shrink"><button className="btn" name="step" value="add">Add part</button></div>
-          </form>
-        )}
+              {quote && g.canEdit && <td style={{ whiteSpace: "nowrap" }}><form id={fid} action={tradeStepAction} style={{ display: "inline" }}>{hidden}<input type="hidden" name="line_id" value={l.id} />{ed && <button className="btn sm" name="step" value="update">Save</button>} <button className="btn ghost sm" name="step" value="remove" formNoValidate>Remove</button></form></td>}</tr>
+            );
+          })}
+          {!lines.length && !(quote && g.canEdit) && <tr><td colSpan={10} className="muted">No parts yet.</td></tr>}
+          {quote && g.canEdit && (
+            <tr className="newline" data-scan-scope>
+              <td className="muted">+</td>
+              <td><select form="trade-new-line" id="item_id" name="item_id" required defaultValue="" aria-label="Part" style={{ minWidth: 220 }}><option value="" disabled>Pick the part…</option>{g.items.map((i) => <option key={i.id} value={i.id} data-codes={i.codes}>{i.part_no} · {i.description}</option>)}</select><ScanBox label="Scan a part barcode" /></td>
+              <td className="num"><input form="trade-new-line" name="qty" defaultValue="1" inputMode="decimal" required aria-label="Quantity" style={{ width: 80, minWidth: 60 }} /></td>
+              {g.showPrices && <td className="num"><input form="trade-new-line" name="price" placeholder="price list" inputMode="decimal" aria-label="Unit price (blank = price list)" style={{ width: 100, minWidth: 70 }} /></td>}
+              {g.showPrices && <td className="num"><input form="trade-new-line" name="discount" placeholder="0.00" inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /></td>}
+              {g.showPrices && <td />}<td /><td /><td />
+              <td><form id="trade-new-line" action={tradeStepAction}>{hidden}<button className="btn green sm" name="step" value="add">Add</button></form></td>
+            </tr>
+          )}</tbody>
+        </table></div>
         {quote && g.canEdit && (
           <div className="row" style={{ marginTop: 14 }}>
             <form action={tradeStepAction} className="row shrink">{hidden}

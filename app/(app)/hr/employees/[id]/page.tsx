@@ -67,7 +67,7 @@ export default async function EmployeePage({ params, searchParams }: { params: P
                   <div className="row">{k.fields.map((f) => (
                     <div className="field" key={f.name} style={f.type === "textarea" ? { flexBasis: "100%" } : {}}><label>{f.label}{f.required ? "" : " (optional)"}</label>
                       {f.options ? <select name={f.name} required={f.required} defaultValue=""><option value="">—</option>{f.options.map(([o, l]) => <option key={o} value={o}>{l}</option>)}</select>
-                        : f.lookup ? <select name={f.name} required={f.required} defaultValue=""><option value="">—</option>{lists.filter((l) => l.list === f.lookup).map((l) => <option key={l.code} value={l.code}>{l.name_en}</option>)}</select>
+                        : f.lookup ? <select name={f.name} data-add={`list:${f.lookup}`} required={f.required} defaultValue=""><option value="">—</option>{lists.filter((l) => l.list === f.lookup).map((l) => <option key={l.code} value={l.code}>{l.name_en}</option>)}</select>
                         : f.type === "textarea" ? <textarea name={f.name} required={f.required} />
                         : <input name={f.name} required={f.required} type={f.type === "date" ? "date" : f.type === "month" ? "month" : "text"} inputMode={f.type === "number" ? "decimal" : undefined} />}
                     </div>))}

@@ -1,5 +1,5 @@
 import { requireCtx } from "@/lib/session";
-import { myJobs, minutesText } from "@/lib/services/workshop";
+import { myJobs, minutesText, myExtraReports, EXTRA_STAGE } from "@/lib/services/workshop";
 import { masters } from "@/lib/services/masters";
 import { clockAction } from "@/app/actions-ops";
 import { Flash, PageHead, Link, Plate, label } from "@/components/ui";
@@ -12,7 +12,7 @@ import { AutoRefresh } from "@/components/AutoRefresh";
 export default async function MyJobs({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
   const sp = await searchParams;
-  const jobs = await myJobs(ctx);
+  const [jobs, extra] = await Promise.all([myJobs(ctx), myExtraReports(ctx)]);
   const m = await masters(ctx);
   const reasons = m.lookups.filter((l) => l.list === "pause_reason");
   const askSwitch = sp.switch && sp.err && /Switch to this job/.test(sp.err) ? sp.switch : null;
@@ -29,7 +29,7 @@ export default async function MyJobs({ searchParams }: { searchParams: Promise<R
         <div key={j.line_id} className={`techjob${j.state === "not_started" ? " new" : ""}`}>
           <div className="row"><Plate v={j} />{j.state === "not_started" && <span className="pill blue">New</span>}<span className={`pill ${j.colour}`}>{minutesText(j.minutes)}{j.standard_hours ? ` / ${Number(j.standard_hours)} h` : ""}</span></div>
           <div className="small">{j.make} {j.model} · <Link href={`/jobs/${j.job_id}`}>{j.doc_no}</Link>{j.bay_code ? ` · bay ${j.bay_code}` : ""}</div>
-          <div style={{ marginTop: 4 }}>{j.description}</div>
+          <div style={{ marginTop: 4 }}>{j.description}{j.extra_work && <> <span className="pill violet">Extra work, customer approved</span></>}</div>
           {(j.complaints || j.enquiry_asked) && <div className="small" style={{ whiteSpace: "pre-wrap" }}>{j.enquiry_asked && <><b>Customer asked for:</b> {j.enquiry_asked}. </>}{j.complaints && <><b>Complaints:</b> {j.complaints}</>}</div>}
           <div className="small muted">{j.state === "working" ? "Working" : j.state === "paused" ? `Paused: ${label(j.pauseReason)}` : j.state === "done" ? "Clocked out" : "Not started yet: tap Clock in when you begin"}</div>
           {j.qcFailed.length > 0 && <div className="small" style={{ color: "var(--late)" }}>Quality check failed: {j.qcFailed.map((q: { label: string; note?: string }) => `${q.label}${q.note ? ` (${q.note})` : ""}`).join(", ")}</div>}
@@ -39,13 +39,24 @@ export default async function MyJobs({ searchParams }: { searchParams: Promise<R
           {(j.state === "not_started" || j.state === "done") && <form action={clockAction}><input type="hidden" name="line_id" value={j.line_id} /><input type="hidden" name="kind" value="clock_in" /><input type="hidden" name="$back" value={`/my-jobs?switch=${j.line_id}`} /><button className="btn green big">Clock in</button></form>}
           {j.state === "paused" && <form action={clockAction}><input type="hidden" name="line_id" value={j.line_id} /><input type="hidden" name="kind" value="resume" /><input type="hidden" name="$back" value={`/my-jobs?switch=${j.line_id}`} /><button className="btn green big">Resume</button></form>}
           {j.state === "working" && <form action={clockAction}><input type="hidden" name="line_id" value={j.line_id} /><input type="hidden" name="kind" value="pause" />
-            <select name="reason" required defaultValue="" aria-label="Pause reason" style={{ marginTop: 8, minHeight: 48 }}><option value="" disabled>Pause reason</option>{reasons.map((r) => <option key={r.code} value={r.code}>{r.name_en}</option>)}</select>
+            <select name="reason" data-add="list:pause_reason" required defaultValue="" aria-label="Pause reason" style={{ marginTop: 8, minHeight: 48 }}><option value="" disabled>Pause reason</option>{reasons.map((r) => <option key={r.code} value={r.code}>{r.name_en}</option>)}</select>
             <button className="btn amber big">Pause</button></form>}
           {(j.state === "working" || j.state === "paused") && <form action={clockAction}><input type="hidden" name="line_id" value={j.line_id} /><input type="hidden" name="kind" value="clock_out" /><button className="btn ghost big">Clock out (work finished)</button></form>}
           <ExtraWorkButton id={`extra-${j.line_id}`} jobId={j.job_id} lineId={j.line_id} back="/my-jobs" className="btn ghost big" />
           <Link className="btn ghost big" href={`/jobs/${j.job_id}#parts`} style={{ textAlign: "center", lineHeight: "54px", padding: 0 }}>Need part</Link>
         </div>
       ))}
+      {extra.length > 0 && (
+        <div className="card" style={{ marginTop: 16 }}>
+          <h2>Extra work you reported</h2>
+          <p className="small muted">When the customer approves it, it is added to your jobs above by itself. Carry on with the approved work meanwhile.</p>
+          {extra.map((x) => { const [t, tone] = EXTRA_STAGE[x.stage] ?? [x.stage, ""]; return (
+            <div key={x.id} className="small" style={{ padding: "6px 0", borderBottom: "1px solid var(--line, #eee)" }}>
+              <b>{x.description}</b> · <Link href={`/jobs/${x.job_id}`}>{x.doc_no}</Link> <span className={`pill ${tone}`}>{t}</span>
+              {x.stage === "not_needed" && x.handled_note && <div className="muted">{x.handled_note}</div>}
+            </div>); })}
+        </div>
+      )}
       {!ctx.pinOnly && (
         <details className="card" style={{ marginTop: 16 }}>
           <summary><b>Set my tablet PIN</b> <span className="muted small">for the shared bay tablet</span></summary>

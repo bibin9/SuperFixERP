@@ -20,7 +20,7 @@ export default async function Branches({ searchParams }: { searchParams: Promise
           <div className="field"><label>Name</label><input name="name_en" required /></div>
           <div className="field"><label>Name (Arabic)</label><input name="name_ar" dir="rtl" /></div>
           <div className="field"><label>Type</label><select name="branch_type"><option value="workshop">Workshop</option><option value="head_office">Head office</option><option value="warehouse">Warehouse</option></select></div>
-          <div className="field"><label>Emirate</label><select name="emirate">{EMIRATES.map((e) => <option key={e}>{e}</option>)}</select></div>
+          <div className="field"><label>Emirate</label><select name="emirate" data-add="off">{EMIRATES.map((e) => <option key={e}>{e}</option>)}</select></div>
           <div className="field"><label>WhatsApp number</label><input name="whatsapp_number" /></div>
           <div className="shrink"><button className="btn">Add</button></div>
         </form>

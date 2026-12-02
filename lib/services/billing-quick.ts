@@ -88,7 +88,7 @@ async function approvedRevisionIn(c: PoolClient, ctx: Ctx, enquiryId: string, br
 /** Parts on the given lines leave the store as part of the sale, up to the line quantity. */
 async function issueForSale(c: PoolClient, ctx: Ctx, lineIds: string[]) {
   if (!lineIds.length) return;
-  const rows = (await c.query("SELECT id, qty, issued_qty FROM job_line WHERE id = ANY($1) AND item_id IS NOT NULL AND line_type IN ('part','consumable') AND NOT removed", [lineIds])).rows;
+  const rows = (await c.query("SELECT id, qty, issued_qty FROM job_line l WHERE id = ANY($1) AND item_id IS NOT NULL AND line_type IN ('part','consumable') AND NOT removed AND NOT EXISTS (SELECT 1 FROM item si WHERE si.id = l.item_id AND si.item_type = 'service')", [lineIds])).rows;
   for (const l of rows) {
     const need = D(l.qty).minus(l.issued_qty);
     if (need.gt(0)) await issueToLineIn(c, ctx, l.id, need, true);

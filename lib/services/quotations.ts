@@ -86,19 +86,30 @@ export async function saveQuotation(ctx: Ctx, enquiryId: string, f: { doc_discou
     if (maxPct.gt(limit)) reasons.push(`Discount ${maxPct.toFixed(2)}% is above your limit of ${limit.toFixed(2)}%`);
     if (below.length) reasons.push("Needs manager approval: price below allowed level");
 
-    await c.query("UPDATE quotation SET status = 'superseded', updated_at = now(), version = version + 1 WHERE enquiry_id = $1 AND status = ANY($2)", [enquiryId, OPEN]);
+    // "Create quotation" on the enquiry makes an empty draft first (UAT, 2 Dec). The first save fills that
+    // draft in, keeping its number; every later save is a new revision as before.
+    const empty = (await c.query(
+      `SELECT q.* FROM quotation q WHERE q.enquiry_id = $1 AND q.status = 'draft' AND q.sent_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM quotation_line ql WHERE ql.quotation_id = q.id) ORDER BY q.revision DESC LIMIT 1 FOR UPDATE`, [enquiryId])).rows[0];
+    await c.query("UPDATE quotation SET status = 'superseded', updated_at = now(), version = version + 1 WHERE enquiry_id = $1 AND status = ANY($2) AND id IS DISTINCT FROM $3", [enquiryId, OPEN, empty?.id ?? null]);
     await c.query("UPDATE approval_request SET status = 'recalled', decided_at = now() WHERE doc_type = 'discount' AND status = 'pending' AND doc_id IN (SELECT id FROM quotation WHERE enquiry_id = $1)", [enquiryId]);
-    const rev = (await c.query("SELECT coalesce(max(revision),0)+1 r FROM quotation WHERE enquiry_id = $1", [enquiryId])).rows[0].r;
+    const rev = empty ? empty.revision : (await c.query("SELECT coalesce(max(revision),0)+1 r FROM quotation WHERE enquiry_id = $1", [enquiryId])).rows[0].r;
     const validDays = optInt(f.valid_days, "Validity days", 1, 90) ?? Number(await getSetting(c, "quotation.validity_days", job.branch_id, 7));
     const validUntil = addDaysLocal(validDays);
-    const docNo = quoteNo(enq.doc_no, rev);
+    const docNo = empty ? empty.doc_no : quoteNo(enq.doc_no, rev);
     const approvedTotal = kept.reduce((s, x) => s.plus(x.total), D(0));
-    const q = await c.query(
-      `INSERT INTO quotation (branch_id, enquiry_id, job_card_id, revision, doc_no, status, valid_until, doc_discount_amount, gross_amount, discount_total, taxable_total, vat_total, grand_total,
-                              approved_total, needs_internal_approval, internal_approval_reason, terms, created_by, updated_by)
-       VALUES ($1,$17,$2,$3,$4,'draft',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$16) RETURNING id`,
-      [job.branch_id, jobId, rev, docNo, validUntil, docDiscount.toFixed(2), calc.gross.toFixed(2), calc.discount.toFixed(2),
-        calc.taxable.toFixed(2), calc.vat.toFixed(2), calc.total.toFixed(2), approvedTotal.toFixed(2), reasons.length > 0, reasons.join("; ") || null, str(f.terms) || null, ctx.userId, enquiryId]);
+    const vals = [job.branch_id, jobId, rev, docNo, validUntil, docDiscount.toFixed(2), calc.gross.toFixed(2), calc.discount.toFixed(2),
+      calc.taxable.toFixed(2), calc.vat.toFixed(2), calc.total.toFixed(2), approvedTotal.toFixed(2), reasons.length > 0, reasons.join("; ") || null, str(f.terms) || null, ctx.userId, enquiryId];
+    const q = empty
+      ? await c.query(
+        `UPDATE quotation SET valid_until = $5, doc_discount_amount = $6, gross_amount = $7, discount_total = $8, taxable_total = $9, vat_total = $10, grand_total = $11,
+                approved_total = $12, needs_internal_approval = $13, internal_approval_reason = $14, terms = $15, updated_by = $16, updated_at = now(), version = version + 1
+          WHERE id = $18 AND branch_id = $1 AND job_card_id IS NOT DISTINCT FROM $2 AND revision = $3 AND doc_no = $4 AND enquiry_id = $17 RETURNING id`, [...vals, empty.id])
+      : await c.query(
+        `INSERT INTO quotation (branch_id, enquiry_id, job_card_id, revision, doc_no, status, valid_until, doc_discount_amount, gross_amount, discount_total, taxable_total, vat_total, grand_total,
+                                approved_total, needs_internal_approval, internal_approval_reason, terms, created_by, updated_by)
+         VALUES ($1,$17,$2,$3,$4,'draft',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$16) RETURNING id`, vals);
+    if (!q.rowCount) throw conflict("The quotation changed while you were saving. Open it again.");
     const qid = q.rows[0].id;
     for (const [i, x] of calc.lines.entries()) {
       const l = lines[i];
@@ -149,7 +160,10 @@ export async function sendQuotation(ctx: Ctx, qid: string) {
     await c.query("UPDATE quotation SET status = 'sent', public_token = $2, sent_at = now(), version = version + 1 WHERE id = $1", [qid, token]);
     await c.query("UPDATE enquiry SET status = 'quoted', updated_at = now(), version = version + 1 WHERE id = $1 AND status IN ('open','booked','approved')", [qt.enquiry_id]);
     await audit(c, ctx, "quotation", qid, "send", { doc_no: qt.doc_no }, qt.branch_id);
-    return { token, enquiryId: qt.enquiry_id as string, jobId: qt.job_card_id as string | null };
+    // Only the lines still waiting for an answer: on a revised quotation for extra work, that is the extra work alone.
+    const pend = (await c.query("SELECT description, line_total FROM quotation_line WHERE quotation_id = $1 AND decision = 'pending' ORDER BY line_no", [qid])).rows;
+    const pendingTotal = pend.reduce((s, l) => s.plus(l.line_total), D(0)).toFixed(2);
+    return { token, enquiryId: qt.enquiry_id as string, jobId: qt.job_card_id as string | null, pendingTotal, pendingItems: pend.map((l) => l.description as string).join(", ") };
   });
 }
 
@@ -200,6 +214,14 @@ async function applyDecisions(c: PoolClient, actorId: string | null, qid: string
       // Extra work on an open job: parts are committed once the customer approves (PC-01).
       const sc = await commitForLine(c, jl);
       if (sc && Number(sc.back_ordered) > 0) backOrdered = true;
+      // Extra work a technician found goes straight to that technician once approved (UAT, 2 Dec), if they are
+      // still a technician at the branch and nobody else was given the line meanwhile.
+      await c.query(
+        `UPDATE job_line l SET technician_id = x.reported_by, version = l.version + 1 FROM extra_work_report x
+          WHERE x.quoted_line_id = l.id AND l.id = $1 AND l.technician_id IS NULL AND l.line_type IN ('labour','outside')
+            AND NOT EXISTS (SELECT 1 FROM job_assignment a WHERE a.job_line_id = l.id)
+            AND EXISTS (SELECT 1 FROM user_branch_role ubr JOIN role r ON r.id = ubr.role_id WHERE ubr.user_id = x.reported_by AND ubr.branch_id = l.branch_id AND r.code = 'technician')`,
+        [l.job_line_id]);
     }
   }
   const after = lines.map((l) => ({ ...l, decision: l.decision === "pending" ? decisions[l.id] : l.decision }));
@@ -245,12 +267,13 @@ export async function getPublicQuotation(token: string) {
   if (!branchId) return null;
   return withBranchSystemTx(branchId, async (c) => {
     const q = (await c.query(
-      `SELECT q.id, q.doc_no, q.status, q.valid_until, q.taxable_total, q.vat_total, q.grand_total, q.approved_total, b.name_en branch_name, b.name_ar branch_name_ar, b.phone branch_phone,
-              v.make, v.model, v.plate_code, v.plate_number, v.registered_in, c.customer_type, c.title, c.first_name, c.last_name, c.company_name, c.name_ar
+      `SELECT q.id, q.doc_no, q.status, q.valid_until, q.job_card_id IS NOT NULL extra, q.taxable_total, q.vat_total, q.grand_total, q.approved_total, b.name_en branch_name, b.name_ar branch_name_ar, b.phone branch_phone,
+              v.make, v.model, v.plate_code, v.plate_number, v.registered_in, c.customer_type, c.title, c.first_name, c.last_name, c.company_name, c.name_ar,
+              e.service_asked, e.complaints
          FROM quotation q JOIN branch b ON b.id = q.branch_id JOIN enquiry e ON e.id = q.enquiry_id JOIN vehicle v ON v.id = e.vehicle_id JOIN customer c ON c.id = e.customer_id
         WHERE q.public_token = $1`, [token])).rows[0];
     if (!q) return null;
-    const lines = (await c.query(`SELECT ql.id, ql.line_no, ql.description, coalesce(i.name_ar, s.name_ar) name_ar, ql.qty, ql.line_total, ql.decision FROM quotation_line ql
+    const lines = (await c.query(`SELECT ql.id, ql.line_no, ql.description, coalesce(i.name_ar, s.name_ar) name_ar, ql.qty, ql.line_total, ql.decision, jl.for_request FROM quotation_line ql
        LEFT JOIN job_line jl ON jl.id = ql.job_line_id LEFT JOIN item i ON i.id = jl.item_id LEFT JOIN service s ON s.id = jl.service_id WHERE ql.quotation_id = $1 ORDER BY ql.line_no`, [q.id])).rows;
     return { q, lines, expired: q.valid_until < today() };
   });

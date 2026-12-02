@@ -85,6 +85,7 @@ export async function poLineAction(fd: FormData) {
   const id = String(fd.get("po_id"));
   await run(`/purchasing/${id}`, async () => {
     if (fd.get("remove")) await pu.removePoLine(ctx, String(fd.get("remove")));
+    else if (fd.get("update")) { await pu.updatePoLine(ctx, String(fd.get("update")), obj(fd)); return `/purchasing/${id}?ok=Line saved`; }
     else await pu.addPoLine(ctx, id, obj(fd));
   });
 }
@@ -276,10 +277,11 @@ export async function tradeStepAction(fd: FormData) {
   const ctx = await requireCtx();
   const id = String(fd.get("id"));
   const step = String(fd.get("step"));
-  const msg: Record<string, string> = { add: "Part added", remove: "Line removed", confirm: "Confirmed: this is now a sales order", cancel: "Cancelled" };
+  const msg: Record<string, string> = { add: "Part added", update: "Line saved", remove: "Line removed", confirm: "Confirmed: this is now a sales order", cancel: "Cancelled" };
   await run(`/billing/trade/${id}`, async () => {
     if (step === "add") await ts.addOrderLine(ctx, id, obj(fd));
     if (step === "remove") await ts.removeOrderLine(ctx, id, String(fd.get("line_id")));
+    if (step === "update") await ts.updateOrderLine(ctx, id, String(fd.get("line_id")), obj(fd));
     if (step === "confirm") await ts.confirmOrder(ctx, id, obj(fd));
     if (step === "cancel") await ts.cancelOrder(ctx, id);
     if (step === "deliver") {

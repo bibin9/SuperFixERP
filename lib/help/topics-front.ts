@@ -122,6 +122,7 @@ export const FRONT: HelpTopic[] = [
     parts: [
       { h: "Before you start", steps: [
         "Every visit follows the same order: **enquiry, then quotation, then the customer's approval, then the job card**. You cannot open a job card without an approved quotation.",
+        "The enquiry ends when you press **Create quotation**. From then on the work is priced, sent and answered on the quotation, and the enquiry shows **Quotation created**.",
       ] },
       { h: "Create the enquiry", steps: [
         "In the menu open **Front office, Enquiries** and press **New enquiry**.",
@@ -130,21 +131,20 @@ export const FRONT: HelpTopic[] = [
         "Choose the **Vehicle**. If the car is not there yet, choose **Not known yet**. You will need it before the job card. If the customer has no vehicle yet, press **Add one**.",
         "Choose the **Source** (walk-in, phone, WhatsApp, referral and so on).",
         "Under **Service asked about**, choose what the customer wants. Write their words in **Customer complaints** (for example \"AC not cold, noise from front left\").",
-        "If the car is here, fill in the check-in: **Odometer (km)**, **Fuel level (0 to 8 eighths)** and **Valuables in the car**.",
+        "If the car is here, fill in **Odometer (km)**, **Fuel level (0 to 8 eighths)** and **Valuables in the car**. If it is not here yet, leave them: the car is checked in on the job card when it arrives.",
         "If you need to call them back, set **Follow up at**.",
         "Press **Save enquiry**. The enquiry gets its number, for example YAS-ENQ-26-00012.",
       ] },
       { h: "On the enquiry page", steps: [
-        "**Customer, vehicle and check-in**: change the details and press **Save**. Choose the **Job type**: Service, Repair, Recovery or Warranty comeback. For a comeback, type the **Original job no.**.",
-        "For a fleet customer that uses LPOs, type the **Customer LPO no. (fleet)**.",
-        "Set the **Promised delivery** date and time you agreed with the customer.",
-        "Make the quotation in the work panel (see [Making a quotation](/help/quotation)).",
+        "**Customer request** shows what the customer asked for and their complaints. It goes with the quotation and the job card.",
+        "**Customer, car and check-in**: change the details and press **Save**.",
+        "Press **Create quotation**. The draft quotation opens, ready for the work (see [Making a quotation](/help/quotation)).",
         "To book a time in the workshop, use the booking box (see [Booking calendar](/help/bookings)).",
         "If the car must be collected, press **Schedule a run** (see [Pickup & recovery](/help/runs)).",
         "If the customer decides not to go ahead, press **Mark lost** and give the reason.",
       ] },
       { h: "Find an enquiry later", steps: [
-        "The [Enquiries](/enquiries) list shows the number, customer, vehicle, service asked, status, follow-up time and the job card once it exists. Press the number to open it.",
+        "The [Enquiries](/enquiries) list shows the number, customer, vehicle, service asked, status, follow-up time, the quotation number and approved amount, and the job card once it exists. Press the number to open it.",
         "The [Home](/) page shows quotations sent and waiting for the customer, and approved ones that still need a job card.",
       ] },
     ],
@@ -188,20 +188,26 @@ export const FRONT: HelpTopic[] = [
   {
     slug: "quotation", group: "Front office", title: "Making a quotation and getting approval",
     summary: "Add labour, parts and outside work, send the approval link, and record the customer's answer.", who: "Service advisor",
-    access: ["customers", "jobs"], open: { label: "Open Enquiries", href: "/enquiries" }, flows: ["customer-visit", "extra-work"],
+    access: ["customers", "jobs"], open: { label: "Open Quotations", href: "/quotations" }, flows: ["customer-visit", "extra-work"],
     parts: [
+      { h: "Find a quotation", steps: [
+        "Open **Front office, Quotations**. Each row shows the quotation number, customer and car, the enquiry, the amount quoted and approved, the status and the **Next** step.",
+        "Search by quotation number, enquiry number, mobile or plate. Press a chip (for example **Ready to send** or **Sent**) to see only those.",
+        "**Ready to send** means saved but not yet sent to the customer. **Sent** means the WhatsApp message went out and you are waiting for the answer.",
+      ] },
       { h: "Add a whole service in one tap (service bundles)", steps: [
-        "Open the enquiry. Under the work lines is **Add a whole service in one tap**.",
+        "Open the quotation. Under the work lines is **Add a whole service in one tap**.",
         "Bundles that fit this car are marked **Fits this car** and shown first.",
         "Each bundle shows its labour, its parts and the price today. Press **Add bundle**.",
         "Every labour line and part is added at once, priced from the master lists. Remove any line the customer does not need with **Remove**.",
       ], tips: ["The administrator sets up bundles under **Administration, Service bundles**."] },
       { h: "Build the quotation", steps: [
-        "Open the enquiry. The work panel is in the middle of the page.",
-        "Press **Add labour** for each job (for example \"60,000 km service\"). Choose the service from the list. The hours and price come from the master list.",
-        "Press **Add part** and choose the part. Change **Qty** if needed. The page shows the free stock.",
-        "Press **Add outside work** for work done by someone else (for example tyre balancing at a supplier). Type the **Description** and **Price AED**.",
-        "To give a discount on a line, type it in **Discount AED**. For the whole quotation, use **Overall discount (AED)**.",
+        "Open the quotation. The **Customer request** is at the top, so you can see what the customer asked for beside the work you propose.",
+        "Add work in the empty row at the bottom of the table. Under **Work or part** pick the labour, the part or **Outside work**. Then fill in **Qty / hrs**, the price and any discount, and press **Add**. Leave qty and price empty to use the master list.",
+        "In **For customer request**, say which request the line answers (for example \"Inspect suspension\" is for \"Shock absorber noise\").",
+        "To change a line the customer has not answered yet, type in its row and press **Save**.",
+        "A car wash or other service set up as a **Service item** never goes to the store: it is not reserved, back-ordered or issued.",
+        "For the whole quotation, use **Overall discount (AED)**.",
         "Leave **Valid for (days)** empty to use the normal number of days.",
         "Press **Save quotation**. It gets a number, for example YAS-Q-26-00012-1.",
       ], tips: [
@@ -223,8 +229,10 @@ export const FRONT: HelpTopic[] = [
         "Lines the customer declines are kept as deferred work and offered again on the next visit.",
       ] },
       { h: "Create the job card", steps: [
-        "Once at least one line is approved, press **Create job card**.",
-        "The job card is made from the approved lines. Parts for those lines are set aside in stock.",
+        "Once at least one line is approved, press **Create job card**. It lists the approved lines and amount for you to confirm.",
+        "Only the approved lines go on the job card. Parts for those lines are set aside in stock. Declined work stays on the quotation and on the car's deferred work.",
+        "The car does not need to be there yet. Check it in on the job card when it arrives.",
+        "Pressing **Create job card** again opens the same job card; a second one is never made.",
         "Continue with [Working with a job card](/help/job-card).",
       ] },
     ],
@@ -411,6 +419,12 @@ export const FRONT: HelpTopic[] = [
         "Open **Workshop, Workshop board**. Each car is a tile showing the job, vehicle, technicians and status.",
         "Colours show time to the promised time: **On time**, **Due soon** and **Late**.",
         "The board refreshes by itself. Press a tile to open the job card.",
+      ] },
+      { h: "Get the parts first", steps: [
+        "Technicians are assigned only once the approved parts are issued to the job.",
+        "A part not in stock shows **Out of stock: find it** on its line. The popup lists the other branches that have it: press **Request transfer** and that branch sends it.",
+        "If no branch has it, raise the **purchase order** from the same popup. Above the head-office limit (AED 2,500, set by the Admin under Settings) it goes to Procurement for approval first.",
+        "When the part arrives it is kept for the job. Issue it from the line, then assign the technician.",
       ] },
       { h: "Assign technicians and a bay", steps: [
         "Open the job card. Under **Technicians**, each approved labour line is listed.",

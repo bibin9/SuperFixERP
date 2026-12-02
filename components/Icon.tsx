@@ -73,7 +73,7 @@ export function Icon({ name, size = 19, className = "nicon" }: { name: string; s
 }
 
 const BY_HREF: [string, string][] = [
-  ["/my-day", "star"], ["/enquiries", "chat"], ["/bookings", "cal"], ["/customers", "users"], ["/jobs", "job"], ["/approvals", "check"], ["/feedback", "star"],
+  ["/my-day", "star"], ["/enquiries", "chat"], ["/quotations", "doc"], ["/bookings", "cal"], ["/customers", "users"], ["/jobs", "job"], ["/approvals", "check"], ["/feedback", "star"],
   ["/workshop/runs", "truck"], ["/workshop/time", "clock"], ["/workshop/tablets", "phone"], ["/workshop/keys", "key"], ["/workshop", "board"], ["/my-jobs", "build"], ["/complaints", "alert"],
   ["/stock/planning", "list"], ["/stock/reorder", "alert"], ["/stock/queue", "part"], ["/stock/transfers", "swap"], ["/stock/adjustments", "sliders"], ["/stock", "box"],
   ["/purchasing/bills", "bill"], ["/purchasing/petty-cash", "wallet"], ["/purchasing/direct", "tag"], ["/purchasing/quotes", "bars"], ["/purchasing", "cart"],

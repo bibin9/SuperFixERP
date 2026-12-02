@@ -81,7 +81,23 @@ async function retotal(c: PoolClient, id: string) {
 
 /** Adds a part to a quotation at the customer's price level, within the user's discount limit. */
 export async function addOrderLine(ctx: Ctx, id: string, f: { item_id?: string; qty?: unknown; price?: unknown; discount?: unknown }) {
+  return withTx(ctx, async (c) => addOrderLineIn(c, ctx, id, f));
+}
+
+/** A change made in the line table: the line is priced again with the same checks as a new one, keeping its number. */
+export async function updateOrderLine(ctx: Ctx, id: string, lineId: string, f: { qty?: unknown; price?: unknown; discount?: unknown }) {
   return withTx(ctx, async (c) => {
+    const o = await lockOrder(c, ctx, id);
+    if (o.status !== "quote") throw invalid("Lines can be changed only while it is a quotation.");
+    const l = (await c.query("SELECT * FROM sales_order_line WHERE id = $1 AND order_id = $2", [lineId, id])).rows[0];
+    if (!l) throw invalid("Line not found.");
+    await c.query("DELETE FROM sales_order_line WHERE id = $1", [lineId]);
+    await addOrderLineIn(c, ctx, id, { item_id: l.item_id, qty: f.qty ?? l.qty, price: f.price, discount: f.discount }, l.line_no);
+  });
+}
+
+async function addOrderLineIn(c: PoolClient, ctx: Ctx, id: string, f: { item_id?: string; qty?: unknown; price?: unknown; discount?: unknown }, lineNo?: number) {
+  {
     const o = await lockOrder(c, ctx, id);
     const b = o.branch_id;
     assertCan(ctx, "invoices", "create", b);
@@ -112,13 +128,13 @@ export async function addOrderLine(ctx: Ctx, id: string, f: { item_id?: string; 
     const unitNet = inclusive ? r2(unit.div(D(1).plus(p.rate))) : unit;
     // With no discount typed, a cent of VAT rounding is not shown as a discount.
     const discountNet = disc.gt(0) || str(f.price) ? Decimal.max(r2(qty.mul(unitNet)).minus(taxable), 0) : D(0);
-    const n = Number((await c.query("SELECT coalesce(max(line_no),0) + 1 n FROM sales_order_line WHERE order_id = $1", [id])).rows[0].n);
+    const n = lineNo ?? Number((await c.query("SELECT coalesce(max(line_no),0) + 1 n FROM sales_order_line WHERE order_id = $1", [id])).rows[0].n);
     await c.query(
       `INSERT INTO sales_order_line (order_id, branch_id, line_no, item_id, description, qty, unit_price, discount_amount, taxable_amount, vat_code, vat_rate, vat_amount, line_total)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
       [id, b, n, f.item_id, `${p.item.part_no} ${p.item.description}`, qty.toFixed(3), unitNet.toFixed(2), discountNet.toFixed(2), taxable.toFixed(2), p.item.vat_code, p.rate.toFixed(4), vat.toFixed(2), taxable.plus(vat).toFixed(2)]);
     await retotal(c, id);
-  });
+  }
 }
 
 export async function removeOrderLine(ctx: Ctx, id: string, lineId: string) {

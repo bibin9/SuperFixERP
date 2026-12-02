@@ -1,4 +1,4 @@
-import { Ctx, can, canAnywhere } from "../access";
+import { Ctx, Screen, can, canAnywhere } from "../access";
 import { withTx } from "../db";
 import { invalid } from "../errors";
 import { createCustomer, createVehicle } from "./customers";
@@ -10,9 +10,10 @@ import { MASTERS, masterModule, saveMaster } from "./master-forms";
  * master screen, with the same checks, and hands back the new record for the picker to select.
  */
 
-export type QuickKind = "customer" | "vehicle" | "items" | "services" | "suppliers";
+/** customer, vehicle, any master key (items, suppliers, bays, tax-codes…) or list:<pick list> (list:delay_reason…). */
+export type QuickKind = string;
 export type QField = {
-  name: string; label: string; type: "text" | "number" | "select" | "date" | "bool";
+  name: string; label: string; type: "text" | "number" | "select" | "date" | "bool" | "time";
   required?: boolean; options?: [string, string][]; def?: string; hint?: string; pattern?: string;
   /** Show only while another field has one of these values. */
   showIf?: [string, string[]];
@@ -29,9 +30,51 @@ export type QuickResult = { ok: true; id: string; label: string } | { ok: false;
 /** Which "+ New" buttons this user may see (the save is checked again by the service). */
 export function canQuickAdd(ctx: Ctx, kind: QuickKind) {
   if (kind === "customer" || kind === "vehicle") return can(ctx, "customers", "create");
-  const d = MASTERS.find((m) => m.key === kind)!;
-  return canAnywhere(ctx, masterModule(d), "create");
+  const d = MASTERS.find((m) => m.key === (kind.startsWith("list:") ? "lists" : kind));
+  if (!d || d.noCreate) return false;
+  const from = addFrom(kind);
+  return canAnywhere(ctx, masterModule(d), "create") || (!!from && canAnywhere(ctx, from, "create"));
 }
+
+/**
+ * Everyday lists can be added to from the dropdown by whoever creates the documents that use them (UAT, 2 Dec):
+ * a part by whoever raises stock documents, a supplier by whoever raises purchase orders, a service or an enquiry
+ * source by whoever makes job cards. Changing or switching off a record stays on the master screen. Lists that set
+ * money rules (tax codes, payment methods, accounts, price lists) stay with the Admin.
+ */
+const ADD_FROM: Record<string, Screen> = {
+  items: "stock", suppliers: "purchasing", services: "jobs", complaints: "jobs", bays: "jobs", titles: "customers", plates: "customers", countries: "customers",
+  "list:enquiry_source": "jobs", "list:lost_reason": "jobs", "list:complaint_source": "customers", "list:delay_reason": "jobs", "list:pause_reason": "workshop",
+  "list:service_category": "jobs", "list:adjustment_reason": "stock", "list:supplier_return_reason": "stock", "list:item_category": "stock", "list:uom": "stock",
+  "list:expense_type": "purchasing", "list:credit_note_reason": "invoices", "list:price_level": "customers", "list:licence_authority": "customers",
+  "list:emirate": "customers", "list:insurance_category": "customers", "list:bay_type": "jobs",
+};
+function addFrom(kind: string): Screen | null {
+  if (MASTERS.find((m) => m.key === kind)?.module) return null; // HR lists are kept by HR, who can add them already
+  return ADD_FROM[kind] ?? null;
+}
+
+/** Every kind of "+ Add new" this user may use, for the dropdowns of the whole app (UAT, 2 Dec). */
+export function quickKinds(ctx: Ctx): string[] {
+  const out = ["customer", "vehicle", ...MASTERS.filter((m) => m.key !== "lists").map((m) => m.key)].filter((k) => canQuickAdd(ctx, k));
+  if (canQuickAdd(ctx, "list:x")) out.push("list:*");
+  else out.push(...Object.keys(ADD_FROM).filter((k) => k.startsWith("list:") && canQuickAdd(ctx, k)));
+  return out;
+}
+
+/** The module that lets this user add to the list from a dropdown, when the master screen itself does not. */
+function viaFrom(ctx: Ctx, kind: string): Screen | undefined {
+  const d = MASTERS.find((m) => m.key === (kind.startsWith("list:") ? "lists" : kind))!;
+  if (canAnywhere(ctx, masterModule(d), "create")) return undefined;
+  const from = addFrom(kind);
+  return from && canAnywhere(ctx, from, "create") ? from : undefined;
+}
+
+const listName = (kind: string) => {
+  const n = kind.slice(5);
+  if (!/^[a-z_]{2,40}$/.test(n)) throw invalid("This list cannot be added to here.");
+  return n;
+};
 
 const MASTER_FIELDS: Record<string, string[]> = {
   items: ["part_no", "description", "brand", "category", "uom", "list_price", "vat_code", "item_type"],
@@ -81,19 +124,28 @@ export async function quickSpec(ctx: Ctx, kind: QuickKind): Promise<QuickSpec | 
         { name: "colour", label: "Colour", type: "text" }, { name: "odometer", label: "Odometer (km)", type: "number" },
       ] };
     }
-    const d = MASTERS.find((m) => m.key === kind)!;
+    if (kind.startsWith("list:")) {
+      const n = listName(kind);
+      const title = (await c.query("SELECT 1 FROM lookup_value WHERE list = $1 LIMIT 1", [n])).rowCount ? n.replace(/_/g, " ") : null;
+      if (!title) throw invalid("This list cannot be added to here.");
+      return { kind, title: `New ${title}`, fields: [
+        { name: "name_en", label: "Name (English)", type: "text", required: true }, { name: "name_ar", label: "Name (Arabic)", type: "text" },
+      ] };
+    }
+    const d = MASTERS.find((m) => m.key === kind);
+    if (!d) throw invalid("This list cannot be added to here.");
     const fields: QField[] = [];
-    for (const name of MASTER_FIELDS[kind]) {
+    for (const name of MASTER_FIELDS[kind] ?? d.fields.map((x) => x.name)) {
       const f = d.fields.find((x) => x.name === name)!;
       let options: [string, string][] | undefined;
       if (f.values) options = f.values;
       else if (f.lookup) options = (await c.query("SELECT code, name_en FROM lookup_value WHERE list = $1 AND active ORDER BY sort, name_en", [f.lookup])).rows.map((r) => [r.code, r.name_en]);
       else if (f.sql) options = (await c.query({ text: f.sql, rowMode: "array" })).rows.map((r) => [String(r[0]), String(r[1])]);
-      const def = MASTER_DEFAULTS[kind][name];
-      fields.push({ name, label: f.label, type: f.type === "select" ? "select" : f.type === "number" ? "number" : f.type === "bool" ? "bool" : "text",
+      const def = MASTER_DEFAULTS[kind]?.[name];
+      fields.push({ name, label: f.label, type: f.type === "select" ? "select" : f.type === "number" ? "number" : f.type === "bool" ? "bool" : f.type === "date" ? "date" : f.type === "time" ? "time" : "text",
         required: f.required, options, hint: f.hint, pattern: f.pattern, def: options && def && !options.some(([v]) => v === def) ? options[0]?.[0] : def });
     }
-    return { kind, title: TITLES[kind], fields };
+    return { kind, title: TITLES[kind] ?? `New: ${d.title.toLowerCase()}`, fields };
   });
 }
 
@@ -113,24 +165,45 @@ export async function quickSave(ctx: Ctx, kind: QuickKind, f: Record<string, str
     }
     return { ok: true, id: r.id!, label: await labelOf(ctx, kind, r.id!) };
   }
-  const allowed = MASTER_FIELDS[kind];
-  if (!allowed) throw invalid("This list cannot be added to here.");
+  if (kind.startsWith("list:")) {
+    // A pick-list value: the code is made from the name, so the user only types the name.
+    const list = listName(kind);
+    const name = (f.name_en ?? "").trim();
+    if (!name) throw invalid("Name is required.", { field: "name_en" });
+    const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 34) || "item";
+    const taken = await withTx(ctx, async (c) => new Set((await c.query("SELECT code FROM lookup_value WHERE list = $1", [list])).rows.map((r) => r.code as string)));
+    if (!taken.size) throw invalid("This list cannot be added to here.");
+    let code = base; for (let i = 2; taken.has(code); i++) code = `${base}_${i}`;
+    await saveMaster(ctx, "lists", { list, code, name_en: name, name_ar: f.name_ar ?? "", sort: "100" }, null, { addFrom: viaFrom(ctx, kind) });
+    return { ok: true, id: code, label: name };
+  }
+  const d = MASTERS.find((m) => m.key === kind);
+  if (!d || d.noCreate) throw invalid("This list cannot be added to here.");
+  const allowed = MASTER_FIELDS[kind] ?? d.fields.map((x) => x.name);
   // Fields not on the short form keep the master's defaults (empty).
   const form = Object.fromEntries(Object.entries(f).filter(([k]) => allowed.includes(k)));
-  const r = await saveMaster(ctx, kind, form);
-  const id = (JSON.parse(r.key) as string[])[0];
+  const r = await saveMaster(ctx, kind, form, null, { addFrom: viaFrom(ctx, kind) });
+  const keys = JSON.parse(r.key) as string[];
+  const id = keys[keys.length - 1];
   return { ok: true, id, label: await labelOf(ctx, kind, id) };
 }
 
 async function labelOf(ctx: Ctx, kind: QuickKind, id: string) {
   return withTx(ctx, async (c) => {
-    const sql: Record<QuickKind, string> = {
+    const known: Record<string, string> = {
       customer: `SELECT CASE WHEN customer_type = 'individual' THEN concat_ws(' ', title, first_name, last_name) ELSE 'M/s. ' || company_name END || ' · ' || mobile FROM customer WHERE id = $1`,
       vehicle: `SELECT concat_ws(' ', registered_in, plate_code, plate_number) || ' · ' || make || ' ' || model FROM vehicle WHERE id = $1`,
       items: `SELECT part_no || ' · ' || description FROM item WHERE id = $1`,
       services: `SELECT name_en || ' · ' || trim_scale(standard_hours)::text || ' h' FROM service WHERE id = $1`,
       suppliers: `SELECT code || ' · ' || name_en FROM supplier WHERE id = $1`,
     };
-    return String((await c.query({ text: sql[kind], values: [id], rowMode: "array" })).rows[0]?.[0] ?? "");
+    let text = known[kind];
+    if (!text) {
+      // Any other master: its name (or description, or code), read by its key. Table and columns come from the registry.
+      const d = MASTERS.find((m) => m.key === kind)!;
+      const col = ["name_en", "name", "description", "label", "code"].find((n) => d.fields.some((x) => x.name === n)) ?? d.pk[0];
+      text = `SELECT "${col}"::text FROM "${d.table}" WHERE "${d.pk[d.pk.length - 1]}"::text = $1`;
+    }
+    return String((await c.query({ text, values: [id], rowMode: "array" })).rows[0]?.[0] ?? id);
   });
 }

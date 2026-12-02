@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { quickAddAction } from "@/app/actions-quick";
@@ -14,8 +14,16 @@ const initial = (fields: QField[]) => Object.fromEntries(fields.map((f) => [f.na
  * service or supplier) with the same checks as its master screen, then adds it to the picker and selects it.
  * Whatever the user already typed on the page stays as it was.
  */
-export function QuickAdd({ spec, target, ownerFrom, owner, label = "+ New", go, className }: {
+export function QuickAdd({ spec, target, ownerFrom, owner, label = "+ New", go, className, prefix = "", selectEl, autoOpen, valueIsLabel }: {
   spec: QuickSpec; target?: string; ownerFrom?: string; owner?: string; label?: string;
+  /** The dropdown to fill, when it is known directly (the "+ Add new" added beside every dropdown). */
+  selectEl?: HTMLSelectElement;
+  /** Open the form as soon as it is shown (the form was loaded by pressing the button). */
+  autoOpen?: number;
+  /** The dropdown's options use their text as the value (some pick lists do). */
+  valueIsLabel?: boolean;
+  /** Added in front of the new id in the picker, for a picker that holds several kinds (svc:, item:). */
+  prefix?: string;
   /** Instead of filling a picker, open this address after saving; {id} is the new record. */
   go?: string; className?: string;
 }) {
@@ -44,6 +52,8 @@ export function QuickAdd({ spec, target, ownerFrom, owner, label = "+ New", go, 
     // A change of ID type trims the ID number to what the new type allows.
     ...Object.fromEntries(spec.fields.filter((x) => x.idOf === name).map((x) => [x.name, cleanIdNumber(v, cur[x.name] ?? "")])) }));
   const [resetKey, setResetKey] = useState(0);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (autoOpen) open(); }, [autoOpen]);
   const shown = (f: QField) => !f.showIf || f.showIf[1].includes(vals[f.showIf[0]] ?? "");
   const opts = (f: QField) => (f.dep ? f.dep.map[vals[f.dep.on]] ?? [] : f.options ?? []);
 
@@ -59,11 +69,12 @@ export function QuickAdd({ spec, target, ownerFrom, owner, label = "+ New", go, 
       if (!r.ok) { setErr(r.err); setDups(r.dups ?? null); setBlocked(!!r.blocked); return; }
       if (go) { close(); router.push(go.replace("{id}", encodeURIComponent(r.id))); return; }
       const near = (btn.current?.closest(".picker") ?? scope()) as ParentNode;
-      const sel = target ? (near.querySelector(`select[name="${target}"]`) ?? scope().querySelector(`select[name="${target}"]`)) as HTMLSelectElement | null : null;
+      const sel = selectEl ?? (target ? (near.querySelector(`select[name="${target}"]`) ?? scope().querySelector(`select[name="${target}"]`)) as HTMLSelectElement | null : null);
       if (sel) {
-        let o = [...sel.options].find((x) => x.value === r.id);
-        if (!o) { o = new Option(r.label, r.id); sel.add(o, sel.options[1] ?? null); }
-        sel.value = r.id;
+        const v = valueIsLabel ? r.label : `${prefix}${r.id}`;
+        let o = [...sel.options].find((x) => x.value === v);
+        if (!o) { o = new Option(r.label, v); sel.add(o, sel.options[1] ?? null); }
+        sel.value = v;
         sel.dispatchEvent(new Event("change", { bubbles: true }));
       }
       setVals(initial(spec.fields)); setDups(null); setErr(null); setResetKey((k) => k + 1);
@@ -95,7 +106,7 @@ export function QuickAdd({ spec, target, ownerFrom, owner, label = "+ New", go, 
                       : f.idOf ? (() => { const t = vals[f.idOf] ?? ""; const r = idRule(t); return (
                         <input id={`qa-${spec.kind}-${f.name}`} name={f.name} required={!!t} disabled={!t && !vals[f.name]} maxLength={r.max} inputMode={r.digits ? "numeric" : undefined}
                           placeholder={t ? r.hint : "Choose the ID type first"} value={vals[f.name] ?? ""} onChange={(e) => set(f.name, cleanIdNumber(t, e.target.value))} />); })()
-                      : <input id={`qa-${spec.kind}-${f.name}`} name={f.name} required={f.required} type={f.type === "date" ? "date" : "text"} inputMode={f.type === "number" ? "decimal" : undefined}
+                      : <input id={`qa-${spec.kind}-${f.name}`} name={f.name} required={f.required} type={f.type === "date" ? "date" : f.type === "time" ? "time" : "text"} inputMode={f.type === "number" ? "decimal" : undefined}
                           pattern={f.pattern} value={vals[f.name] ?? ""} onChange={(e) => set(f.name, e.target.value)} />}
                     {f.hint && <div className="small muted">{f.hint}</div>}
                   </>}

@@ -7,7 +7,8 @@ import { closePool } from "../lib/db";
 import { ctxFor } from "../lib/ctx-helper";
 import { AppError } from "../lib/errors";
 import { addEnquiryLine, changeStatus } from "../lib/services/jobs";
-import { createEnquiry, createJobCard } from "../lib/services/enquiries";
+import { createEnquiry } from "../lib/services/enquiries";
+import { createJobCard } from "./helpers";
 import { saveQuotation, sendQuotation, recordDecisionsByStaff } from "../lib/services/quotations";
 import { inbox, act } from "../lib/services/workflow";
 import { issueToJobLine } from "../lib/services/stock";
@@ -306,6 +307,8 @@ test("store queue: a technician's request for a part already approved on the job
   const j = await jobWith([["CLT-L", "2"]], true);
   const khalid = await ctxFor("khalid", "YAS");
   const ramesh = await ctxFor("ramesh", "YAS");
+  // Work already under way (parts first applies before the start): the technician asks the store for an approved part.
+  await adminQuery("UPDATE job_card SET status = 'in_progress' WHERE id = $1", [j.jobId]);
   await ws.setAssignments(khalid, j.lines[0].id, [ramesh.userId]);
   assert.equal(await ws.requestPart(ramesh, j.jobId, { item_id: items["CLT-L"], qty: "2" }), "open");
   assert.equal(await ws.requestPart(ramesh, j.jobId, { item_id: items["BAT-70AH"], qty: "1", note: "Battery weak" }), "needs_quote");

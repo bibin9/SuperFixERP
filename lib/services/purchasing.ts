@@ -94,13 +94,28 @@ export async function insertPoLine(c: PoolClient, po: { id: string; branch_id: s
   if (disc.gt(gross)) throw invalid("Discount cannot exceed the line amount.");
   const net = gross.minus(disc);
   const vat = r2(net.mul(tax.rate));
-  const n = (await c.query("SELECT coalesce(max(line_no),0)+1 n FROM po_line WHERE po_id = $1", [po.id])).rows[0].n;
+  const n = f._line_no ?? (await c.query("SELECT coalesce(max(line_no),0)+1 n FROM po_line WHERE po_id = $1", [po.id])).rows[0].n;
   const jobLine = optStr(f.job_line_id);
   await c.query(
     `INSERT INTO po_line (po_id, branch_id, line_no, item_id, description, qty, unit_price, discount, vat_code, net_amount, vat_amount, line_total, job_line_id)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
     [po.id, po.branch_id, n, itemId, description, qty.toFixed(3), price.toFixed(4), disc.toFixed(2), vatCode ?? "SR", net.toFixed(2), vat.toFixed(2), net.plus(vat).toFixed(2), jobLine]);
   await recalcPo(c, po.id);
+}
+
+/** A change made in the line table (qty, price, discount, tax): the line is worked out again, keeping its number and job. */
+export async function updatePoLine(ctx: Ctx, lineId: string, f: Record<string, unknown>) {
+  return withTx(ctx, async (c) => {
+    const l = (await c.query("SELECT * FROM po_line WHERE id = $1", [lineId])).rows[0];
+    if (!l) throw notFound("Order line");
+    const po = await lockPoForEdit(c, ctx, l.po_id);
+    if (D(l.received_qty).gt(0)) throw invalid("Goods have been received on this line; it can no longer be changed.");
+    await c.query("DELETE FROM po_line WHERE id = $1", [lineId]);
+    await insertPoLine(c, po, {
+      item_id: l.item_id, description: l.item_id ? null : (optStr(f.description) ?? l.description), job_line_id: l.job_line_id, _line_no: l.line_no,
+      qty: str(f.qty) ? f.qty : l.qty, unit_price: str(f.unit_price) ? f.unit_price : l.unit_price, discount: str(f.discount) ? f.discount : l.discount, vat_code: optStr(f.vat_code) ?? l.vat_code,
+    });
+  });
 }
 
 export async function removePoLine(ctx: Ctx, lineId: string) {
@@ -116,7 +131,11 @@ export async function removePoLine(ctx: Ctx, lineId: string) {
 
 /** PU-02: approval by amount and role through the purchase order workflow. */
 export async function submitPo(ctx: Ctx, poId: string) {
-  return withTx(ctx, async (c) => {
+  return withTx(ctx, async (c) => submitPoIn(c, ctx, poId));
+}
+
+export async function submitPoIn(c: PoolClient, ctx: Ctx, poId: string) {
+  {
     const po = (await c.query("SELECT * FROM purchase_order WHERE id = $1 FOR UPDATE", [poId])).rows[0];
     if (!po) throw notFound("Purchase order");
     assertCan(ctx, "purchasing", "create", po.branch_id);
@@ -129,7 +148,7 @@ export async function submitPo(ctx: Ctx, poId: string) {
       [poId, r.status === "approved" ? "approved" : "pending_approval"]);
     await audit(c, ctx, "purchase_order", poId, "submitted", { total: po.grand_total, result: r.status }, po.branch_id);
     return r.status;
-  });
+  }
 }
 
 registerHandler("purchase_order", {
