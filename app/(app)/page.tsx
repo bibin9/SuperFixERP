@@ -26,13 +26,10 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
     <>
       <PageHead title={`${hello}, ${ctx.fullName.split(" ")[0]}`} sub={front ? `${scope === "all" ? "All branches" : "Your branch"} · ${things} thing${things === 1 ? "" : "s"} need you today. Start from the top.` : `${role?.roleName} · ${scope === "all" ? "all branches" : "current branch"}`}>
         {ctx.allBranches && <Link className="btn ghost sm" href={scope === "all" ? "/?scope=current" : "/?scope=all"}>{scope === "all" ? "Current branch only" : "All branches"}</Link>}
-        {can(ctx, "customers", "create") && <Link className="btn" href="/enquiries/new">New enquiry</Link>}
+        {!front && can(ctx, "customers", "create") && <Link className="btn" href="/enquiries/new">New enquiry</Link>}
       </PageHead>
       {front && <>
-        <form className="bigsearch" action="/search" role="search">
-          <Icon name="search" size={20} className="sicon" />
-          <input type="search" name="q" placeholder="Find a customer or car: plate, mobile, name or job card number" aria-label="Find a customer or car" />
-        </form>
+        {/* The search bar at the top finds customers and cars; "Customer is asking" starts an enquiry (UAT, 2 Dec: no repeats). */}
         {can(ctx, "customers", "create") && (
           <div className="quick">
             <Link href="/enquiries/new" className="card qa"><span className="qi red"><Icon name="chat" /></span><b>Customer is asking</b><span>A call, WhatsApp or walk-in question. Save it so nobody forgets to reply.</span></Link>
@@ -74,18 +71,15 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
         <div className="kpi"><div className="v">{d.enq.open}</div><div className="l">Enquiries to quote ({d.enq.overdue} past follow-up)</div></div>
         <div className="kpi"><div className="v">{canSee(ctx, "selling_price") ? <Money v={d.sales.net} /> : "—"}</div><div className="l">Sales today, AED (net of VAT)</div></div>
       </div>
-      <div className="grid2" style={{ marginTop: 16 }}>
+      {/* The front office sees quotations waiting and late jobs under "Needs you now"; this summary is for everyone else. */}
+      {!front && <div className="grid2" style={{ marginTop: 16 }}>
         <div className="card">
           <h2>Quotations</h2>
           <table><tbody>
             <tr><td><Link href="/enquiries?status=quoted">Sent, waiting for the customer</Link></td><td className="num">{d.enq.quoted}</td></tr>
-            <tr><td><Link href="/enquiries?status=approved">Approved, job card to create</Link></td><td className="num"><b>{d.enq.approved}</b></td></tr>
           </tbody></table>
         </div>
-        <div className="card"><h2>How work starts</h2>
-          <p className="small">Enquiry, then quotation, then the customer&apos;s approval, then the job card. A job card can only be created from an approved quotation.</p>
-        </div>
-      </div>
+      </div>}
       <div className="grid2" style={{ marginTop: 16 }}>
         <div className="card">
           <h2>Jobs by status</h2>
@@ -94,13 +88,13 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
             {!d.byStatus.length && <tr><td className="muted">No open jobs.</td></tr>}
           </tbody></table>
         </div>
-        <div className="card">
+        {!front && <div className="card">
           <h2>Late jobs</h2>
           <table><tbody>
             {d.late.map((j) => <tr key={j.id}><td><Link href={`/jobs/${j.id}`}>{j.doc_no}</Link></td><td><Status s={j.status} /></td><td className="small muted">promised {dt(j.promised_at)}</td></tr>)}
             {!d.late.length && <tr><td className="muted">Nothing late.</td></tr>}
           </tbody></table>
-        </div>
+        </div>}
       </div>
     </>
   );

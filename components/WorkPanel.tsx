@@ -209,6 +209,8 @@ export function QuotationPanel(p: {
   canAnswer?: boolean;
   /** The Save form is shown under the line table instead (SaveQuoteForm). */
   saveBelowLines?: boolean;
+  /** The work lines are on the same screen, so the quotation does not list them again. */
+  linesShown?: boolean;
 }) {
   const q = p.quotations[0];
   return (
@@ -218,12 +220,12 @@ export function QuotationPanel(p: {
         <>
           <div className="row" style={{ alignItems: "center" }}>
             <div><b>{q.doc_no}</b> <Status s={q.status} /> <span className="muted small">valid until {q.valid_until.split("-").reverse().join("/")}</span>
-              {p.canSeePrices && !p.isJob && <> <Link className="btn ghost sm" href={`/print/quotation/${q.id}`}>Print quotation</Link></>}</div>
+</div>
             {p.canSeePrices && <div className="right">Taxable <Money v={q.taxable_total} /> · VAT <Money v={q.vat_total} /> · <b>Total AED <Money v={q.grand_total} /></b> · approved <Money v={q.approved_total} /></div>}
           </div>
           {q.internal_approval_reason && <div className="flash warn" style={{ marginTop: 8 }}>{q.internal_approval_reason}</div>}
           {/* On the job card the work is listed once, in Job lines (UAT, 2 Dec: it showed twice); the quotation shows its totals. */}
-          {p.canSeePrices && !p.isJob && (
+          {p.canSeePrices && !p.isJob && !p.linesShown && (
             <table style={{ marginTop: 8 }}>
               <thead><tr><th>#</th><th>Line</th><th className="num">Qty</th><th className="num">Amount</th><th className="num">Discount</th><th className="num">Taxable</th><th className="num">VAT</th><th className="num">Total</th><th>Customer</th></tr></thead>
               <tbody>{p.quotationLines.map((l) => (
@@ -235,16 +237,17 @@ export function QuotationPanel(p: {
             </table>
           )}
           {p.canEdit && ["ready_to_send", "sent"].includes(q.status) && (
-            <form action={sendQuotationAction} style={{ marginTop: 10 }}>
+            // Sent with the green next-step button at the bottom (UAT, 2 Dec: the same button was here twice).
+            <form action={sendQuotationAction} id="send-quote" style={{ marginTop: 10 }}>
               <input type="hidden" name="quotation_id" value={q.id} /><input type="hidden" name="$back" value={p.back} /><input type="hidden" name="$origin" value={p.origin} />
               <input type="hidden" name="doc_no" value={q.doc_no} /><input type="hidden" name="amount" value={q.grand_total ?? ""} />
-              <button className="btn wa">{q.status === "sent" ? "Prepare the approval message again" : "Prepare approval message"}</button>
+              {(q.status === "sent" || !p.linesShown) && <button className={p.linesShown ? "btn ghost sm" : "btn wa"}>{q.status === "sent" ? "Prepare the approval message again" : "Prepare approval message"}</button>}
               {q.public_token && <span className="small muted"> Customer link: <a href={`/q/${q.public_token}`} target="_blank">/q/…{q.public_token.slice(-6)}</a></span>}
               <div className="small muted">You send the message yourself from WhatsApp; nothing is sent automatically.</div>
             </form>
           )}
           {(p.canAnswer ?? p.canEdit) && ["ready_to_send", "sent"].includes(q.status) && (<div className="popbtns">
-            <Popup id="record-answer" wide title="Record the customer's answer" label={q.status === "sent" ? "Record the customer's answer" : "Customer is here: record their answer"} className={q.status === "sent" ? "btn green sm" : "btn ghost sm"}>
+            <Popup id="record-answer" noButton={p.linesShown} wide title="Record the customer's answer" label={q.status === "sent" ? "Record the customer's answer" : "Customer is here: record their answer"} className={q.status === "sent" ? "btn green sm" : "btn ghost sm"}>
             <form action={staffDecisionAction}>
               <p className="small muted">Use this when the customer answered in person, by phone, by email or as a WhatsApp reply.{q.status !== "sent" && " You do not need to send the WhatsApp message first."}</p>
               <input type="hidden" name="quotation_id" value={q.id} /><input type="hidden" name="$back" value={p.back} />

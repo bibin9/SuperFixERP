@@ -1,3 +1,4 @@
+import { Popup } from "@/components/Popup";
 import { requireCtx } from "@/lib/session";
 import { vehicleView } from "@/lib/services/vehicle-view";
 import { serviceIntervalAction } from "@/app/actions-front";
@@ -33,9 +34,8 @@ export default async function VehiclePage({ params, searchParams }: { params: Pr
           <div className="shrink" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {mobile && <a className="btn ghost sm" href={`tel:+${mobile}`}>Call</a>}
             {mobile && v.whatsapp && <a className="btn wa sm" href={`https://wa.me/${mobile}`} target="_blank" rel="noreferrer">WhatsApp chat</a>}
-            {canEnq && <Link className="btn ghost sm" href={`/enquiries/new?customer=${v.customer_id}&vehicle=${v.id}`}>Book a visit</Link>}
-            <Link className="btn ghost sm" href={`/customers/${v.customer_id}`}>Customer file</Link>
-            {balance && <Link className="btn ghost sm" href={`/customers/${v.customer_id}`}>{balance.open ? <>Owes AED <Money v={balance.due} /> on {balance.open} invoice{balance.open === 1 ? "" : "s"}</> : "No unpaid invoices"}</Link>}
+            {/* New enquiry is at the top and the owner's name opens the customer file (UAT, 2 Dec: duplicate buttons removed). */}
+            {balance && balance.open > 0 && <Link className="btn ghost sm" href={`/customers/${v.customer_id}`}>{balance.open ? <>Owes AED <Money v={balance.due} /> on {balance.open} invoice{balance.open === 1 ? "" : "s"}</> : "No unpaid invoices"}</Link>}
           </div>
         </div>
         <div className="kv small" style={{ marginTop: 10 }}>
@@ -74,25 +74,27 @@ export default async function VehiclePage({ params, searchParams }: { params: Pr
         ))}
       </div>
 
-      <div className="grid2">
+      <div className={runs.length ? "grid2" : ""}>
         <div className="card"><h2>Next service</h2>
           {due ? <p>Due on <b>{d(due.dueDate)}</b>{due.dueKm ? <> or at <b>{due.dueKm.toLocaleString()} km</b></> : null}, whichever comes first.
             {" "}{due.overdue ? <span className="pill red">Overdue</span> : due.soon ? <span className="pill amber">Due soon</span> : <span className="pill green">{due.daysLeft} days left</span>}</p>
-            : <p className="small muted">No completed service job yet, so there is nothing to count from.</p>}
+            : null}
           {service.lastService && <p className="small">Last service {d(service.lastService.date)}{service.lastService.km ? ` at ${Number(service.lastService.km).toLocaleString()} km` : ""}.</p>}
           <p className="small muted">Every {service.intervalKm.toLocaleString()} km or {service.intervalMonths} months{service.ownInterval ? " (set for this vehicle)" : " (default from Settings)"}.</p>
           {canEdit && (
+            <Popup id="service-interval" title="Service interval for this vehicle" label="Change the interval" className="btn ghost sm">
             <form action={serviceIntervalAction} className="row" style={{ alignItems: "end" }}><input type="hidden" name="id" value={v.id} />
               <div className="field"><label htmlFor="si-km">Every (km)</label><input id="si-km" name="service_interval_km" inputMode="numeric" defaultValue={v.service_interval_km ?? ""} placeholder={String(service.intervalKm)} /></div>
               <div className="field"><label htmlFor="si-m">Every (months)</label><input id="si-m" name="service_interval_months" inputMode="numeric" defaultValue={v.service_interval_months ?? ""} placeholder={String(service.intervalMonths)} /></div>
-              <div className="shrink field"><button className="btn sm">Save</button></div>
+              <div className="shrink field"><button className="btn green sm">Save</button></div>
             </form>
+            </Popup>
           )}
         </div>
-        <div className="card"><h2>Pickup, drop-off and recovery</h2>
+        {runs.length > 0 && <div className="card"><h2>Pickup, drop-off and recovery</h2>
           {runs.length ? <table><tbody>{runs.map((r) => <tr key={r.id}><td className="small">{dt(r.scheduled_at)}</td><td>{runType(r.run_type)}</td><td>{r.driver}</td><td className="small">{r.from_location} → {r.to_location}</td><td><Status s={r.status} /></td></tr>)}</tbody></table>
-            : <p className="small muted">None.</p>}
-        </div>
+            : null}
+        </div>}
       </div>
 
       <div className="card">

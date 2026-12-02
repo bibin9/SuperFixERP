@@ -19,7 +19,7 @@ export default async function Enquiries({ searchParams }: { searchParams: Promis
       </PageHead>
       <Flash sp={sp} />
       <ListToolbar base="/enquiries" sp={sp} placeholder="Search enquiry no., customer, mobile, plate or service" shown={rows.length} total={counts[sp.status ?? ""] ?? 0}
-        chips={TABS.map(([s, label]) => [s, label, counts[s] ?? 0])} />
+        chips={TABS.filter(([s]) => s !== "approved" || (counts[s] ?? 0) > 0 || sp.status === s).map(([s, label]) => [s, label, counts[s] ?? 0])} />
       {sp.view === "cards" ? (
         <div className="cardgrid">
           {rows.map((e) => (
