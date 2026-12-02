@@ -31,12 +31,28 @@ export async function myEmployee(c: PoolClient, ctx: Ctx) {
       WHERE e.user_id = $1`, [ctx.userId])).rows[0] ?? null;
 }
 
+/**
+ * An HR technician gets a login with the role Technician at their branch (migration 032), so they can be
+ * assigned work, see My jobs and clock in. Runs after every save and transfer; does nothing for other staff.
+ */
+async function ensureTechnicianLogin(c: PoolClient, ctx: Ctx | null, employeeId: string, branchId: string) {
+  const had = (await c.query("SELECT user_id FROM employee WHERE id = $1", [employeeId])).rows[0]?.user_id ?? null;
+  const u = (await c.query("SELECT ensure_technician_login($1, $2) id", [employeeId, ctx?.userId ?? null])).rows[0].id as string | null;
+  if (u && !had) await audit(c, ctx, "app_user", u, "create", { from_employee: employeeId, role: "technician" }, branchId);
+}
+
 /** Applies transfers whose effective date has arrived (HR-05). Runs whenever HR or payroll screens load. */
 export async function applyDueTransfers(c: PoolClient, ctx: Ctx | null) {
   const due = (await c.query("SELECT * FROM staff_transfer WHERE NOT applied AND effective_date <= $1 ORDER BY effective_date", [today()])).rows;
   for (const t of due) {
     await c.query("UPDATE employee SET branch_id = $2, updated_at = now(), version = version + 1 WHERE id = $1", [t.employee_id, t.to_branch_id]);
     await c.query("UPDATE staff_transfer SET applied = true WHERE id = $1", [t.id]);
+    // A technician moves with the transfer: the Technician role at the old branch goes, the new branch's is added.
+    if ((await c.query("SELECT 1 FROM employee WHERE id = $1 AND designation_id IS NOT NULL AND is_technician_designation(designation_id)", [t.employee_id])).rowCount) {
+      await c.query(`DELETE FROM user_branch_role ubr USING employee e, role r WHERE e.id = $1 AND ubr.user_id = e.user_id AND ubr.branch_id = $2
+                      AND r.id = ubr.role_id AND r.code = 'technician'`, [t.employee_id, t.from_branch_id]);
+      await ensureTechnicianLogin(c, ctx, t.employee_id, t.to_branch_id);
+    }
     await audit(c, ctx, "employee", t.employee_id, "transferred", { from_branch_id: t.from_branch_id, to_branch_id: t.to_branch_id, effective_date: t.effective_date }, t.to_branch_id);
   }
 }
@@ -197,6 +213,7 @@ export async function createEmployee(ctx: Ctx, f: Record<string, unknown>, files
     // Joining checklist from the template (HR-15).
     await c.query(`INSERT INTO employee_checklist (branch_id, employee_id, kind, item, sort) SELECT $1, $2, 'joining', item, sort FROM checklist_template WHERE kind = 'joining' AND active`, [branchId, id]);
     await audit(c, ctx, "employee", id, "created", { emp_no: empNo, ...o }, branchId);
+    await ensureTechnicianLogin(c, ctx, id, branchId);
     return { id, empNo };
   });
 }
@@ -222,6 +239,8 @@ export async function updateEmployee(ctx: Ctx, id: string, f: Record<string, unk
       .catch((e) => { if (e.code === "23505") throw invalid("That user is already linked to another employee."); throw e; });
     const ch = diff(before, { ...before, ...o, custom });
     if (Object.keys(ch).length) await audit(c, ctx, "employee", id, "updated", ch, before.branch_id);
+    // HR unlinking the sign-in on purpose is kept: no new login is made then.
+    if (!(before.user_id && !o.user_id)) await ensureTechnicianLogin(c, ctx, id, before.branch_id);
   });
 }
 
