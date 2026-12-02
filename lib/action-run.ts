@@ -18,6 +18,8 @@ export async function run(back: string, fn: () => Promise<string | void>, okMsg?
   try {
     const r = await fn();
     target = typeof r === "string" ? r : okMsg ? withQ(back, "ok", okMsg) : back;
+    // Saved: the page goes back to the top (UAT, 2 Dec), unless it was asked to show a part of the page (#…).
+    if (!target.includes("#")) target = withQ(target, "done", Date.now().toString(36));
   } catch (e) {
     if (e instanceof AppError) {
       target = withQ(back, "err", e.message);

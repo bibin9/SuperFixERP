@@ -30,6 +30,8 @@ async function run(back: string, fn: () => Promise<string | void>, okMsg?: strin
   try {
     const r = await fn();
     target = typeof r === "string" ? r : okMsg ? withQ(back, "ok", okMsg) : back;
+    // Saved: the page goes back to the top (UAT, 2 Dec), unless it was asked to show a part of the page (#…).
+    if (!target.includes("#")) target = withQ(target, "done", Date.now().toString(36));
   } catch (e) {
     if (e instanceof AppError) target = withQ(back, "err", e.message);
     else if (e instanceof Error && /must be|allows at most|cannot exceed/.test(e.message)) target = withQ(back, "err", e.message);
@@ -193,7 +195,9 @@ export async function saveQuotationAction(fd: FormData) {
     const { updateLinesFromForm } = await import("@/lib/services/quote-flow");
     await updateLinesFromForm(ctx, obj(fd));
     const r = await saveQuotation(ctx, String(fd.get("enquiry_id")), obj(fd));
-    return withQ(back, "ok", r.status === "pending_internal_approval" ? `Quotation ${r.docNo} saved and sent for manager approval: ${r.reasons.join("; ")}` : `Quotation ${r.docNo} saved and ready to send`);
+    // A new revision opens its own page, not the earlier one the Save was pressed on.
+    const to = back.startsWith("/quotations/") ? `/quotations/${r.id}` : back;
+    return withQ(to, "ok", r.status === "pending_internal_approval" ? `Quotation ${r.docNo} saved and sent for manager approval: ${r.reasons.join("; ")}` : `Quotation ${r.docNo} saved and ready to send`);
   });
 }
 

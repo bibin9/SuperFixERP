@@ -235,11 +235,16 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         const others = canEdit ? manual.filter((s) => s !== primaryTo) : [];
         const canCancel = can(ctx, "jobs", "cancel", b) && nextStatuses(job.status).includes("cancelled");
         return (
-          <div className="card nextstep" id="move">
+          <>
+          {/* The stages and what comes next stay at the top; the button for it is at the bottom of the page (UAT, 2 Dec). */}
+          <div className="card nextstep">
             <div className="steps" aria-label="Job stages">{steps.map(([n, done], k) => <span key={n} className={done ? "done" : k === current ? "on" : ""}>{done ? "✓ " : ""}{n}</span>)}</div>
+            <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2>{hint && <div className="small muted">{hint}</div>}
+              {who && <div className="small" style={{ marginTop: 4 }}><b>Who does this:</b> {who}{floorOnly && <> <Link href="/my-jobs">Open My jobs</Link></>}</div>}</div>
+          </div>
+          <div className="card nextstep nextact" id="move">
             <div className="nextrow">
-              <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2>{hint && <div className="small muted">{hint}</div>}
-                {who && <div className="small" style={{ marginTop: 4 }}><b>Who does this:</b> {who}{floorOnly && <> <Link href="/my-jobs">Open My jobs</Link></>}</div>}</div>
+              <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2></div>
               <div className="shrink">
                 {primaryTo && canEdit ? (
                   <form action={statusAction} className="row" style={{ alignItems: "flex-end" }}>
@@ -268,6 +273,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
               </details>
             )}
           </div>
+          </>
         );
       })()}
 
