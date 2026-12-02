@@ -59,7 +59,7 @@ const align = await priya.locator("form:has(input[value=labour]) select[name=ser
 await priya.selectOption("form:has(input[value=labour]) select[name=service_id]", align);
 await priya.fill("form:has(input[value=labour]) input[name=discount_amount]", "40");
 await priya.click("button:has-text('Add labour')");
-await priya.click("button:has-text('Save new revision')");
+await priya.click("#save-quote button");
 await priya.waitForSelector("text=sent for manager approval");
 await shot(priya, "07-extra-work-needs-approval");
 

@@ -212,7 +212,7 @@ export const FRONT: HelpTopic[] = [
         "Press **Save quotation**. It gets a number, for example YAS-Q-26-00012-1.",
       ], tips: [
         "If the discount is above your limit, or a price is below the allowed level, the quotation shows **Needs manager approval**. It goes to the branch manager's Approvals before you can send it.",
-        "Changing a saved quotation makes a new revision (-2, -3). Press **Save new revision**.",
+        "Changing a saved quotation makes a new revision (-2, -3): press **Save quotation** under the lines and the revision is made by itself.",
       ] },
       { h: "Send it to the customer", steps: [
         "Press **Prepare approval message**. The WhatsApp text with the approval link is shown.",

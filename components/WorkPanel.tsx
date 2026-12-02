@@ -276,7 +276,10 @@ export function needsSave(canEdit: boolean, open: boolean, lines: Row[]) {
  * An empty draft made by Create quotation is saved as that quotation, not as a new revision.
  */
 export function SaveQuoteForm(p: { enquiryId: string; back: string; discountEdit: boolean; isJob: boolean; q?: Row | null }) {
-  const label = !p.q || p.q.status === "draft" ? "Save quotation" : p.isJob ? "Save and quote the extra work" : "Save new revision";
+  // One Save (UAT, 2 Dec): when the last quotation was already sent or answered, saving makes the next revision by
+  // itself; there is no separate "Save new revision" button.
+  const label = p.isJob && p.q && p.q.status !== "draft" ? "Save and quote the extra work" : "Save quotation";
+  const revises = !!p.q && p.q.status !== "draft";
   return (
     <form action={saveQuotationAction} className="savebar" id="save-quote">
       <input type="hidden" name="enquiry_id" value={p.enquiryId} /><input type="hidden" name="$back" value={p.back} />
@@ -285,7 +288,7 @@ export function SaveQuoteForm(p: { enquiryId: string; back: string; discountEdit
         <div className="field"><label>Valid for (days)</label><input name="valid_days" placeholder="from settings" inputMode="numeric" /></div>
         <div className="shrink"><button className="btn green">{label}</button></div>
       </div>
-      <p className="small muted" style={{ margin: "6px 0 0" }}>Check every line above first. A discount above your limit, or a price below the minimum margin, goes to the branch manager before it can be sent.
+      <p className="small muted" style={{ margin: "6px 0 0" }}>{revises ? `${p.q!.doc_no} was already sent, so saving makes the next revision. ` : ""}Check every line above first. A discount above your limit, or a price below the minimum margin, goes to the branch manager before it can be sent.
         {p.isJob ? " Parts for extra work are committed when the customer approves it." : " Parts are committed when the job card is created from the approved quotation."}</p>
     </form>
   );

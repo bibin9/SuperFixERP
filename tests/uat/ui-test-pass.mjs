@@ -174,12 +174,12 @@ await tc("TC-WS02-01", async (sp) => { sp(priya); await priya.goto(jobUrl); cons
 await tc("TC-JC09-01", async (sp) => { sp(priya); await priya.goto(jobUrl); await priya.click("summary:has-text('Message the customer')"); await priya.selectOption("select[name=event]", "approved"); await priya.click("button:has-text('Prepare WhatsApp')"); await priya.waitForSelector("text=Send it yourself");
   must(await priya.locator("a:has-text('Open WhatsApp')").count() && await priya.locator("button:has-text('Mark as sent')").count(), "manual controls missing"); return "Prepared, with Open WhatsApp, Copy and Mark as sent; not sent automatically"; });
 await tc("TC-JC07-01", async (sp) => { sp(priya); await priya.goto(jobUrl); await priya.selectOption("form:has(input[value=labour]) select[name=service_id]", { index: 1 }); await act(priya, "button:has-text('Add labour')");
-  await act(priya, "button:has-text('Save new revision')"); const t = await priya.locator("#quote").innerText();
+  await act(priya, "#save-quote button"); const t = await priya.locator("#quote").innerText();
   must(/-2\b/.test(t), "no revision 2: " + t.slice(0, 200)); return "Revision " + t.match(/YAS-Q-\S+-2/)?.[0] + " created for the extra work, pending the customer"; });
 await tc("TC-QT04-01", async (sp) => { sp(priya); await priya.goto(jobUrl);
   const align = await priya.locator("form:has(input[value=labour]) select[name=service_id] option", { hasText: "Wheel alignment" }).getAttribute("value");
   await priya.selectOption("form:has(input[value=labour]) select[name=service_id]", align); await priya.fill("form:has(input[value=labour]) input[name=discount_amount]", "40");
-  await act(priya, "button:has-text('Add labour')"); await act(priya, "button:has-text('Save new revision')"); await priya.waitForSelector("text=sent for manager approval");
+  await act(priya, "button:has-text('Add labour')"); await act(priya, "#save-quote button"); await priya.waitForSelector("text=sent for manager approval");
   return "Discount 40 on alignment sent for manager approval"; });
 await tc("TC-WF08-01", async (sp) => { sp(priya); await priya.goto(jobUrl); must(!(await priya.locator("button:has-text('Prepare approval message')").count()), "send offered while pending approval"); return "Prepare approval message not offered while pending"; });
 const yousef = await as("yousef");
