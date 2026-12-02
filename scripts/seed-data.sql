@@ -589,11 +589,11 @@ INSERT INTO customer_complaint (group_name, name_en, name_ar, service_id, sort)
 SELECT x.g, x.n, x.a, s.id, x.o FROM (VALUES
  ('Service','Periodic service due','موعد الصيانة الدورية','SVC-10K',1),('Service','Oil change due','موعد تغيير الزيت','OIL-QK',2),
  ('Brakes','Squeaking or grinding noise when braking','صوت عند الفرملة','BRK-FR',3),('Brakes','Brake pedal soft or vibrating','دواسة الفرامل لينة أو تهتز','BRK-FR',4),
- ('A/C','A/C not cooling','المكيف لا يبرد','AC-REGAS',5),('A/C','Bad smell from the A/C','رائحة من المكيف',NULL,6),
+ ('A/C','A/C not cooling','المكيف لا يبرد','AC-REGAS',5),('A/C','Bad smell from the A/C','رائحة من المكيف','AC-CLEAN',6),
  ('Engine','Check engine light on','لمبة المحرك مضاءة','DIAG',7),('Engine','Engine overheating','ارتفاع حرارة المحرك','DIAG',8),('Engine','Rough idle or misfire','المحرك غير مستقر','DIAG',9),
  ('Electrical','Battery weak or car not starting','البطارية ضعيفة','BATT-FIT',10),('Electrical','Lights or electrical fault','عطل كهربائي','DIAG',11),
  ('Tyres','Tyre puncture or worn tyres','إطار مثقوب أو مستهلك','TYRE-FIT',12),('Tyres','Car pulling to one side','السيارة تنحرف','ALIGN',13),
- ('Body','Body damage or scratches','أضرار في الهيكل',NULL,14)
+ ('Body','Body damage or scratches','أضرار في الهيكل','BODY-EST',14)
 ) x(g, n, a, svc, o) LEFT JOIN service s ON s.code = x.svc;
 
 -- Standard parts for a complaint (UAT, 2 Dec): picking the complaint on a quotation adds its service and these parts.

@@ -122,9 +122,15 @@ export async function updateEnquiryAction(fd: FormData) {
   await run(`/enquiries/${id}`, () => updateEnquiry(ctx, id, obj(fd)), "Enquiry saved");
 }
 
+/** The reason from the pick list, with the optional note after it. */
+function withNote(fd: FormData) {
+  const r = String(fd.get("reason") || "").trim(), n = String(fd.get("note") || "").trim();
+  return r && n ? `${r}: ${n}` : r || n;
+}
+
 export async function lostEnquiryAction(fd: FormData) {
   const ctx = await requireCtx();
-  await run(String(fd.get("$back") || "/enquiries"), () => markEnquiryLost(ctx, String(fd.get("id")), String(fd.get("reason") || "")), "Marked lost");
+  await run(String(fd.get("$back") || "/enquiries"), () => markEnquiryLost(ctx, String(fd.get("id")), withNote(fd)), String(fd.get("$done") || "Enquiry cancelled"));
 }
 
 // ---------- work lines and quotations (enquiry first, job card for extra work) ----------
@@ -260,7 +266,8 @@ export async function createJobAction(fd: FormData) {
 export async function statusAction(fd: FormData) {
   const ctx = await requireCtx();
   const f = obj(fd);
-  await run(`/jobs/${f.job_id}`, () => changeStatus(ctx, f.job_id, f.to, f), "Status updated");
+  if (f.to === "cancelled") f.reason = withNote(fd);
+  await run(`/jobs/${f.job_id}`, () => changeStatus(ctx, f.job_id, f.to, f), f.to === "cancelled" ? "Job card cancelled" : "Status updated");
 }
 
 // ---------- manual messages ----------

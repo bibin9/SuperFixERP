@@ -156,6 +156,9 @@ export async function sendQuotation(ctx: Ctx, qid: string) {
     assertCan(ctx, "jobs", "edit", qt.branch_id);
     if (qt.status === "pending_internal_approval") throw invalid("This quotation is waiting for manager approval and cannot be sent yet.");
     if (!["ready_to_send", "sent"].includes(qt.status)) throw invalid("Only a quotation that is ready can be sent.");
+    // A complaint line added to be checked must be priced (or removed) before the customer sees it (UAT, 2 Dec).
+    const unpriced = (await c.query("SELECT description FROM quotation_line WHERE quotation_id = $1 AND unit_price = 0 AND description LIKE 'To check and price:%' ORDER BY line_no LIMIT 1", [qid])).rows[0];
+    if (unpriced) throw invalid(`Put the work and price on "${unpriced.description}", or remove the line, before sending.`);
     const token = qt.public_token ?? crypto.randomBytes(32).toString("base64url");
     await c.query("UPDATE quotation SET status = 'sent', public_token = $2, sent_at = now(), version = version + 1 WHERE id = $1", [qid, token]);
     await c.query("UPDATE enquiry SET status = 'quoted', updated_at = now(), version = version + 1 WHERE id = $1 AND status IN ('open','booked','approved')", [qt.enquiry_id]);

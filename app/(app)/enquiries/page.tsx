@@ -6,7 +6,7 @@ import { can } from "@/lib/access";
 import { Flash, Link, Money, PageHead, EnquiryStatus, custName, dt, Plate } from "@/components/ui";
 import { ListToolbar } from "@/components/ListToolbar";
 
-const TABS: [string, string][] = [["", "All"], ["open", "Open"], ["booked", "Open, booked"], ["quoted", "Quotation created"], ["approved", "Quotation approved, job card to create"], ["converted", "Job card created"], ["lost", "Closed – Lost"], ["due", "Follow-up due"]];
+const TABS: [string, string][] = [["", "All"], ["open", "Open"], ["booked", "Open, booked"], ["quoted", "Quotation created"], ["approved", "Quotation approved, job card to create"], ["converted", "Job card created"], ["lost", "Cancelled"], ["due", "Follow-up due"]];
 
 export default async function Enquiries({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();

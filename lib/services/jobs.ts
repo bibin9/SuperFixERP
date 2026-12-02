@@ -420,6 +420,8 @@ export async function changeStatus(ctx: Ctx, jobId: string, to: string, f: { rea
       if (inv.rowCount) throw invalid("A job with an invoice cannot be cancelled.");
       if ((await c.query("SELECT 1 FROM job_line WHERE job_card_id = $1 AND direct_cost > 0", [jobId])).rowCount) throw invalid("A part was bought for this job, so it cannot be cancelled.");
       if (issued.rowCount) throw invalid("Parts were issued to this job. Return them to the store first, then cancel.");
+      if ((await c.query("SELECT 1 FROM customer_advance WHERE job_card_id = $1 AND amount > used_amount", [jobId])).rowCount)
+        throw invalid("The customer paid a deposit on this job. Refund the deposit first, then cancel.");
       if (!str(f.reason)) throw invalid("Give a reason for cancelling.");
       for (const l of (await c.query("SELECT id FROM job_line WHERE job_card_id = $1", [jobId])).rows) await releaseCommitment(c, l.id);
       await c.query("UPDATE quotation SET status = 'superseded' WHERE job_card_id = $1 AND status NOT IN ('superseded','declined','expired')", [jobId]);

@@ -9,11 +9,13 @@ import { quickSpec } from "@/lib/services/quick-add";
 import { can, canAnywhere, fieldLevel } from "@/lib/access";
 import { addSuggestedAction } from "@/app/actions";
 import { createJobFromQuoteAction, addComplaintWorkAction } from "@/app/actions-quote";
-import { WorkLines, QuotationPanel, SaveQuoteForm, needsSave } from "@/components/WorkPanel";
+import { WorkLines, QuotationPanel, SaveQuoteForm, needsSave, quoteIsCurrent } from "@/components/WorkPanel";
 import { Flash, Link, Money, PageHead, Status, custName, plate, dt } from "@/components/ui";
 import { ManualMessage } from "@/components/ManualMessage";
 import { StepLinks } from "@/components/StepLinks";
 import { Popup } from "@/components/Popup";
+import { CancelDoc } from "@/components/CancelDoc";
+import { lostEnquiryAction } from "@/app/actions";
 import { quoteStep } from "@/lib/next-step";
 import { D } from "@/lib/money";
 
@@ -47,7 +49,7 @@ export default async function QuotationPage({ params, searchParams }: { params: 
   const quick = open && canQuote ? { items: await quickSpec(ctx, "items"), services: await quickSpec(ctx, "services") } : { items: null, services: null };
   const requests = requestsOf(e.service_asked, e.complaints);
   const approvedLines = lines.filter((l) => l.approval_status === "approved");
-  const shown = q.shown as string;
+  const shown = e.status === "lost" && q.status === "superseded" ? "cancelled" : q.shown as string;
   const stepAt = shown === "job_card_created" ? 3 : ["approved", "partly_approved", "declined"].includes(shown) ? 2 : shown === "sent" ? 1 : 0;
 
   // Next step for this quotation: build it, send it, wait for the answer, create the job card.
@@ -60,7 +62,7 @@ export default async function QuotationPage({ params, searchParams }: { params: 
     title = "Job card created"; hint = view.job ? `The approved work is on job card ${view.job.doc_no}. Extra work found later is quoted from the job card.` : "";
     if (view.job) action = <Link className="btn green" href={`/jobs/${view.job.id}`}>Open job card {view.job.doc_no}</Link>;
   } else if (e.status === "lost") {
-    title = "The enquiry was closed as lost"; hint = e.lost_reason ?? "";
+    title = "This quotation was cancelled"; hint = e.lost_reason ? `Reason: ${e.lost_reason}` : "";
   } else if (e.status === "approved") {
     title = "Create the job card";
     hint = `The customer approved ${approvedLines.length} line${approvedLines.length === 1 ? "" : "s"}${canSeePrices ? ` (AED ${D(quotations[0]?.approved_total ?? 0).toFixed(2)})` : ""}. Only the approved work goes on the job card; declined work stays here and on the car's deferred work.`;
@@ -71,10 +73,15 @@ export default async function QuotationPage({ params, searchParams }: { params: 
     const pending = lines.filter((l) => l.approval_status === "pending") as { id: string; description: string }[];
     const step = quoteStep({ q: quotations[0], quoteLines: quotationLines, pending, approvals, canEdit: canQuote, canApprove: canAnywhere(ctx, "approvals", "view"), isJob: false, canSave: true });
     if (step) { title = step.title; hint = step.hint; action = <StepLinks links={step.links} />; }
-    else if (shown === "declined") { title = "The customer declined"; hint = "Add other work and save a new revision, or close the enquiry as lost."; }
+    else if (shown === "declined") { title = "The customer declined"; hint = "Add other work and save a new revision, or cancel the quotation (button at the top)."; }
     else { title = "Add the work to quote"; hint = "Pick each job or part in the empty row at the bottom of the table, or add a whole service package."; action = <a className="btn green" href="#new-line">Add work</a>; }
   }
 
+  // One action spot (UAT, 2 Dec): when the Save bar is under the lines, the next step's buttons live there too.
+  const showSave = !converted && needsSave(canQuote, open, lines);
+  const latestQ = quotations[0];
+  const saved = !!latestQ && ["ready_to_send", "sent", "pending_internal_approval"].includes(latestQ.status)
+    && quoteIsCurrent(lines, quotationLines.filter((x: { quotation_id: string }) => x.quotation_id === latestQ.id));
   return (
     <>
       <PageHead title={`Quotation ${q.doc_no}`} sub={`${e.customer_id ? custName(e) : ""}${e.vehicle_id ? ` · ${plate(e)} · ${e.make} ${e.model}` : ""} · ${e.branch_name}`}>
@@ -82,6 +89,10 @@ export default async function QuotationPage({ params, searchParams }: { params: 
         <Link className="btn ghost sm" href={`/enquiries/${e.id}`}>Enquiry {e.doc_no}</Link>
         {view.job && <Link className="btn ghost sm" href={`/jobs/${view.job.id}`}>Job card {view.job.doc_no}</Link>}
         {canSeePrices && view.lines.length > 0 && <Link className="btn ghost sm" href={`/print/quotation/${q.id}`}>Print</Link>}
+        {open && !converted && can(ctx, "customers", "edit", b) && <CancelDoc id="cancel-quotation" label="Cancel quotation" title={`Cancel quotation ${q.doc_no}`} action={lostEnquiryAction}
+          fields={{ id: e.id, $back: back, $done: "Quotation cancelled" }} reasons={m0.lookups.filter((l: { list: string }) => l.list === "lost_reason")} button="Cancel the quotation"
+          confirm="Cancel this quotation? The enquiry is closed with it."
+          note={q.sent_at ? `The quotation is withdrawn and enquiry ${e.doc_no} is closed as cancelled. Both stay on record.` : `Nothing was sent to the customer yet, so this simply discards it, with enquiry ${e.doc_no}. Both stay on record as cancelled.`} />}
       </PageHead>
       <Flash sp={sp} />
       <ManualMessage ctx={ctx} id={sp.msg} back={`${back}?msg=${sp.msg ?? ""}`} />
@@ -91,7 +102,7 @@ export default async function QuotationPage({ params, searchParams }: { params: 
         <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2>{hint && <div className="small muted">{hint}</div>}</div>
       </div>
       {/* The button for the next step is at the bottom of the page (UAT, 2 Dec). */}
-      {action && <div className="card nextstep nextact">
+      {action && !showSave && <div className="card nextstep nextact">
         <div className="nextrow">
           <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2></div>
           <div className="shrink">{action}</div>
@@ -128,7 +139,7 @@ export default async function QuotationPage({ params, searchParams }: { params: 
               <span className="small muted">The service and parts set up for that complaint are added, each marked for it. Change them in the table.</span>
             </form>
           )}
-          {!converted && <WorkLines save={needsSave(canQuote, open, lines) ? <SaveQuoteForm enquiryId={e.id} back={back} discountEdit={fieldLevel(ctx, "discount", b) === "edit"} isJob={false} q={quotations[0]} /> : null} quick={quick} owner={{ kind: "enquiry", id: e.id }} back={back} lines={lines} m={m} canEdit={canQuote} canSeePrices={canSeePrices}
+          {!converted && <WorkLines save={showSave ? <SaveQuoteForm enquiryId={e.id} back={back} discountEdit={fieldLevel(ctx, "discount", b) === "edit"} isJob={false} q={quotations[0]} next={action} saved={saved} /> : null} quick={quick} owner={{ kind: "enquiry", id: e.id }} back={back} lines={lines} m={m} canEdit={canQuote} canSeePrices={canSeePrices}
             discountEdit={fieldLevel(ctx, "discount", b) === "edit"} priceEdit={fieldLevel(ctx, "selling_price", b) === "edit"} open={open} requests={requests} />}
           <QuotationPanel enquiryId={e.id} back={back} origin={origin} quotations={quotations} quotationLines={quotationLines} lines={lines}
             canEdit={canQuote && open} canSeePrices={canSeePrices} discountEdit={fieldLevel(ctx, "discount", b) === "edit"} open={open && !converted} isJob={false} saveBelowLines={!converted} linesShown={!converted} />

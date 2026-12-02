@@ -56,7 +56,7 @@ export function Status({ s, text }: { s: string; text?: string }) {
  * quotation carries the status (sent, approved, job card created).
  */
 export const ENQUIRY_LABEL: Record<string, string> = {
-  open: "Open", booked: "Open, booked", quoted: "Quotation created", approved: "Quotation approved", converted: "Job card created", lost: "Closed – Lost",
+  open: "Open", booked: "Open, booked", quoted: "Quotation created", approved: "Quotation approved", converted: "Job card created", lost: "Cancelled",
 };
 export function EnquiryStatus({ s }: { s: string }) {
   return <Status s={s === "quoted" ? "quotation_created" : s} text={ENQUIRY_LABEL[s]} />;
