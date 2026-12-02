@@ -1,7 +1,7 @@
 import { requireCtx } from "@/lib/session";
 import { listRoles } from "@/lib/services/admin";
 import { SCREENS, ACTIONS } from "@/lib/access";
-import { saveMatrixAction, createRoleAction } from "@/app/actions";
+import { saveMatrixAction } from "@/app/actions";
 import { Flash, Link, PageHead } from "@/components/ui";
 
 export default async function Roles({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
@@ -15,7 +15,7 @@ export default async function Roles({ searchParams }: { searchParams: Promise<Re
     <>
       <PageHead title="Roles and permissions" sub="Roles are records, not code. Every change is logged with old and new values." />
       <Flash sp={sp} />
-      <div className="tabs">{roles.map((r) => <Link key={r.id} className={r.id === role.id ? "on" : ""} href={`/admin/roles?role=${r.id}`}>{r.name}{r.active ? "" : " (switched off)"} ({r.holders})</Link>)}</div>
+      <div className="tabs">{roles.map((r) => <Link key={r.id} className={r.id === role.id ? "on" : ""} href={`/admin/roles?role=${r.id}`}>{r.name} ({r.holders})</Link>)}</div>
       <form action={saveMatrixAction}>
         <input type="hidden" name="role_id" value={role.id} />
         <div className="grid2">
@@ -41,10 +41,6 @@ export default async function Roles({ searchParams }: { searchParams: Promise<Re
         </div>
         <button className="btn">Save {role.name}</button>
       </form>
-      <div className="card" style={{ marginTop: 16 }}><h2>Add role</h2>
-        <form action={createRoleAction} className="row"><div className="field"><label>Role code</label><input name="code" placeholder="e.g. cashier" required /></div><div className="field"><label>Role name</label><input name="name" required /></div><button className="btn shrink">Add role</button></form>
-        <p className="small muted">New roles start with no screens and every sensitive field hidden.</p>
-      </div>
     </>
   );
 }

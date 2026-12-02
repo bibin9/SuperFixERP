@@ -13,7 +13,7 @@
     "test": "tsx --test --test-concurrency=1 tests/*.test.ts",
     "typecheck": "tsc --noEmit",
     "data:check": "tsx scripts/check-data.ts",
-    "db:deploy": "tsx scripts/reset-if-requested.ts && tsx scripts/db-setup.ts && tsx scripts/migrate.ts && tsx scripts/seed.ts --if-empty && tsx scripts/reset-if-requested.ts --record"
+    "db:deploy": "tsx scripts/reset-if-requested.ts && tsx scripts/db-setup.ts && tsx scripts/migrate.ts && tsx scripts/seed.ts --if-empty && tsx scripts/reset-if-requested.ts --record && tsx scripts/uat-users-cleanup.ts"
   },
   "dependencies": {
     "@fontsource/poppins": "^5.3.0",

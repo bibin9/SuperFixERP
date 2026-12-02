@@ -199,10 +199,12 @@ export const MASTERS: MDef[] = [
       { name: "head_employee_id", label: "Head of department", type: "select", sql: "SELECT id::text, emp_no || ' · ' || first_name || ' ' || last_name FROM employee WHERE status = 'active' ORDER BY first_name" },
     ] },
   { key: "designations", title: "Designations", group: "HR and payroll", module: "hr", table: "designation", pk: ["id"], autoId: true, hasActive: true, order: "code",
-    note: "Job titles printed on letters and the WPS file.",
+    note: "Job titles printed on letters and the WPS file. Login role: the login each employee with this job title gets automatically (Admin is never given automatically).",
     fields: [
       { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9-]{2,20}$", hint: "Capital letters, digits or -, 2 to 20" },
       { name: "name_en", label: "Name", type: "text", required: true }, { name: "name_ar", label: "Name (Arabic)", type: "text" },
+      { name: "login_role", label: "Login role", type: "select", required: true,
+        values: [["technician", "Technician"], ["branch_user", "Branch user"], ["procurement", "Procurement (head office)"], ["none", "No login"]] },
     ] },
   { key: "wps-agents", title: "WPS agents (banks and exchange houses)", group: "HR and payroll", module: "hr", table: "wps_agent", pk: ["id"], autoId: true, hasActive: true, order: "code",
     note: "The bank or exchange house that pays each employee. One salary file (SIF) is made per agent.",

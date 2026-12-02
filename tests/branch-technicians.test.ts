@@ -114,10 +114,12 @@ test("HR: a technician added in HR gets a login with the Technician role and can
   assert.equal(atYas.length, 1);
 });
 
-test("HR: other staff (an advisor, a foreman) get no automatic login", async () => {
+test("HR: staff whose designation has no login role (accountant, driver) get no automatic login", async () => {
+  // 2 Dec: the login role comes from the designation. A foreman works on cars (Technician); an advisor is a
+  // Branch user (a role this full demo set does not have, see four-roles / users-cleanup tests).
   const fatima = await ctxFor("fatima.hr", "HQ");
   const dept = (await adminQuery("SELECT id FROM department ORDER BY code LIMIT 1"))[0].id;
-  for (const code of ["ADVISOR", "FOREMAN"]) {
+  for (const code of ["ACCT", "DRIVER"]) {
     const d = (await adminQuery("SELECT id FROM designation WHERE code = $1", [code]))[0].id;
     const { id: empId } = await hr.createEmployee(fatima, { branch_id: qus, first_name: "Staff", last_name: code, nationality: "IN", date_of_birth: "1990-04-02",
       gender: "male", mobile: "055 210 3398", department_id: dept, designation_id: d, joining_date: "2026-11-01", pay_method: "iban" });
