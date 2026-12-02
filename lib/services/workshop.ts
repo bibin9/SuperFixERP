@@ -8,6 +8,7 @@ import { D, parseDec } from "../money";
 import { optStr, required, str, int } from "../validate";
 import { setStatus, STATUS_LABEL, pendingExtraWork } from "./jobs";
 import { releaseStatus, maybeCloseJob } from "./billing";
+import { isTechnicianAt } from "./technicians";
 
 /** M05 workshop floor: assignment, clocking, part requests, quality check, delivery and the board. */
 
@@ -53,9 +54,6 @@ export function jobColour(promisedAt: Date | string | null, warnMinutes: number,
   return left < 0 ? "red" : left < warnMinutes ? "amber" : "green";
 }
 
-async function isTechnicianAt(c: PoolClient, userId: string, branchId: string) {
-  return !!(await c.query("SELECT 1 FROM user_branch_role ubr JOIN role r ON r.id = ubr.role_id WHERE ubr.user_id = $1 AND ubr.branch_id = $2 AND r.code = 'technician'", [userId, branchId])).rowCount;
-}
 
 // ---------- assignment (WS-02) ----------
 

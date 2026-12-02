@@ -11,6 +11,7 @@ import { ConfirmButton } from "@/components/ConfirmButton";
 import { Status, dt, label } from "@/components/ui";
 import { Popup } from "@/components/Popup";
 import type { QuickSpec } from "@/lib/services/quick-add";
+import type { TechnicianGap } from "@/lib/services/technicians";
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const ACTIVE = ["approved", "awaiting_parts", "in_progress", "quality_check"];
@@ -18,7 +19,7 @@ const KIND: Record<string, string> = { clock_in: "Clock in", pause: "Pause", res
 const local = (v: string | Date) => new Date(new Date(v).getTime() + 4 * 3600_000).toISOString().slice(0, 16);
 
 /** Workshop floor on the job card: who works on what, clocked time, part requests, quality check and delivery. */
-export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: { ctx: Ctx; job: Row; lines: Row[]; m: { technicians: Row[]; bays: Row[]; items: Row[]; lookups?: Row[] }; back: string; quick?: { items?: QuickSpec | null }; canAddUsers?: boolean }) {
+export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: { ctx: Ctx; job: Row; lines: Row[]; m: { technicians: Row[]; bays: Row[]; items: Row[]; lookups?: Row[]; techGaps?: TechnicianGap[] }; back: string; quick?: { items?: QuickSpec | null }; canAddUsers?: boolean }) {
   const w = await jobWorkshop(ctx, job.id);
   const rel = !w.delivery && can(ctx, "jobs", "view", job.branch_id) && (job.status === "ready" || (job.status === "invoiced" && !job.delivered_at)) ? await jobRelease(ctx, job.id) : null;
   const b = job.branch_id;
@@ -26,6 +27,8 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: {
   const active = ACTIVE.includes(job.status);
   const canAssign = active && (w.canSupervise || can(ctx, "jobs", "edit", b));
   const labour = lines.filter((l) => l.line_type === "labour" || l.line_type === "outside").filter((l) => l.approval_status === "approved");
+  // Foremen are off the list on purpose; mention them only when there is nobody else to pick.
+  const gaps = (m.techGaps ?? []).filter((g) => !m.technicians.length || !g.foreman);
   const assigned = (lineId: string) => w.assignments.filter((a) => a.job_line_id === lineId);
   return (
     <>
@@ -51,6 +54,8 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: {
                       <p className="small muted">Each technician sees the work in their bell and on My jobs. The clock starts when they tap Clock in, and the job moves to In progress then.</p>
                       {m.technicians.map((tech) => <label key={tech.id} className="check"><input type="checkbox" name="technician_id" value={tech.id} defaultChecked={mine.some((a) => a.technician_id === tech.id) || (!mine.length && l.technician_id === tech.id)} /> {tech.full_name}</label>)}
                       {!m.technicians.length && <div className="flash warn">{job.branch_name ?? "This branch"} has no technicians set up yet, so there is nobody to choose. {canAddUsers ? <>Add them under <a href="/admin/users">Admin, Users</a> with the role Technician at this branch.</> : "Ask the administrator to add the branch's technicians."}</div>}
+                      {gaps.length > 0 && <div className={m.technicians.length ? "small muted" : "flash warn"} data-testid="tech-gaps">{m.technicians.length ? "Not in this list:" : "Why nobody is listed:"}
+                        <ul style={{ margin: "4px 0 0 18px" }}>{gaps.map((g) => <li key={g.userId ?? g.employeeId ?? g.name}><b>{g.name}</b> {g.reason}</li>)}</ul></div>}
                       <div className="row" style={{ marginTop: 8 }}><div className="field"><label>Bay</label><select name="bay_id" defaultValue={job.bay_id ?? ""}><option value="">No bay</option>{m.bays.map((x) => <option key={x.id} value={x.id}>{x.code}</option>)}</select></div><button className="btn green shrink">Save technicians</button></div>
                     </form>
                   </Popup>

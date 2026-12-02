@@ -1,5 +1,6 @@
 import { Ctx } from "../access";
 import { withTx } from "../db";
+import { techniciansAt } from "./technicians";
 
 /** Pick lists for forms. Masters are shared data (no branch scope). */
 export async function masters(ctx: Ctx) {
@@ -15,8 +16,6 @@ export async function masters(ctx: Ctx) {
     bays: ctx.currentBranchId ? (await c.query("SELECT id, code FROM bay WHERE branch_id = $1 AND active ORDER BY code", [ctx.currentBranchId])).rows : [],
     paymentMethods: (await c.query("SELECT code, name, needs_reference FROM payment_method WHERE active ORDER BY sort, name")).rows,
     lookups: (await c.query("SELECT list, code, name_en FROM lookup_value WHERE active ORDER BY list, sort")).rows,
-    technicians: ctx.currentBranchId ? (await c.query(
-      "SELECT u.id, u.full_name FROM user_branch_role ubr JOIN app_user u ON u.id = ubr.user_id JOIN role r ON r.id = ubr.role_id WHERE r.code = 'technician' AND ubr.branch_id = $1 AND u.status = 'active' ORDER BY u.full_name",
-      [ctx.currentBranchId])).rows : [],
+    technicians: ctx.currentBranchId ? await techniciansAt(c, ctx.currentBranchId) : [],
   }));
 }
