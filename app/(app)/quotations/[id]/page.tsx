@@ -1,13 +1,13 @@
 import { headers } from "next/headers";
 import { requireCtx } from "@/lib/session";
 import { getEnquiry } from "@/lib/services/enquiries";
-import { getQuotationView, requestsOf } from "@/lib/services/quote-flow";
+import { getQuotationView, requestsOf, complaintsWithWork } from "@/lib/services/quote-flow";
 import { masters } from "@/lib/services/masters";
 import { listBundles, rankForVehicle, complaintList, suggestedServices } from "@/lib/services/bundles";
 import { quickSpec } from "@/lib/services/quick-add";
 import { can, canAnywhere, fieldLevel } from "@/lib/access";
 import { addSuggestedAction } from "@/app/actions";
-import { createJobFromQuoteAction } from "@/app/actions-quote";
+import { createJobFromQuoteAction, addComplaintWorkAction } from "@/app/actions-quote";
 import { WorkLines, QuotationPanel } from "@/components/WorkPanel";
 import { Flash, Link, Money, PageHead, Status, custName, plate, dt } from "@/components/ui";
 import { ManualMessage } from "@/components/ManualMessage";
@@ -40,6 +40,7 @@ export default async function QuotationPage({ params, searchParams }: { params: 
   const h = await headers();
   const origin = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("host") ?? "localhost:3000"}`;
   const suggested = open ? suggestedServices(e.complaints, complaints).filter((s) => !lines.some((l: { service_id?: string }) => l.service_id === s.id)) : [];
+  const withWork = open && canQuote ? await complaintsWithWork(ctx) : [];
   const quick = open && canQuote ? { items: await quickSpec(ctx, "items"), services: await quickSpec(ctx, "services") } : { items: null, services: null };
   const requests = requestsOf(e.service_asked, e.complaints);
   const approvedLines = lines.filter((l) => l.approval_status === "approved");
@@ -59,25 +60,10 @@ export default async function QuotationPage({ params, searchParams }: { params: 
     title = "The enquiry was closed as lost"; hint = e.lost_reason ?? "";
   } else if (e.status === "approved") {
     title = "Create the job card";
-    hint = `The customer approved ${approvedLines.length} line${approvedLines.length === 1 ? "" : "s"}. Only the approved work goes on the job card; declined work stays here and on the car's deferred work.`;
-    if (can(ctx, "jobs", "create", b)) action = <Popup id="create-job" wide title="Create the job card" label="Create job card" className="btn green">
-      <form action={createJobFromQuoteAction}>
-        <input type="hidden" name="enquiry_id" value={e.id} /><input type="hidden" name="$back" value={back} />
-        <p className="small">From {quotations[0]?.doc_no} at <b>{e.branch_name}</b>. These approved lines go on the job card:</p>
-        <table className="small"><tbody>{approvedLines.map((l) => <tr key={l.id}><td>{l.description}</td><td className="num">{D(l.qty).toString()}</td><td className="small muted">{l.for_request ? `for: ${l.for_request}` : ""}</td></tr>)}</tbody></table>
-        {canSeePrices && <p className="small">Approved amount: <b>AED <Money v={quotations[0]?.approved_total} /></b></p>}
-        <div className="row">
-          <div className="field"><label>Job type</label><select name="job_type"><option value="service">Service</option><option value="repair">Repair</option><option value="warranty_comeback">Warranty comeback</option><option value="internal">Internal</option><option value="recovery">Recovery</option></select></div>
-          <div className="field"><label>Original job no. (comebacks)</label><input name="original_job_no" placeholder="YAS-1402" /></div>
-        </div>
-        <div className="row">
-          <div className="field"><label>Promised delivery</label><input type="datetime-local" name="promised_at" /></div>
-          <div className="field"><label>Customer LPO no. (fleet)</label><input name="lpo_no" /></div>
-        </div>
-        <p className="small muted">The car does not need to be here yet. Check it in on the job card when it arrives (odometer, damage, photos); work starts after that. Parts for approved lines are committed now.</p>
-        <button className="btn green">Create job card</button>
-      </form>
-    </Popup>;
+    hint = `The customer approved ${approvedLines.length} line${approvedLines.length === 1 ? "" : "s"}${canSeePrices ? ` (AED ${D(quotations[0]?.approved_total ?? 0).toFixed(2)})` : ""}. Only the approved work goes on the job card; declined work stays here and on the car's deferred work.`;
+    // One press: everything already known (customer, car, complaints, approved work) goes on the job card, which opens.
+    // Nothing is typed again (UAT, 2 Dec). The car is checked in on the job card when it arrives.
+    if (can(ctx, "jobs", "create", b)) action = <form action={createJobFromQuoteAction}><input type="hidden" name="enquiry_id" value={e.id} /><input type="hidden" name="$back" value={back} /><button className="btn green">Create job card</button></form>;
   } else {
     const pending = lines.filter((l) => l.approval_status === "pending") as { id: string; description: string }[];
     const step = quoteStep({ q: quotations[0], quoteLines: quotationLines, pending, approvals, canEdit: canQuote, canApprove: canAnywhere(ctx, "approvals", "view"), isJob: false, canSave: true });
@@ -120,6 +106,18 @@ export default async function QuotationPage({ params, searchParams }: { params: 
               <div style={{ flex: 1 }}><b>Suggested from the complaints:</b>{" "}
                 {suggested.map((s) => <label key={s.id} className="shrink" style={{ marginRight: 12, whiteSpace: "nowrap" }}><input type="checkbox" name="service_id" value={s.id} defaultChecked /> {s.name}</label>)}</div>
               <button className="btn sm">Add to quotation</button>
+            </form>
+          )}
+          {canQuote && open && withWork.length > 0 && (
+            <form action={addComplaintWorkAction} className="callout info" style={{ alignItems: "center", gap: 8 }}>
+              <input type="hidden" name="enquiry_id" value={e.id} /><input type="hidden" name="$back" value={back} />
+              <label htmlFor="complaint_id" style={{ flex: "0 0 auto" }}><b>Add work for a complaint:</b></label>
+              <select id="complaint_id" name="complaint_id" required data-add="off" style={{ flex: 1, maxWidth: 420 }}>
+                <option value="">Choose the customer&apos;s complaint…</option>
+                {[...new Set(withWork.map((w) => w.group_name))].map((g) => <optgroup key={g} label={g}>{withWork.filter((w) => w.group_name === g).map((w) => <option key={w.id} value={w.id}>{w.name_en}</option>)}</optgroup>)}
+              </select>
+              <button className="btn sm">Add its standard work</button>
+              <span className="small muted">The service and parts set up for that complaint are added, each marked for it. Change them in the table.</span>
             </form>
           )}
           {!converted && <WorkLines quick={quick} owner={{ kind: "enquiry", id: e.id }} back={back} lines={lines} m={m} canEdit={canQuote} canSeePrices={canSeePrices}

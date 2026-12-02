@@ -73,7 +73,15 @@ export async function jobCardPrint(ctx: Ctx, jobId: string) {
   return withTx(ctx, async (c) => {
     const cust = (await c.query("SELECT name_ar FROM customer WHERE id = $1", [j.job.customer_id])).rows[0];
     const names = await arabicNamesIn(c, j.lines.map((l) => l.id as string), []);
-    return { job: { ...j.job, customer_name_ar: cust?.name_ar }, lines: j.lines.filter((l) => l.approval_status !== "declined"), names, setup: await setupIn(c, j.job.branch_id, "job_card") };
+    // Every technician on a line (a line can have more than one), for the workshop copy.
+    const techs: Record<string, string> = {};
+    for (const r of (await c.query(
+      `SELECT l.id, string_agg(DISTINCT u.full_name, ', ') names FROM job_line l JOIN job_assignment a ON a.job_line_id = l.id JOIN app_user u ON u.id = a.technician_id
+        WHERE l.job_card_id = $1 GROUP BY l.id`, [jobId])).rows) techs[r.id] = r.names;
+    const checkedInBy = j.job.checked_in_by ? (await c.query("SELECT full_name FROM app_user WHERE id = $1", [j.job.checked_in_by])).rows[0]?.full_name ?? null : null;
+    const photos = Number((await c.query("SELECT count(*) n FROM attachment WHERE entity = 'job_checkin' AND entity_id = $1", [jobId])).rows[0].n);
+    return { job: { ...j.job, customer_name_ar: cust?.name_ar, checked_in_name: checkedInBy, photo_count: photos },
+      lines: j.lines.filter((l) => l.approval_status === "approved" || l.approval_status === "pending"), techs, names, setup: await setupIn(c, j.job.branch_id, "job_card") };
   });
 }
 

@@ -37,7 +37,8 @@ test("customer at the counter: the answer is recorded without sending the quotat
   const q = (await adminQuery("SELECT status, sent_at FROM quotation WHERE id = $1", [qt.id]))[0];
   assert.equal(q.status, "approved");
   assert.ok(q.sent_at, "counted as sent when the customer answered");
-  assert.equal((await adminQuery("SELECT status FROM enquiry WHERE id = $1", [e.id]))[0].status, "approved");
+  // The answer makes the job card at once (UAT, 2 Dec).
+  assert.equal((await adminQuery("SELECT status FROM enquiry WHERE id = $1", [e.id]))[0].status, "converted");
   // A second answer on the same quotation is refused as before.
   await assert.rejects(recordDecisionsByStaff(priya, qt.id, await all(qt.id), "in_person", null), (x: unknown) => x instanceof AppError && x.code === "conflict");
 });

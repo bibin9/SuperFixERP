@@ -119,8 +119,9 @@ test("customer approval by link: line by line, declined lines release stock and 
   const ls = await qLines(q.id);
   await rejects(submitPublicDecisions(token, { [ls[0].id]: "approved" }), "validation"); // every line needs an answer
   await submitPublicDecisions(token, { [ls[0].id]: "approved", [ls[1].id]: "declined" });
-  assert.equal((await adminQuery("SELECT status FROM enquiry WHERE id = $1", [enqId]))[0].status, "approved");
-  assert.equal((await adminQuery("SELECT count(*) n FROM job_card WHERE enquiry_id = $1", [enqId]))[0].n, "0", "approval alone does not create the job card");
+  // UAT, 2 Dec: the customer's approval on the link makes the job card itself, as a draft waiting for the car.
+  assert.equal((await adminQuery("SELECT status FROM enquiry WHERE id = $1", [enqId]))[0].status, "converted");
+  assert.equal((await adminQuery("SELECT count(*) n FROM job_card WHERE enquiry_id = $1 AND checked_in_at IS NULL", [enqId]))[0].n, "1", "approval creates the draft job card");
   assert.equal((await adminQuery("SELECT count(*) n FROM deferred_work WHERE enquiry_id = $1", [enqId]))[0].n, "1");
   const jobId = (await createJobCard(priya, enqId, { odometer_in: String((odo += 100)) })).id;
   assert.equal((await adminQuery("SELECT status FROM job_card WHERE id = $1", [jobId]))[0].status, "approved");
@@ -154,7 +155,7 @@ test("a YES typed in WhatsApp is recorded by the advisor as a WhatsApp reply, wi
   assert.equal(l.decision, "approved");
   assert.equal(l.decision_channel, "whatsapp_reply");
   assert.equal(l.decision_note, "YES (16/11 19:30)");
-  assert.equal((await adminQuery("SELECT status FROM enquiry WHERE id = $1", [enqId]))[0].status, "approved");
+  assert.equal((await adminQuery("SELECT status FROM enquiry WHERE id = $1", [enqId]))[0].status, "converted");
 });
 
 test("full job to invoice to payment: VAT, ceiling, balanced books, idempotency and no double billing", async () => {

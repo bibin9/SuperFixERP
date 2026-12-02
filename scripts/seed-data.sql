@@ -595,3 +595,13 @@ SELECT x.g, x.n, x.a, s.id, x.o FROM (VALUES
  ('Tyres','Tyre puncture or worn tyres','إطار مثقوب أو مستهلك','TYRE-FIT',12),('Tyres','Car pulling to one side','السيارة تنحرف','ALIGN',13),
  ('Body','Body damage or scratches','أضرار في الهيكل',NULL,14)
 ) x(g, n, a, svc, o) LEFT JOIN service s ON s.code = x.svc;
+
+-- Standard parts for a complaint (UAT, 2 Dec): picking the complaint on a quotation adds its service and these parts.
+INSERT INTO complaint_part (complaint_id, item_id, qty)
+SELECT cc.id, i.id, x.q FROM (VALUES
+ ('Periodic service due','FLT-OIL-90915',1),('Periodic service due','OIL-5W30-L',5),('Periodic service due','FLT-AIR-17801',1),
+ ('Oil change due','FLT-OIL-90915',1),('Oil change due','OIL-5W30-L',5),
+ ('Squeaking or grinding noise when braking','BRK-PAD-FR-LC',1),
+ ('Battery weak or car not starting','BAT-70AH',1),
+ ('Engine overheating','CLT-L',4)
+) x(c, p, q) JOIN customer_complaint cc ON cc.name_en = x.c JOIN item i ON i.part_no = x.p;

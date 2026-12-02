@@ -51,6 +51,13 @@ export const MASTERS: MDef[] = [
       { name: "service_id", label: "Suggested service", type: "select", sql: "SELECT id::text, code || ' · ' || name_en FROM service WHERE active ORDER BY code" },
       { name: "sort", label: "Order in the list", type: "number", dp: 0, min: 0 },
     ] },
+  { key: "complaint-parts", title: "Standard parts for a complaint", group: "Front office", table: "complaint_part", pk: ["id"], autoId: true, hasActive: true, order: "complaint_id, item_id",
+    note: "Picking a complaint on the quotation adds its suggested service (set on the complaint) and these parts, each marked as for that complaint. The advisor can change or remove them.",
+    fields: [
+      { name: "complaint_id", label: "Complaint", type: "select", required: true, sql: "SELECT id::text, group_name || ' · ' || name_en FROM customer_complaint WHERE active ORDER BY group_name, sort, name_en" },
+      { name: "item_id", label: "Part", type: "select", required: true, sql: "SELECT id::text, part_no || ' · ' || description FROM item WHERE active ORDER BY part_no" },
+      { name: "qty", label: "Quantity", type: "number", required: true, dp: 3, min: 0.001 },
+    ] },
   { key: "items", title: "Parts and items", group: "Stock", table: "item", pk: ["id"], autoId: true, hasActive: true, order: "part_no",
     note: "Item master shared by all branches. Cost is kept per branch by the stock ledger and is not edited here.",
     fields: [

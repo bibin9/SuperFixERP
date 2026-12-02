@@ -52,6 +52,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const canIssue = can(ctx, "stock", "edit", b);
   const discountEdit = fieldLevel(ctx, "discount", b) === "edit";
   const back = `/jobs/${id}`;
+  // A job card made by the customer's approval is a draft until the car is here and the job card is saved (UAT, 2 Dec).
+  const draft = !job.checked_in_at && ["approved", "awaiting_parts"].includes(job.status);
   const unbilled = lines.filter((l) => !l.removed && l.approval_status === "approved" && !l.warranty_claim_id && !invoicedLines.has(l.id)).length;
   const open = !["ready", "delivered", "invoiced", "closed", "cancelled"].includes(job.status);
   const msgs = canEdit ? await messagesFor(ctx, { jobId: id }) : [];
@@ -88,13 +90,23 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   return (
     <>
       <PageHead title={`Job card ${job.doc_no}`} sub={`${plate(job)} · ${job.make} ${job.model} ${job.model_year ?? ""} · ${custName(job)} · ${job.mobile} · ${job.branch_name}`}>
-        <Status s={job.status} />{late && <span className="pill red">Late</span>}{!job.checked_in_at && !["cancelled", "closed"].includes(job.status) && <span className="pill amber">Car not checked in</span>}
+        <Status s={job.status} />{late && <span className="pill red">Late</span>}{draft && <span className="pill amber" title="Made from the customer's approval. Complete the vehicle and check-in, then Save job card.">Draft</span>}
         <Link className="btn ghost sm" href={`/vehicles/${job.vehicle_id}`}>Vehicle page</Link>
         <Link className="btn ghost sm" href={`/print/job-card/${job.id}`}>Print job card</Link>
       </PageHead>
       <Flash sp={sp} />
       <ManualMessage ctx={ctx} id={sp.msg} back={`${back}?msg=${sp.msg ?? ""}`} />
       <p className="small muted">Created from enquiry <Link href={`/enquiries/${job.enquiry_id}`}>{job.enquiry_no}</Link>{job.source_quote_no ? <> and the approved quotation <Link href={`/quotations/${job.source_quotation_id}`}>{job.source_quote_no}</Link></> : " after the customer approved the quotation"}.</p>
+
+      {photos.some((p) => p.mime.startsWith("image/") && p.mime !== "image/heic") && (
+        <div className="jobthumbs" aria-label="Photos of the car">
+          {photos.filter((p) => p.mime.startsWith("image/") && p.mime !== "image/heic").slice(0, 8).map((p) => (
+            <a key={p.id} href={`/api/attachments/${p.id}`} target="_blank" rel="noreferrer" title={p.file_name}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}<img src={`/api/attachments/${p.id}`} alt={p.file_name.replace(/\.[a-z0-9]+$/i, "")} loading="lazy" />
+            </a>))}
+          <a className="small" href="#checkin">{photos.length} photo{photos.length === 1 ? "" : "s"}</a>
+        </div>
+      )}
 
       {(() => {
         // One clear next step for the stage the job is at; everything else stays below or under "More".
@@ -118,9 +130,9 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         else if (job.status === "closed") { title = "Job finished"; hint = "Paid and handed over. Nothing left to do."; }
         else if ((job.status === "approved" || job.status === "awaiting_parts") && !job.checked_in_at) {
           // The job card can be made before the car arrives (UAT, 2 Dec); work starts only after check-in.
-          title = "Check the car in when it arrives";
-          hint = `The job card waits for the car. When it is here, enter the odometer and save the check-in (damage, photos, signature). Nobody can clock in before that.${toFind.length ? ` Meanwhile, find the parts that are not in stock: ${toFind.map((l) => l.description).join(", ")}.` : ""}`;
-          if (canEdit) primary = <>{<a className="btn green" href="#checkin-form">Check the car in</a>}{toFind.length > 0 && <> <a className="btn ghost" href={`#source-${toFind[0].id}`}>Find the missing parts</a></>}</>;
+          title = "Draft: complete the job card when the car arrives";
+          hint = `Customer, car, complaints and the approved work are already filled in from the quotation. When the car is here, enter the odometer, fuel and any missing vehicle details, mark the damage, take the photos and press Save job card. Nobody can clock in before that.${toFind.length ? ` Meanwhile, find the parts that are not in stock: ${toFind.map((l) => l.description).join(", ")}.` : ""}`;
+          if (canEdit) primary = <>{<a className="btn green" href="#checkin-form">Complete the job card</a>}{toFind.length > 0 && <> <a className="btn ghost" href={`#source-${toFind[0].id}`}>Find the missing parts</a></>}</>;
           else who = "A branch user checks the car in.";
         }
         else if ((job.status === "approved" || job.status === "awaiting_parts") && toFind.length > 0) {
@@ -312,16 +324,21 @@ export default async function JobPage({ params, searchParams }: { params: Promis
       </div>
 
       <details className="card fold" id="checkin" open={!job.checked_in_at || (!job.checkin_signature && ["approved", "awaiting_parts"].includes(job.status))}>
-        <summary><h2>Check-in: odometer, damage, photos and signature <span className="small muted">{!job.checked_in_at ? "car not checked in yet" : job.checkin_signature ? `checked in · signed by ${job.checkin_signed_name} · ${photos.length} photo${photos.length === 1 ? "" : "s"}` : `checked in ${dt(job.checked_in_at)} · not signed yet`}</span></h2></summary>
+        <summary><h2>{draft ? "Complete the job card: vehicle, check-in and photos" : "Check-in: odometer, damage, photos and signature"} <span className="small muted">{!job.checked_in_at ? "draft, waiting for the car" : job.checkin_signature ? `checked in · signed by ${job.checkin_signed_name} · ${photos.length} photo${photos.length === 1 ? "" : "s"}` : `checked in ${dt(job.checked_in_at)} · not signed yet`}</span></h2></summary>
         <div className="checkin-grid">
           <div>
-            <h3>Damage on arrival</h3>
+            <h3>{draft ? "The car on arrival" : "Damage on arrival"}</h3>
             {canEdit && !["closed", "cancelled"].includes(job.status) ? (
-              <form action={checkinAction} id="checkin-form">
+              <form action={checkinAction} id="checkin-form" encType="multipart/form-data">
                 <input type="hidden" name="job_id" value={id} />
+                {draft && <input type="hidden" name="$draft" value="1" />}
                 <div className="row">
-                  <div className="field"><label>Odometer (km){job.checked_in_at ? "" : " *"}</label><input name="odometer_in" inputMode="numeric" defaultValue={job.odometer_in ?? ""} required={!job.odometer_in} /></div>
-                  <div className="field"><label>Fuel (0 to 8)</label><input name="fuel_level" type="number" min={0} max={8} defaultValue={job.fuel_level ?? ""} /></div>
+                  <div className="field"><label>Odometer (km)</label><input name="odometer_in" inputMode="numeric" defaultValue={job.odometer_in ?? job.enquiry_odometer ?? ""} required={!job.odometer_in}
+                    placeholder={job.vehicle_odometer ? `last ${job.vehicle_odometer}` : ""} />{job.vehicle_odometer && !job.odometer_in ? <span className="small muted">Last reading {Number(job.vehicle_odometer).toLocaleString()} km</span> : null}</div>
+                  <div className="field"><label>Fuel (0 to 8)</label><input name="fuel_level" type="number" min={0} max={8} defaultValue={job.fuel_level ?? job.enquiry_fuel ?? ""} /></div>
+                  {!job.vin ? <div className="field"><label>VIN (chassis no.)</label><input name="vin" maxLength={17} autoCapitalize="characters" placeholder="Not on the car's record yet" /></div>
+                    : <div className="field"><label>VIN</label><div className="small" style={{ padding: "8px 0" }}>{job.vin}</div></div>}
+                  <div className="field"><label>Colour</label><input name="colour" defaultValue={job.colour ?? ""} /></div>
                 </div>
                 <CarDamage initial={job.damage_marks ?? []} />
                 {!job.checkin_signature && <>
@@ -330,7 +347,12 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                   <div className="field"><label>Signed by</label><input name="signed_name" defaultValue={custName(job)} /></div>
                   <SignaturePad />
                 </>}
-                <button className={job.checked_in_at ? "btn sm" : "btn green sm"} style={{ marginTop: 10 }}>{job.checked_in_at ? "Save check-in" : "Check the car in"}</button>
+                {draft && <>
+                  <h3>Photos of the car</h3>
+                  <p className="small muted">Take them now; they are saved with the job card. More can be added later on the right.</p>
+                  <div className="row">{["Front", "Rear", "Left side", "Right side"].map((l) => <div key={l} className="field"><label>{l}</label><input type="file" name={`photo_${l.replace(/ /g, "_")}`} accept="image/jpeg,image/png,image/webp,image/heic" capture="environment" /></div>)}</div>
+                </>}
+                <button className={job.checked_in_at ? "btn sm" : "btn green"} style={{ marginTop: 10 }}>{job.checked_in_at ? "Save check-in" : "Save job card"}</button>
               </form>
             ) : <CarDamage initial={job.damage_marks ?? []} readOnly />}
             {job.checkin_signature && <div className="sigshow"><div className="small muted">Signed by <b>{job.checkin_signed_name}</b> · {dt(job.checkin_signed_at)}</div>

@@ -13,9 +13,13 @@ export default async function NewBill({ searchParams }: { searchParams: Promise<
   const [open, m] = await Promise.all([unbilledLines(ctx, sp.supplier_id), masters(ctx)]);
   const sup = m.suppliers.find((s) => s.id === sp.supplier_id);
   const types = m.lookups.filter((l) => l.list === "expense_type");
+  // What was received is billed as received (UAT, 2 Dec): opened from a purchase order, or when only one receipt is
+  // open, its quantities and costs are filled in; the user only types the supplier's invoice number.
+  const receipts = new Set(open.map((l) => l.grn_no));
+  const fill = (l: { grn_no: string; po_no: string }) => (sp.po ? l.po_no === sp.po : sp.grn ? l.grn_no === sp.grn : receipts.size === 1);
   return (
     <>
-      <PageHead title={`Supplier bill · ${sup?.name_en ?? ""}`} sub="Tick nothing you have not received. Lines that are not stock (e.g. a service) go to an expense account." />
+      <PageHead title={`Supplier bill · ${sup?.name_en ?? ""}`} sub="What was received is filled in from the receipt: check it against the supplier's invoice and clear any line not on this bill. Lines that are not stock (e.g. a service) go to an expense account." />
       <PurchTabs at="/purchasing/bills" />
       <Flash sp={sp} />
       <form action={billAction} className="card">
@@ -27,7 +31,7 @@ export default async function NewBill({ searchParams }: { searchParams: Promise<
           <tbody>{open.map((l) => (
             <tr key={l.id}><td>{l.grn_no}<div className="small muted">{l.po_no}</div></td><td>{l.part_no}<div className="small muted">{l.description}</div></td>
               <td className="num">{D(l.open_qty).toString()}</td><td className="num">{"unit_cost" in l ? <Money v={l.unit_cost} /> : "—"}</td>
-              <td><input name={`bq[${l.id}]`} placeholder={D(l.open_qty).toString()} style={{ width: 90, minWidth: 70 }} /></td>
+              <td><input name={`bq[${l.id}]`} placeholder={D(l.open_qty).toString()} defaultValue={fill(l) ? D(l.open_qty).toString() : ""} style={{ width: 90, minWidth: 70 }} /></td>
               <td><input name={`bp[${l.id}]`} defaultValue={"unit_cost" in l ? D(l.unit_cost).toString() : ""} style={{ width: 110, minWidth: 80 }} /></td></tr>
           ))}{!open.length && <tr><td colSpan={6} className="muted">Nothing received from this supplier is waiting for a bill.</td></tr>}</tbody></table>
         <h3 style={{ marginTop: 16 }}>Other lines (not stock)</h3>
