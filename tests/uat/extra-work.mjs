@@ -76,7 +76,7 @@ await step("EW-04", "Adding labour for it closes the report as quoted", async ()
 });
 
 await step("EW-05", "Customer says yes: Next step says to assign the extra work", async () => {
-  await priya.click("#quote button:has-text('Save new revision')"); await until(priya, /Send the extra work/);
+  await priya.click("#save-quote button"); await until(priya, /Send the extra work/);
   await priya.locator(".nextstep a:has-text('Customer is here')").click(); const d = open(priya).first(); await d.waitFor();
   await d.locator("button:has-text('Record answer')").click(); await closed(priya); await until(priya, /Assign the extra work/);
   await shot(priya, "EW-05-assign"); return (await box(priya)).replace(/\s+/g, " ");

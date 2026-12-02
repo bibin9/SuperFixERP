@@ -57,7 +57,7 @@ await step("NS-01", "Walk-in: enquiry for a new customer and car, labour added",
 });
 
 await step("NS-02", "Discount above the advisor's limit: next step says a manager must approve", async () => {
-  await priya.fill("#quote input[name=doc_discount]", "60"); await priya.click("#quote button:has-text('Save quotation')"); await until(priya, /Waiting for manager approval/);
+  await priya.fill("#save-quote input[name=doc_discount]", "60"); await priya.click("#save-quote button"); await until(priya, /Waiting for manager approval/);
   must(/Approvals/.test(await box(priya)), "no word on where it is approved: " + await box(priya));
   await shot(priya, "02-manager-approval");
   return await box(priya);
@@ -75,7 +75,7 @@ await step("NS-03", "Manager turns it down: advisor is told to change it and sav
   must(!/Send/.test(t), "still says send");
   await shot(priya, "03-rejected");
   // Change it: no overall discount this time.
-  await priya.fill("#quote input[name=doc_discount]", ""); await priya.click("#quote button:has-text('Save new revision')"); await until(priya, /Send the quotation/);
+  await priya.fill("#save-quote input[name=doc_discount]", ""); await priya.click("#save-quote button"); await until(priya, /Send the quotation/);
   return b;
 });
 
@@ -111,7 +111,7 @@ await step("NS-07", "Extra work on a running job: quote it, then send it, then t
   await priya.locator(".nextstep button:has-text('Start work')").click(); await until(priya, /Send to quality check/);
   const d = await pop(priya, "+ Add labour"); await d.locator("select[name=service_id]").selectOption({ index: 2 }); await d.locator("button:has-text('Add labour')").click(); await closed(priya); await until(priya, /Quote the extra work/);
   await shot(priya, "07-quote-extra");
-  await priya.click("#quote button:has-text('Save new revision')"); await until(priya, /Send the extra work to the customer/);
+  await priya.click("#save-quote button"); await until(priya, /Send the extra work to the customer/);
   await priya.click("#quote button:has-text('Prepare approval message')"); await priya.waitForURL(/msg=/); await reload(priya);
   must(/Wait for the customer's answer/.test(await next(priya)), "after sending: " + await next(priya));
   await priya.locator(".nextstep a:has-text('Record the answer')").click(); const r = open(priya).first(); await r.waitFor();
