@@ -189,6 +189,9 @@ export async function saveQuotationAction(fd: FormData) {
   const ctx = await requireCtx();
   const back = String(fd.get("$back"));
   await run(back, async () => {
+    // The lines are edited in the table and saved with the quotation (no Save button on each line).
+    const { updateLinesFromForm } = await import("@/lib/services/quote-flow");
+    await updateLinesFromForm(ctx, obj(fd));
     const r = await saveQuotation(ctx, String(fd.get("enquiry_id")), obj(fd));
     return withQ(back, "ok", r.status === "pending_internal_approval" ? `Quotation ${r.docNo} saved and sent for manager approval: ${r.reasons.join("; ")}` : `Quotation ${r.docNo} saved and ready to send`);
   });
@@ -295,9 +298,13 @@ export async function checkinAction(fd: FormData) {
 export async function checkinPhotoAction(fd: FormData) {
   const ctx = await requireCtx();
   const jobId = String(fd.get("job_id"));
-  const f = fd.get("photo");
-  const file = f instanceof File && f.size ? { name: f.name, type: f.type, bytes: Buffer.from(await f.arrayBuffer()) } : undefined;
-  await run(`/jobs/${jobId}`, async () => { await addCheckinPhoto(ctx, jobId, String(fd.get("label") || ""), file); }, "Photo added");
+  // Several photos can be chosen at once; each is saved with the same label.
+  const files = await Promise.all(fd.getAll("photo").filter((f): f is File => f instanceof File && f.size > 0)
+    .map(async (f) => ({ name: f.name, type: f.type, bytes: Buffer.from(await f.arrayBuffer()) })));
+  await run(`/jobs/${jobId}`, async () => {
+    if (!files.length) await addCheckinPhoto(ctx, jobId, String(fd.get("label") || ""), undefined);
+    for (const file of files) await addCheckinPhoto(ctx, jobId, String(fd.get("label") || ""), file);
+  }, files.length > 1 ? `${files.length} photos added` : "Photo added");
 }
 
 export async function confirmMessageAction(fd: FormData) {

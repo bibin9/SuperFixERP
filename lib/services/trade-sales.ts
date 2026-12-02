@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { linesFromForm, onLine } from "../line-form";
 import { Ctx, assertCan, can, canSee, roleAt } from "../access";
 import { withTx } from "../db";
 import { forbidden, invalid, notFound } from "../errors";
@@ -85,6 +86,19 @@ export async function addOrderLine(ctx: Ctx, id: string, f: { item_id?: string; 
 }
 
 /** A change made in the line table: the line is priced again with the same checks as a new one, keeping its number. */
+/** The line edits sent with Save changes under the parts table; a line that did not change is left alone. */
+export async function updateOrderLines(ctx: Ctx, id: string, f: Record<string, unknown>) {
+  for (const [lineId, lf] of linesFromForm(f, ["qty", "price", "discount"])) {
+    const l = await withTx(ctx, async (c) => (await c.query("SELECT * FROM sales_order_line WHERE id = $1 AND order_id = $2", [lineId, id])).rows[0]);
+    if (!l) continue;
+    const same = (v: string | undefined, cur: unknown) => v === undefined || v === "" ? true : (() => { try { return D(v).eq(D(String(cur ?? 0))); } catch { return false; } })();
+    if (same(lf.qty, l.qty) && same(lf.price, l.unit_price) && (lf.discount === undefined || (lf.discount === "" ? D(l.discount_amount ?? 0).eq(0) : same(lf.discount, l.discount_amount)))) continue;
+    // A blank price keeps the line's price, not the price list.
+    try { await updateOrderLine(ctx, id, lineId, { qty: lf.qty || l.qty, price: lf.price || D(l.unit_price).toFixed(2), discount: lf.discount }); }
+    catch (e) { onLine(l.line_no, e); }
+  }
+}
+
 export async function updateOrderLine(ctx: Ctx, id: string, lineId: string, f: { qty?: unknown; price?: unknown; discount?: unknown }) {
   return withTx(ctx, async (c) => {
     const o = await lockOrder(c, ctx, id);

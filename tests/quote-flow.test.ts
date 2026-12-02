@@ -11,7 +11,7 @@ import { AppError } from "../lib/errors";
 import { addEnquiryLine, addJobLine, assignTechnician, changeStatus, saveCheckin } from "../lib/services/jobs";
 import { createEnquiry, createJobCard, listEnquiries } from "../lib/services/enquiries";
 import { saveQuotation, sendQuotation, recordDecisionsByStaff } from "../lib/services/quotations";
-import { createQuotation, listQuotations, updateLine, parsePick, getQuotationView, addComplaintWork, complaintsWithWork } from "../lib/services/quote-flow";
+import { createQuotation, listQuotations, updateLine, updateLinesFromForm, parsePick, getQuotationView, addComplaintWork, complaintsWithWork } from "../lib/services/quote-flow";
 import * as ws from "../lib/services/workshop";
 import { storeQueue } from "../lib/services/stock-ops";
 
@@ -145,6 +145,23 @@ test("a line not answered yet is changed in place; an answered one is not; the o
   assert.throws(() => parsePick({ pick: "" }), /Choose the work or part/);
   assert.throws(() => parsePick({ pick: "outside" }), /Describe/);
   assert.deepEqual(parsePick({ pick: `svc:${service}` }), { line_type: "labour", service_id: service });
+});
+
+test("one Save quotation saves the lines edited in the table; an unchanged line is left alone, a bad one names its line", async () => {
+  const { priya, e } = await enquiry();
+  await createQuotation(priya, e.id);
+  const a = await addEnquiryLine(priya, e.id, parsePick({ pick: "outside", description: "Alignment at supplier", unit_price: "80" }));
+  const b = await addEnquiryLine(priya, e.id, parsePick({ pick: "outside", description: "Wheel balancing", unit_price: "40" }));
+  const before = (await adminQuery("SELECT version FROM job_line WHERE id = $1", [b.id]))[0].version;
+  await updateLinesFromForm(priya, { [`ln.${a.id}.qty`]: "3", [`ln.${a.id}.description`]: "Alignment (4 wheels)", [`ln.${b.id}.qty`]: "1", [`ln.${b.id}.unit_price`]: "40.00", doc_discount: "" });
+  const rows = await adminQuery("SELECT id, qty, description, version FROM job_line WHERE id = ANY($1)", [[a.id, b.id]]);
+  const ra = rows.find((r) => r.id === a.id)!; const rb = rows.find((r) => r.id === b.id)!;
+  assert.equal(Number(ra.qty), 3);
+  assert.equal(ra.description, "Alignment (4 wheels)");
+  assert.equal(rb.version, before);
+  const q = await saveQuotation(priya, e.id, {});
+  assert.ok(q.docNo);
+  await assert.rejects(updateLinesFromForm(priya, { [`ln.${b.id}.qty`]: "-1" }), /^Error: Line \d+: Quantity/);
 });
 
 test("extra work: only the extra item goes to the customer, and once approved it is the finder's job", async () => {

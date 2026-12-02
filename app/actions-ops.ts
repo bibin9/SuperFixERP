@@ -85,6 +85,7 @@ export async function poLineAction(fd: FormData) {
   const id = String(fd.get("po_id"));
   await run(`/purchasing/${id}`, async () => {
     if (fd.get("remove")) await pu.removePoLine(ctx, String(fd.get("remove")));
+    else if (fd.get("save")) { await pu.updatePoLines(ctx, id, obj(fd)); return `/purchasing/${id}?ok=Changes saved`; }
     else if (fd.get("update")) { await pu.updatePoLine(ctx, String(fd.get("update")), obj(fd)); return `/purchasing/${id}?ok=Line saved`; }
     else await pu.addPoLine(ctx, id, obj(fd));
   });
@@ -94,6 +95,7 @@ export async function poStepAction(fd: FormData) {
   const id = String(fd.get("po_id"));
   const step = String(fd.get("step"));
   await run(`/purchasing/${id}`, async () => {
+    if (step === "submit") await pu.updatePoLines(ctx, id, obj(fd));
     if (step === "submit") { const s = await pu.submitPo(ctx, id); return `/purchasing/${id}?ok=${s === "approved" ? "Approved (within the limit that needs no approval)" : "Sent for approval"}`; }
     if (step === "cancel") await pu.cancelPo(ctx, id);
     if (step === "return") { const r = await pu.returnToSupplier(ctx, String(fd.get("grn_id")), { reason: String(fd.get("reason") ?? ""), note: String(fd.get("note") ?? ""), qty: keyed(fd, "rq") }); return `/purchasing/${id}?ok=${encodeURIComponent(`${r.docNo}: parts returned to the supplier`)}`; }
@@ -277,11 +279,13 @@ export async function tradeStepAction(fd: FormData) {
   const ctx = await requireCtx();
   const id = String(fd.get("id"));
   const step = String(fd.get("step"));
-  const msg: Record<string, string> = { add: "Part added", update: "Line saved", remove: "Line removed", confirm: "Confirmed: this is now a sales order", cancel: "Cancelled" };
+  const msg: Record<string, string> = { add: "Part added", update: "Line saved", save: "Changes saved", remove: "Line removed", confirm: "Confirmed: this is now a sales order", cancel: "Cancelled" };
   await run(`/billing/trade/${id}`, async () => {
     if (step === "add") await ts.addOrderLine(ctx, id, obj(fd));
     if (step === "remove") await ts.removeOrderLine(ctx, id, String(fd.get("line_id")));
     if (step === "update") await ts.updateOrderLine(ctx, id, String(fd.get("line_id")), obj(fd));
+    // Line edits in the table are saved with Save changes, and with Confirm (no Save button on each line).
+    if (step === "save" || step === "confirm") await ts.updateOrderLines(ctx, id, obj(fd));
     if (step === "confirm") await ts.confirmOrder(ctx, id, obj(fd));
     if (step === "cancel") await ts.cancelOrder(ctx, id);
     if (step === "deliver") {

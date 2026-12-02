@@ -1,7 +1,7 @@
 import { ScanBox } from "@/components/ScanBox";
 import { addBundleAction, removeBundleAction, removeLineAction, saveQuotationAction, sendQuotationAction, staffDecisionAction, issueAction, returnToStoreAction, withdrawLineAction } from "@/app/actions";
 import { serialAction } from "@/app/actions-ops";
-import { addPickedLineAction, updateLineAction, requestPartFromBranchAction, orderPartAction } from "@/app/actions-quote";
+import { addPickedLineAction, requestPartFromBranchAction, orderPartAction } from "@/app/actions-quote";
 import type { LineSourcing } from "@/lib/services/part-sourcing";
 import { Link, Money, Status } from "./ui";
 import { D } from "@/lib/money";
@@ -52,7 +52,6 @@ export function WorkLines(p: {
         <tbody>{p.lines.map((l) => {
           // Editable in place: not answered by the customer yet, nothing issued, and the page is open for changes.
           const ed = p.canEdit && p.open && l.approval_status === "pending" && !D(l.issued_qty ?? 0).gt(0);
-          const fid = `ln-${l.id}`;
           const service = l.item_type === "service";
           return (
           <tr key={l.id}>
@@ -69,8 +68,8 @@ export function WorkLines(p: {
               return (
                 <Popup id={`line-${l.id}`} title={`Line ${l.line_no}: ${l.description}`} label={l.description} className="linkbtn">
                   <p className="small muted" style={{ marginTop: 0 }}><Status s={l.approval_status} /> {l.line_type === "outside" ? "outside work" : service ? "service item" : l.line_type}{l.technician_name ? ` · ${l.technician_name}` : ""}{l.item_id && !service && isJob ? ` · issued ${D(l.issued_qty).toString()} of ${D(l.qty).toString()}` : ""}</p>
-                  {editDesc && <form action={updateLineAction}><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={`${p.back}#lines`} />
-                    <div className="field"><label>Description</label><input name="description" defaultValue={l.description} required /></div><button className="btn sm">Save description</button></form>}
+                  {editDesc && <div className="field"><label>Description</label><input form="save-quote" name={`ln.${l.id}.description`} defaultValue={l.description} required />
+                    <div className="small muted">Saved with <b>Save quotation</b> under the lines.</div></div>}
                   {p.sourcing?.lines[l.id] && <p className="flash warn small">Not in stock here: {p.sourcing.lines[l.id].short} short. <a href={`#source-${l.id}`}>{p.sourcing.lines[l.id].status ? "See where the part is" : "Find the part in another branch or order it"}</a></p>}
                   {canIssueHere && <form action={issueAction} className="row" style={{ marginTop: 8, alignItems: "flex-end" }}><input type="hidden" name="job_id" value={p.owner.id} /><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="request_key" value={crypto.randomUUID()} />
                     <div className="field"><label>Issue from the store (qty)</label><input name="qty" defaultValue={D(l.qty).minus(l.issued_qty).toString()} /></div><button className="btn shrink">Issue</button></form>}
@@ -90,10 +89,10 @@ export function WorkLines(p: {
               <div className="small muted">{service ? "service item" : l.line_type === "outside" ? "outside work" : l.line_type}{l.bundle_group ? ` · from ${bundleName(l.bundle_id)}` : ""}{l.standard_hours ? ` · std ${D(l.standard_hours).toFixed(2)} h` : ""}</div>
               {l.extra_work && <span className="pill violet">Extra work{l.approval_status === "pending" ? ": waiting for the customer" : l.approval_status === "approved" ? ": customer approved" : ""}</span>}
               {l.below_margin && <span className="pill red">Needs manager approval: price below allowed level</span>}</td>
-            <td className="small">{ed ? <input form={fid} name="for_request" defaultValue={l.for_request ?? ""} list={`req-${p.owner.id}`} placeholder="e.g. noise from front" aria-label="For which customer request" style={{ minWidth: 120 }} /> : (l.for_request ?? <span className="muted">—</span>)}</td>
-            <td className="num">{ed ? <input form={fid} name="qty" defaultValue={D(l.qty).toString()} inputMode="decimal" aria-label="Quantity or hours" style={{ width: 70, minWidth: 60 }} /> : D(l.qty).toString()}</td>
-            {p.canSeePrices && <td className="num">{ed && (p.priceEdit || l.line_type === "outside") && "unit_price" in l ? <input form={fid} name="unit_price" defaultValue={D(l.unit_price).toFixed(2)} inputMode="decimal" aria-label="Unit price" style={{ width: 90, minWidth: 70 }} /> : <Money v={l.unit_price} />}</td>}
-            {p.canSeePrices && <td className="num">{ed && p.discountEdit && "discount_amount" in l ? <input form={fid} name="discount_amount" defaultValue={D(l.discount_amount).toFixed(2)} inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /> : "discount_amount" in l ? <Money v={l.discount_amount} /> : "—"}</td>}
+            <td className="small">{ed ? <input form="save-quote" name={`ln.${l.id}.for_request`} defaultValue={l.for_request ?? ""} list={`req-${p.owner.id}`} placeholder="e.g. noise from front" aria-label="For which customer request" style={{ minWidth: 120 }} /> : (l.for_request ?? <span className="muted">—</span>)}</td>
+            <td className="num">{ed ? <input form="save-quote" name={`ln.${l.id}.qty`} defaultValue={D(l.qty).toString()} inputMode="decimal" aria-label="Quantity or hours" style={{ width: 70, minWidth: 60 }} /> : D(l.qty).toString()}</td>
+            {p.canSeePrices && <td className="num">{ed && (p.priceEdit || l.line_type === "outside") && "unit_price" in l ? <input form="save-quote" name={`ln.${l.id}.unit_price`} defaultValue={D(l.unit_price).toFixed(2)} inputMode="decimal" aria-label="Unit price" style={{ width: 90, minWidth: 70 }} /> : <Money v={l.unit_price} />}</td>}
+            {p.canSeePrices && <td className="num">{ed && p.discountEdit && "discount_amount" in l ? <input form="save-quote" name={`ln.${l.id}.discount_amount`} defaultValue={D(l.discount_amount).toFixed(2)} inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /> : "discount_amount" in l ? <Money v={l.discount_amount} /> : "—"}</td>}
             <td><Status s={l.approval_status} /></td>
             <td className="small">{service ? <span className="muted">service, not from the store</span> : l.item_id && l.approval_status !== "deferred" ? (isJob ? <>
               {l.committed_qty !== null && l.committed_qty !== undefined && <div>committed {D(l.committed_qty).toString()}{D(l.back_ordered ?? 0).gt(0) && !p.sourcing?.lines[l.id] && <span className="pill amber"> back-ordered {D(l.back_ordered).toString()}</span>}</div>}
@@ -103,7 +102,7 @@ export function WorkLines(p: {
             : <span className="muted">—</span>}</td>
             {isJob && <td className="small">{l.technician_name ?? (l.line_type === "labour" && p.open && l.approval_status === "approved" ? <span className="muted">{partsWaiting ? "after the parts are issued" : "assign below"}</span> : "")}</td>}
             <td style={{ whiteSpace: "nowrap" }}>
-              {ed && <form id={fid} action={updateLineAction} style={{ display: "inline" }}><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={`${p.back}#lines`} /><button className="btn sm">Save</button></form>}</td>
+              </td>
           </tr>
           );
         })}

@@ -1,3 +1,4 @@
+import { AutoUploadFile } from "@/components/AutoSubmit";
 import { RecordHistory } from "@/components/RecordHistory";
 import { RunForm, RunsTable } from "@/components/RunsPanel";
 import { runOptions, runsFor, canEditRuns } from "@/lib/services/runs";
@@ -368,8 +369,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
               <form action={checkinPhotoAction} className="row" style={{ marginTop: 10, alignItems: "flex-end" }}>
                 <input type="hidden" name="job_id" value={id} />
                 <div className="field"><label>What it shows</label><select name="label">{PHOTO_LABELS.map((l) => <option key={l}>{l}</option>)}</select></div>
-                <div className="field"><label>Photo</label><input type="file" name="photo" accept="image/jpeg,image/png,image/webp,image/heic" capture="environment" required /></div>
-                <button className="btn sm shrink">Add photo</button>
+                <div className="field"><label>Add photos (they upload when chosen)</label><AutoUploadFile name="photo" multiple accept="image/jpeg,image/png,image/webp,image/heic" /></div>
               </form>
             )}
             <p className="small muted">JPG, PNG or HEIC, up to 5 MB each, at most 12 per job card.</p>
