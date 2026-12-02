@@ -26,49 +26,11 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: {
   const b = job.branch_id;
   const lateNoReason = job.status === "quality_check" && !job.delay_reason && !!job.promised_at && new Date(job.promised_at) < new Date();
   const active = ACTIVE.includes(job.status);
-  const canAssign = active && (w.canSupervise || can(ctx, "jobs", "edit", b));
   const labour = lines.filter((l) => l.line_type === "labour" || l.line_type === "outside").filter((l) => l.approval_status === "approved");
-  // Foremen are off the list on purpose; mention them only when there is nobody else to pick.
-  const gaps = (m.techGaps ?? []).filter((g) => !m.technicians.length || !g.foreman);
-  const assigned = (lineId: string) => w.assignments.filter((a) => a.job_line_id === lineId);
-  // Parts first, technician second (UAT, 2 Dec): before the work starts, nobody is assigned while approved parts are not issued.
-  const partsMissing = ["approved", "awaiting_parts"].includes(job.status)
-    ? lines.filter((l) => !l.removed && l.approval_status === "approved" && l.item_id && l.item_type !== "service" && Number(l.issued_qty ?? 0) < Number(l.qty)) : [];
   return (
     <>
-      <div className="card" id="workshop"><h2>Workshop: assign technicians</h2>
-        {!labour.length && <p className="muted small">No approved labour lines yet.</p>}
-        {labour.length > 0 && <table><thead><tr><th>Work</th><th>Technicians</th><th>Clocked / standard</th>{canAssign && <th>Assign technicians</th>}</tr></thead><tbody>
-          {labour.map((l) => {
-            const t = w.byLine[l.id];
-            const mins = t?.minutes ?? 0;
-            const colour = lineColour(mins, l.standard_hours, w.amber);
-            const mine = assigned(l.id);
-            return (
-              <tr key={l.id}>
-                <td>{l.description}</td>
-                <td className="small">{mine.length ? mine.map((a) => <div key={a.technician_id}>{a.full_name}{t?.techs[a.technician_id] ? <span className="muted"> · {minutesText(t.techs[a.technician_id].minutes)} {t.techs[a.technician_id].state && <Status s={t.techs[a.technician_id].state} />}</span> : <> <span className="pill grey">Not clocked in yet</span></>}</div>) : (l.technician_name ?? <span className="muted">Not assigned</span>)}</td>
-                <td><span className={`pill ${colour}`}>{minutesText(mins)}</span> <span className="small muted">/ {l.standard_hours ? `${Number(l.standard_hours)} h` : "—"}</span></td>
-                {canAssign && <td>{partsMissing.length > 0 && !mine.length && !l.technician_id ? <span className="small muted">After the parts are issued: {partsMissing.map((x) => x.description).join(", ")}</span> :
-                  <Popup id={`assign-${l.id}`} title={`Assign technicians: ${l.description}`} label={mine.length || l.technician_id ? "Change technicians" : "Choose technicians"}
-                    className={mine.length || l.technician_id ? "btn ghost sm" : "btn sm"}>
-                    <form action={assignAction}>
-                      <input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={back} />
-                      <p className="small muted">Tick everyone who works on this job. Their clocked time is kept per technician.</p>
-                      <p className="small muted">Each technician sees the work in their bell and on My jobs. The clock starts when they tap Clock in, and the job moves to In progress then.</p>
-                      {m.technicians.map((tech) => <label key={tech.id} className="check"><input type="checkbox" name="technician_id" value={tech.id} defaultChecked={mine.some((a) => a.technician_id === tech.id) || (!mine.length && l.technician_id === tech.id)} /> {tech.full_name}</label>)}
-                      {!m.technicians.length && <div className="flash warn">{job.branch_name ?? "This branch"} has no technicians set up yet, so there is nobody to choose. {canAddUsers ? <>Add them under <a href="/admin/users">Admin, Users</a> with the role Technician at this branch.</> : "Ask the administrator to add the branch's technicians."}</div>}
-                      {gaps.length > 0 && <div className={m.technicians.length ? "small muted" : "flash warn"} data-testid="tech-gaps">{m.technicians.length ? "Not in this list:" : "Why nobody is listed:"}
-                        <ul style={{ margin: "4px 0 0 18px" }}>{gaps.map((g) => <li key={g.userId ?? g.employeeId ?? g.name}><b>{g.name}</b> {g.reason}</li>)}</ul></div>}
-                      <div className="row" style={{ marginTop: 8 }}><div className="field"><label>Bay</label><select name="bay_id" defaultValue={job.bay_id ?? ""}><option value="">No bay</option>{m.bays.map((x) => <option key={x.id} value={x.id}>{x.code}</option>)}</select></div><button className="btn green shrink">Save technicians</button></div>
-                    </form>
-                  </Popup>}
-                </td>}
-              </tr>
-            );
-          })}
-        </tbody></table>}
-        {w.events.length > 0 && <details style={{ marginTop: 10 }}><summary className="small">Clock events ({w.events.length})</summary>
+      {/* Technicians are picked in the Job lines table (UAT, 2 Dec); the clock events stay here. */}
+      {w.events.length > 0 && <details className="card" id="workshop"><summary><h2>Clock events <span className="small muted">({w.events.length})</span></h2></summary>
           <table><thead><tr><th>Technician</th><th>Event</th><th>Time</th><th>Reason</th>{w.canSupervise && <th>Correct</th>}</tr></thead><tbody>
             {w.events.map((e) => <tr key={e.id}><td>{e.technician_name}</td><td>{KIND[e.kind] ?? e.kind}</td>
               <td className="small">{dt(e.at)}{e.corrected && <div className="muted">corrected from {dt(e.original_at)}: {e.correction_reason}</div>}</td><td className="small">{label(e.reason)}</td>
@@ -77,7 +39,6 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: {
                 <input type="datetime-local" name="at" defaultValue={local(e.at)} required aria-label="Corrected time" /><input name="reason" placeholder="Reason" required /><button className="btn ghost sm shrink">Correct</button></form> : <span className="small muted">Your own</span>}</td>}
             </tr>)}
           </tbody></table></details>}
-      </div>
 
       {(w.extra.length > 0 || active) && <div className="card" id="extra"><h2>Extra work found</h2>
         {w.extra.map((x) => (
@@ -124,11 +85,10 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: {
         <p className="small muted">A report adds nothing to the job: the work is done only after it is added under Job lines and the customer approves the revised quotation.</p>
       </div>}
 
-      <div className="grid2">
-        <div className="card"><h2>Part requests</h2>
+      {/* Part requests and the quality check show only when there is something in them (UAT, 2 Dec: empty boxes). */}
+      {(w.requests.length > 0 || active) && <div className={w.requests.length ? "card" : "popbtns"}>{w.requests.length > 0 && <h2>Part requests</h2>}
           {w.requests.map((r) => <div key={r.id} className="small">{r.part_no ?? r.description} × {Number(r.qty)} · {r.requested_name} · <Status s={r.status} /> <span className="muted">{dt(r.requested_at)}</span>{r.note && <> · {r.note}</>}</div>)}
-          {!w.requests.length && <p className="muted small">None.</p>}
-          {active && <div className="popbtns"><Popup id="part-request" title="Ask the store for a part" label="Request a part">
+          {active && <div className="popbtns"><Popup id="part-request" title="Ask the store for a part" label="Request a part" className="btn ghost sm">
             <form action={partRequestAction}>
               <input type="hidden" name="job_id" value={job.id} /><input type="hidden" name="$back" value={back} />
               <p className="small muted">For a part the customer already approved on this job. A new part has to be added under Job lines with + Add part and approved by the customer before the store gives it out.</p>
@@ -142,8 +102,8 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: {
               <button className="btn green">Send the request</button>
             </form>
           </Popup></div>}
-        </div>
-        <div className="card" id="qc"><h2>Quality check</h2>
+        </div>}
+        {(job.status === "quality_check" || w.qc.some((q) => q.result !== "pass")) && <div className="card" id="qc"><h2>Quality check</h2>
           {w.qc.map((q) => <div key={q.id} className="small"><Status s={q.result === "pass" ? "passed" : "failed"} /> {q.full_name} <span className="muted">{dt(q.checked_at)}</span>
             {(q.items as Row[]).filter((i) => i.result === "failed").map((i) => <div key={i.code} className="muted">✗ {i.label}: {i.note}</div>)}{q.note && <div className="muted">{q.note}</div>}</div>)}
           {job.status === "quality_check" && w.canSupervise ? (
@@ -159,9 +119,8 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: {
             </form>
             </Popup></div>
           ) : job.status === "quality_check" ? <p className="small muted">Waiting for the supervisor's check.</p>
-            : !w.qc.length && <p className="small muted">The quality check opens when the job is moved to Quality check. A pass makes the car Ready.</p>}
-        </div>
-      </div>
+            : null}
+        </div>}
 
       {(job.status === "ready" || (job.status === "invoiced" && !job.delivered_at) || w.delivery) && <div className="card" id="delivery"><h2>Delivery</h2>
         {!w.delivery && rel && (
@@ -202,4 +161,49 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: {
       </div>}
     </>
   );
+}
+
+/**
+ * The technician column of the Job lines (UAT, 2 Dec: no separate "assign technicians" card): who works on the line,
+ * their clock, clocked against standard time, and Choose / Change technicians (several allowed). Parts first: a line
+ * gets nobody before the approved parts are issued.
+ */
+export async function jobTechCells({ ctx, job, lines, m, back, canAddUsers }: { ctx: Ctx; job: Row; lines: Row[]; m: { technicians: Row[]; bays: Row[]; techGaps?: TechnicianGap[] }; back: string; canAddUsers: boolean }) {
+  const w = await jobWorkshop(ctx, job.id);
+  const active = ACTIVE.includes(job.status);
+  const canAssign = active && (w.canSupervise || can(ctx, "jobs", "edit", job.branch_id));
+  const gaps = (m.techGaps ?? []).filter((g) => !m.technicians.length || !g.foreman);
+  const assigned = (lineId: string) => w.assignments.filter((a) => a.job_line_id === lineId);
+  const partsMissing = ["approved", "awaiting_parts"].includes(job.status)
+    ? lines.filter((l) => !l.removed && l.approval_status === "approved" && l.item_id && l.item_type !== "service" && Number(l.issued_qty ?? 0) < Number(l.qty)) : [];
+  const out: Record<string, React.ReactNode> = {};
+  for (const l of lines.filter((x) => (x.line_type === "labour" || x.line_type === "outside") && x.approval_status === "approved")) {
+    const t = w.byLine[l.id];
+    const mins = t?.minutes ?? 0;
+    const mine = assigned(l.id);
+    const has = mine.length > 0 || !!l.technician_id;
+    out[l.id] = (
+      <div className="techcell">
+        {mine.length ? mine.map((a) => <div key={a.technician_id}>{a.full_name} {t?.techs[a.technician_id]
+          ? <>{t.techs[a.technician_id].state && <Status s={t.techs[a.technician_id].state} />}</>
+          : <span className="pill grey">Not clocked in yet</span>}</div>)
+          : l.technician_name ? <div>{l.technician_name}</div> : null}
+        {(has || mins > 0) && <div><span className={`pill ${lineColour(mins, l.standard_hours, w.amber)}`}>{minutesText(mins)}</span> <span className="muted">/ {l.standard_hours ? `${Number(l.standard_hours)} h` : "—"}</span></div>}
+        {canAssign && (partsMissing.length > 0 && !has
+          ? <span className="muted">After the parts are issued: {partsMissing.map((x) => x.description).join(", ")}</span>
+          : <Popup id={`assign-${l.id}`} title={`Technicians: ${l.description}`} label={has ? "Change" : "Choose technician"} className={has ? "linkbtn" : "btn sm"}>
+            <form action={assignAction}>
+              <input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={back} />
+              <p className="small muted">Tick everyone who works on this line. Their clocked time is kept per technician. Each one sees the work in their bell and on My jobs; the clock starts when they tap Clock in.</p>
+              {m.technicians.map((tech) => <label key={tech.id} className="check"><input type="checkbox" name="technician_id" value={tech.id} defaultChecked={mine.some((a) => a.technician_id === tech.id) || (!mine.length && l.technician_id === tech.id)} /> {tech.full_name}</label>)}
+              {!m.technicians.length && <div className="flash warn">{job.branch_name ?? "This branch"} has no technicians set up yet, so there is nobody to choose. {canAddUsers ? <>Add them under <a href="/admin/users">Admin, Users</a> with the role Technician at this branch.</> : "Ask the administrator to add the branch's technicians."}</div>}
+              {gaps.length > 0 && <div className={m.technicians.length ? "small muted" : "flash warn"} data-testid="tech-gaps">{m.technicians.length ? "Not in this list:" : "Why nobody is listed:"}
+                <ul style={{ margin: "4px 0 0 18px" }}>{gaps.map((g) => <li key={g.userId ?? g.employeeId ?? g.name}><b>{g.name}</b> {g.reason}</li>)}</ul></div>}
+              <div className="row" style={{ marginTop: 8 }}><div className="field"><label>Bay</label><select name="bay_id" defaultValue={job.bay_id ?? ""}><option value="">No bay</option>{m.bays.map((x) => <option key={x.id} value={x.id}>{x.code}</option>)}</select></div><button className="btn green shrink">Save technicians</button></div>
+            </form>
+          </Popup>)}
+      </div>
+    );
+  }
+  return out;
 }
