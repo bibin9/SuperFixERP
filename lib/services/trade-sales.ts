@@ -103,12 +103,12 @@ export async function addOrderLine(ctx: Ctx, id: string, f: { item_id?: string; 
     const pct = listGross.gt(0) ? listGross.minus(gross).div(listGross).mul(100) : D(0);
     const role = roleAt(ctx, b)?.roleCode ?? "advisor";
     const maxPct = D(await getSetting(c, `discount.max_pct.${role}`, b, 0));
-    if (pct.gt(maxPct) && !manager) throw invalid(`${pct.toFixed(1)}% off is above your limit of ${maxPct.toString()}%. Ask the branch manager.`);
+    if (pct.gt(maxPct) && !manager) throw invalid(`${pct.toFixed(1)}% off is above your limit of ${maxPct.toString()}%. Ask the Admin (or a manager).`);
     const taxable = inclusive ? r2(gross.div(D(1).plus(p.rate))) : gross;
     const vat = inclusive ? gross.minus(taxable) : r2(taxable.mul(p.rate));
-    if (p.min && taxable.lt(r2(p.min.mul(qty))) && !manager) throw invalid("Below the minimum price for this customer. Ask the branch manager.");
+    if (p.min && taxable.lt(r2(p.min.mul(qty))) && !manager) throw invalid("Below the minimum price for this customer. Ask the Admin (or a manager).");
     const avg = D((await c.query("SELECT avg_cost FROM stock_balance WHERE item_id = $1 AND branch_id = $2", [f.item_id, b])).rows[0]?.avg_cost ?? 0);
-    if (avg.gt(0) && taxable.lt(r2(avg.mul(qty))) && !manager) throw invalid("This price is below cost. Ask the branch manager.");
+    if (avg.gt(0) && taxable.lt(r2(avg.mul(qty))) && !manager) throw invalid("This price is below cost. Ask the Admin (or a manager).");
     const unitNet = inclusive ? r2(unit.div(D(1).plus(p.rate))) : unit;
     // With no discount typed, a cent of VAT rounding is not shown as a discount.
     const discountNet = disc.gt(0) || str(f.price) ? Decimal.max(r2(qty.mul(unitNet)).minus(taxable), 0) : D(0);

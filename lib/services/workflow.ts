@@ -65,7 +65,8 @@ async function matchingSteps(c: PoolClient, input: SubmitInput, afterSeq = -1): 
   return r.rows;
 }
 
-async function createTask(c: PoolClient, reqId: string, input: SubmitInput, step: StepRow, requestedBy: string) {
+/** Creates the approver's task for a step. False when nobody but the requester could approve it (see below). */
+async function createTask(c: PoolClient, reqId: string, input: SubmitInput, step: StepRow, requestedBy: string): Promise<boolean> {
   const approverBranch = step.approver_role_scope === "supplying_branch" ? input.approverBranchId ?? input.branchId : input.branchId;
   let userId = step.approver_user_id;
   if (step.approver_role_scope === "line_manager") {
@@ -76,24 +77,53 @@ async function createTask(c: PoolClient, reqId: string, input: SubmitInput, step
   }
   // Rule 4: a user never approves their own document; if they are the only approver it goes to the backup.
   if (userId === requestedBy) userId = step.backup_user_id;
-  if (!userId && step.approver_role_id) {
-    const holders = await c.query(
-      `SELECT DISTINCT u.id FROM user_branch_role ubr JOIN app_user u ON u.id = ubr.user_id
-        WHERE ubr.role_id = $1 AND (ubr.branch_id = $2 OR ubr.branch_id IS NULL) AND u.status = 'active' AND u.id <> $3`,
-      [step.approver_role_id, approverBranch, requestedBy],
+  let roleId = step.approver_role_id;
+  let roleBranch = approverBranch;
+  if (!userId && roleId) {
+    const holders = (role: string, branch: string) => c.query(
+      `SELECT DISTINCT u.id FROM user_branch_role ubr JOIN app_user u ON u.id = ubr.user_id JOIN role r ON r.id = ubr.role_id
+        WHERE ubr.role_id = $1 AND r.active AND (ubr.branch_id = $2 OR ubr.branch_id IS NULL) AND u.status = 'active' AND u.id <> $3`,
+      [role, branch, requestedBy],
     );
-    if (!holders.rowCount && step.backup_user_id && step.backup_user_id !== requestedBy) userId = step.backup_user_id;
+    if (!(await holders(roleId, roleBranch)).rowCount) {
+      if (step.backup_user_id && step.backup_user_id !== requestedBy) userId = step.backup_user_id;
+      else {
+        // Four-role set-up: when nobody else holds the approver role here (no branch manager, or the only
+        // procurement user raised it), the item goes to the Admin. When the Admin raised it and there is no
+        // other Admin, nobody else can approve it, so this step passes on the spot and that is logged.
+        const admins = (await c.query("SELECT id FROM role WHERE is_admin AND active ORDER BY created_at")).rows.map((r) => r.id as string);
+        let found = false;
+        for (const a of admins) if ((await holders(a, roleBranch)).rowCount) { roleId = a; found = true; break; }
+        if (!found) return false;
+      }
+    }
   }
   // WF-07: when the approvers are reminded and when the item is also offered to the escalation role.
   const hours = async (own: number | null | undefined, key: string, dflt: number) => { const h = own ?? Number(await getSetting(c, key, input.branchId, dflt)); return Number.isFinite(h) && h > 0 ? h : null; };
   const remindH = await hours(step.reminder_hours, "approvals.reminder_hours", 24);
   const escalateH = await hours(step.escalate_hours, "approvals.escalate_hours", 48);
-  const escRole = step.escalate_role_id ?? (await c.query("SELECT id FROM role WHERE code = $1", [String(await getSetting(c, "approvals.escalate_role", input.branchId, "owner"))])).rows[0]?.id ?? null;
+  const escRole = step.escalate_role_id ?? (await c.query("SELECT id FROM role WHERE code = $1 AND active", [String(await getSetting(c, "approvals.escalate_role", input.branchId, "admin"))])).rows[0]?.id
+    ?? (await c.query("SELECT id FROM role WHERE is_admin AND active ORDER BY created_at LIMIT 1")).rows[0]?.id ?? null;
   await c.query(
     `INSERT INTO approval_task (request_id, branch_id, step_id, seq, step_name, approver_role_id, approver_branch_id, approver_user_id, backup_user_id, remind_after, escalate_after, escalate_role_id)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, now() + make_interval(hours => $10::int), now() + make_interval(hours => $11::int), $12)`,
-    [reqId, input.branchId, step.id, step.seq, step.name, userId ? null : step.approver_role_id, approverBranch, userId, step.backup_user_id, remindH, escalateH, escalateH && escRole ? escRole : null],
+    [reqId, input.branchId, step.id, step.seq, step.name, userId ? null : roleId, roleBranch, userId, step.backup_user_id, remindH, escalateH, escalateH && escRole ? escRole : null],
   );
+  return true;
+}
+
+/**
+ * Starts the first step from `steps` that has someone to approve it. Steps nobody else can approve are
+ * passed and logged. Returns the step started, or null when every step was passed.
+ */
+async function startNextStep(c: PoolClient, reqId: string, input: SubmitInput, steps: StepRow[], requestedBy: string) {
+  for (const s of steps) {
+    await c.query("UPDATE approval_request SET current_seq = $2 WHERE id = $1", [reqId, s.seq]);
+    if (await createTask(c, reqId, input, s, requestedBy)) return s;
+    await c.query("INSERT INTO approval_action (request_id, branch_id, user_id, action, comment) VALUES ($1,$2,$3,'auto_approved',$4)",
+      [reqId, input.branchId, requestedBy, `${s.name}: passed automatically, nobody other than the person who raised it can approve this step`]);
+  }
+  return null;
 }
 
 /**
@@ -114,7 +144,10 @@ export async function submitForApproval(c: PoolClient, ctx: Ctx, input: SubmitIn
   });
   const reqId = r.rows[0].id;
   await c.query("INSERT INTO approval_action (request_id, branch_id, user_id, action) VALUES ($1,$2,$3,$4)", [reqId, input.branchId, ctx.userId, steps.length ? "submitted" : "auto_approved"]);
-  if (steps.length) await createTask(c, reqId, input, steps[0], ctx.userId);
+  if (steps.length && !(await startNextStep(c, reqId, input, steps, ctx.userId))) {
+    await c.query("UPDATE approval_request SET status = 'approved', decided_at = now(), version = version + 1 WHERE id = $1", [reqId]);
+    return { status: "approved" as const, requestId: reqId };
+  }
   return { status, requestId: reqId };
 }
 
@@ -194,9 +227,9 @@ export async function act(ctx: Ctx, taskId: string, action: "approved" | "reject
     if (action === "approved") {
       const next = await matchingSteps(c, { docType: req.doc_type, docId: req.doc_id, docRef: req.doc_ref, branchId: req.branch_id, approverBranchId: req.approver_branch_id, amount: req.amount, discountPct: req.discount_pct, supplierId: req.supplier_id, customerId: req.customer_id, itemCategories: req.item_categories }, task.seq);
       if (next.length) {
-        await c.query("UPDATE approval_request SET current_seq = $2, version = version + 1 WHERE id = $1", [req.id, next[0].seq]);
-        await createTask(c, req.id, { docType: req.doc_type, docId: req.doc_id, docRef: req.doc_ref, branchId: req.branch_id, approverBranchId: req.approver_branch_id, subjectEmployeeId: req.subject_employee_id }, next[0], req.requested_by);
-        return { status: "pending" as const };
+        await c.query("UPDATE approval_request SET version = version + 1 WHERE id = $1", [req.id]);
+        const started = await startNextStep(c, req.id, { docType: req.doc_type, docId: req.doc_id, docRef: req.doc_ref, branchId: req.branch_id, approverBranchId: req.approver_branch_id, subjectEmployeeId: req.subject_employee_id }, next, req.requested_by);
+        if (started) return { status: "pending" as const };
       }
       await c.query("UPDATE approval_request SET status = 'approved', decided_at = now(), version = version + 1 WHERE id = $1", [req.id]);
       if (h) await h.onApproved(c, ctx, req);

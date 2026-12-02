@@ -8,14 +8,14 @@ export default async function Roles({ searchParams }: { searchParams: Promise<Re
   const ctx = await requireCtx();
   const sp = await searchParams;
   const { roles, perms, fields, groups } = await listRoles(ctx);
-  const role = roles.find((r) => r.id === sp.role) ?? roles.find((r) => r.code === "advisor")!;
+  const role = roles.find((r) => r.id === sp.role) ?? roles.find((r) => r.code === "branch_user") ?? roles.find((r) => r.code === "advisor") ?? roles[0];
   const granted = new Set(perms.filter((p) => p.role_id === role.id).map((p) => `${p.screen}:${p.action}`));
   const lvl = Object.fromEntries(fields.filter((f) => f.role_id === role.id).map((f) => [f.field_group, f.level]));
   return (
     <>
       <PageHead title="Roles and permissions" sub="Roles are records, not code. Every change is logged with old and new values." />
       <Flash sp={sp} />
-      <div className="tabs">{roles.map((r) => <Link key={r.id} className={r.id === role.id ? "on" : ""} href={`/admin/roles?role=${r.id}`}>{r.name} ({r.holders})</Link>)}</div>
+      <div className="tabs">{roles.map((r) => <Link key={r.id} className={r.id === role.id ? "on" : ""} href={`/admin/roles?role=${r.id}`}>{r.name}{r.active ? "" : " (switched off)"} ({r.holders})</Link>)}</div>
       <form action={saveMatrixAction}>
         <input type="hidden" name="role_id" value={role.id} />
         <div className="grid2">
