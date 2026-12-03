@@ -121,14 +121,33 @@ async function branchAlerts(ctx: Ctx): Promise<Alert[]> {
           ORDER BY j.promised_at LIMIT 8`, [b])).rows)
         out.push({ group: "Running late", text: `${r.doc_no} · ${r.car}`, sub: "Past the promised time: send the customer a new time", href: `/jobs/${r.id}#newtime`, tone: "r" });
     }
-    // Work assigned to me that I have not clocked in on yet (any branch I work at).
+    // Work given to me that I have not clocked in on yet (any branch I work at), one alert per job card. Extra work the
+    // customer has just approved is called out (UAT, 3 Dec): the technician can resume at once from My jobs.
     for (const r of (await c.query(
-      `SELECT j.id, j.doc_no, v.make || ' ' || v.model car, l.description, min(a.assigned_at) assigned_at
-         FROM job_assignment a JOIN job_line l ON l.id = a.job_line_id JOIN job_card j ON j.id = l.job_card_id JOIN vehicle v ON v.id = j.vehicle_id
-        WHERE a.technician_id = $1 AND NOT l.removed AND j.status IN ('approved','awaiting_parts','in_progress')
+      `SELECT j.id, j.doc_no, v.make || ' ' || v.model car, string_agg(l.description, ', ' ORDER BY l.line_no) work, bool_or(l.extra_work) extra
+         FROM job_line l JOIN job_card j ON j.id = l.job_card_id JOIN vehicle v ON v.id = j.vehicle_id
+        WHERE NOT l.removed AND l.approval_status = 'approved' AND j.status IN ('approved','awaiting_parts','in_progress')
+          AND (l.technician_id = $1 OR EXISTS (SELECT 1 FROM job_assignment a WHERE a.job_line_id = l.id AND a.technician_id = $1))
           AND NOT EXISTS (SELECT 1 FROM time_event t WHERE t.job_line_id = l.id AND t.technician_id = $1)
-        GROUP BY j.id, j.doc_no, v.make, v.model, l.id, l.description ORDER BY min(a.assigned_at) LIMIT 8`, [ctx.userId])).rows)
-      out.push({ group: "New work for you", text: `${r.doc_no} · ${r.car}`, sub: `${r.description}: open My jobs and clock in`, href: "/my-jobs", tone: "b" });
+        GROUP BY j.id, j.doc_no, v.make, v.model ORDER BY j.doc_no LIMIT 8`, [ctx.userId])).rows)
+      out.push(r.extra
+        ? { group: "Customer approved extra work", text: `${r.doc_no} · ${r.car}`, sub: `${String(r.work).slice(0, 80)}: open My jobs and tap Clock in`, href: "/my-jobs", tone: "b" }
+        : { group: "New work for you", text: `${r.doc_no} · ${r.car}`, sub: `${String(r.work).slice(0, 80)}: open My jobs and clock in`, href: "/my-jobs", tone: "b" });
+    // The branch user hears about the approval too: who it went to, or that it still needs a technician.
+    if (b && (canAnywhere(ctx, "workshop", "edit") || canAnywhere(ctx, "jobs", "edit"))) {
+      for (const r of (await c.query(
+        `SELECT j.id, j.doc_no, v.make || ' ' || v.model car, string_agg(DISTINCT l.description, ', ') work,
+                string_agg(DISTINCT u.full_name, ', ') techs, bool_or(l.technician_id IS NULL AND NOT EXISTS (SELECT 1 FROM job_assignment a WHERE a.job_line_id = l.id)) unassigned
+           FROM job_line l JOIN job_card j ON j.id = l.job_card_id JOIN vehicle v ON v.id = j.vehicle_id
+           LEFT JOIN LATERAL (SELECT l.technician_id tid UNION SELECT a.technician_id FROM job_assignment a WHERE a.job_line_id = l.id) t ON true
+           LEFT JOIN app_user u ON u.id = t.tid
+          WHERE j.branch_id = $1 AND l.extra_work AND NOT l.removed AND l.approval_status = 'approved' AND l.line_type IN ('labour','outside')
+            AND j.status IN ('approved','awaiting_parts','in_progress')
+            AND NOT EXISTS (SELECT 1 FROM time_event e WHERE e.job_line_id = l.id)
+          GROUP BY j.id, j.doc_no, v.make, v.model ORDER BY j.doc_no LIMIT 8`, [b])).rows)
+        out.push({ group: "Customer approved extra work", text: `${r.doc_no} · ${r.car}`,
+          sub: `${String(r.work).slice(0, 80)}. ${r.unassigned ? "Assign a technician" : `${r.techs} told to carry on`}`, href: `/jobs/${r.id}#workshop`, tone: r.unassigned ? "a" : "b" });
+    }
     // Extra work a technician found, waiting for the advisor to quote it to the customer.
     if (b && canAnywhere(ctx, "jobs", "edit")) {
       for (const r of (await c.query(

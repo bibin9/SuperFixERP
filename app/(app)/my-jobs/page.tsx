@@ -1,7 +1,8 @@
+import type { ReactNode } from "react";
 import { requireCtx } from "@/lib/session";
 import { myJobs, minutesText, myExtraReports, EXTRA_STAGE, myPartRequests, PR_STAGE } from "@/lib/services/workshop";
 import { masters, stockText } from "@/lib/services/masters";
-import { clockAction, partRequestAction } from "@/app/actions-ops";
+import { clockJobAction, partRequestAction } from "@/app/actions-ops";
 import { Popup } from "@/components/Popup";
 import { Flash, PageHead, Link, Plate, label } from "@/components/ui";
 import { tabletLockAction } from "@/app/actions";
@@ -19,7 +20,7 @@ function concernsFor(j: { description?: string | null; for_request?: string | nu
   return all.filter((c) => { const k = c.toLowerCase().trim(); if (!k || seen.has(k) || task.includes(k)) return false; seen.add(k); return true; });
 }
 
-/** Technician phone screen (WS-04, UX-02): big buttons, one job at a time. */
+/** Technician phone screen (WS-04, UX-02): big buttons, one card per job card. */
 export default async function MyJobs({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
   const sp = await searchParams;
@@ -28,9 +29,14 @@ export default async function MyJobs({ searchParams }: { searchParams: Promise<R
   const reasons = m.lookups.filter((l) => l.list === "pause_reason");
   const canJob = canAnywhere(ctx, "jobs", "view");
   const askSwitch = sp.switch && sp.err && /Switch to this job/.test(sp.err) ? sp.switch : null;
+  // Group my lines by job card, keeping the order (promised time, then job), new work first and finished jobs last.
+  const byJob = new Map<string, { job: (typeof jobs)[number]; lines: (typeof jobs)[number][] }>();
+  for (const l of jobs) { const g = byJob.get(l.job_id) ?? { job: l, lines: [] }; g.lines.push(l); byJob.set(l.job_id, g); }
+  const rank = (g: { lines: { state: string }[] }) => g.lines.every((l) => l.state === "done") ? 2 : g.lines.some((l) => l.state === "not_started") ? 0 : 1;
+  const cards = [...byJob.values()].sort((a, b) => rank(a) - rank(b));
   return (
     <>
-      <PageHead title="My jobs" sub={`Only your work: ${jobs.length} job line${jobs.length === 1 ? "" : "s"} assigned to you`}>
+      <PageHead title="My jobs" sub={`Only your work: ${cards.length} job card${cards.length === 1 ? "" : "s"} assigned to you`}>
         {ctx.pinOnly && <IdleLock minutes={2} action={tabletLockAction} />}
         <AutoRefresh seconds={30} />
       </PageHead>
@@ -42,30 +48,39 @@ export default async function MyJobs({ searchParams }: { searchParams: Promise<R
           {canAnywhere(ctx, "workshop", "view") && <Link className="btn ghost" href="/workshop">View workshop board</Link>}
         </div>
       )}
-      {/* New work first: assigned to me and not started yet. The page re-reads every 30 seconds, so new work appears by itself. */}
-      {[...jobs].sort((a, b) => (Number(a.state === "done") - Number(b.state === "done")) || (Number(b.state === "not_started") - Number(a.state === "not_started"))).map((j) => (
-        <div key={j.line_id} className={`techjob${j.state === "not_started" ? " new" : ""}`}>
-          <div className="row"><Plate v={j} />{j.state === "not_started" && <span className="pill blue">New</span>}<span className={`pill ${j.colour}`}>{minutesText(j.minutes)}{j.standard_hours ? ` / ${Number(j.standard_hours)} h` : ""}</span></div>
+      {/* One card per job card (UAT, 3 Dec): one tap clocks in, pauses or finishes all my work on it. New work first;
+          the page re-reads every 30 seconds, so newly approved work appears by itself. */}
+      {cards.map(({ job: j, lines }) => {
+        const st = (s: string) => lines.filter((l) => l.state === s);
+        const working = st("working"), paused = st("paused"), fresh = st("not_started"), done = st("done");
+        const total = lines.reduce((a, l) => a + l.minutes, 0);
+        const std = lines.reduce((a, l) => a + Number(l.standard_hours ?? 0), 0);
+        const startLabel = lines.length === 1 ? (paused.length ? "Resume" : "Clock in") : working.length ? `Start the new work too (${fresh.length + paused.length})` : !fresh.length ? `Resume all (${paused.length})` : `Clock in on all (${fresh.length + paused.length})`;
+        const clockForm = (kind: string, children: ReactNode, extra?: ReactNode) => (
+          <form action={clockJobAction}><input type="hidden" name="job_id" value={j.job_id} /><input type="hidden" name="kind" value={kind} />
+            <input type="hidden" name="$back" value={kind === "clock_in" ? `/my-jobs?switch=${j.job_id}` : "/my-jobs"} />{extra}{children}</form>);
+        return (
+        <div key={j.job_id} className={`techjob${fresh.length ? " new" : ""}`}>
+          <div className="row"><Plate v={j} />{fresh.length > 0 && <span className="pill blue">{fresh.length === lines.length ? "New" : `${fresh.length} new`}</span>}<span className={`pill ${lines.some((l) => l.colour === "red") ? "red" : lines.some((l) => l.colour === "amber") ? "amber" : lines.some((l) => l.colour === "green") ? "green" : ""}`}>{minutesText(total)}{std ? ` / ${std} h` : ""}</span></div>
           <div className="small">{j.make} {j.model} · {canJob ? <Link href={`/jobs/${j.job_id}`}>{j.doc_no}</Link> : <b>{j.doc_no}</b>}{j.bay_code ? ` · bay ${j.bay_code}` : ""}</div>
-          {/* UAT retest, 3 Dec: the task is the title; the customer's concern shows once, and only when it adds something. */}
-          <div className="tj-task">{j.description}{j.extra_work && <> <span className="pill violet">Extra work, customer approved</span></>}</div>
-          {(() => { const c = concernsFor(j); return c.length > 0 && <div className="small"><b>Customer&apos;s concern:</b> {c.join("; ")}</div>; })()}
-          <div className={`small tj-state ${j.state}`}>{j.state === "working" ? "Working" : j.state === "paused" ? `Paused: ${label(j.pauseReason)}` : j.state === "done" ? "Work finished" : "Not started yet: tap Clock in when you begin"}</div>
-          {j.state === "done" && <div className="small"><b>Next:</b> {j.work?.allDone ? "all work on this job is finished. The branch user sends it to the quality check." : `other work on ${j.doc_no} is still open${j.work ? ` (${[...new Set([...j.work.working, ...j.work.paused, ...j.work.waiting])].join(", ")})` : ""}. The job goes to the quality check when that is finished too.`}</div>}
+          {lines.map((l) => { const c = concernsFor(l); return (
+            <div key={l.line_id} className="tj-line">
+              <div className="tj-task">{l.description}{l.extra_work && <> <span className="pill violet">Extra work, customer approved</span></>}</div>
+              {c.length > 0 && <div className="small"><b>Customer&apos;s concern:</b> {c.join("; ")}</div>}
+              <div className={`small tj-state ${l.state}`}>{l.state === "working" ? "Working" : l.state === "paused" ? `Paused: ${label(l.pauseReason)}` : l.state === "done" ? "Work finished" : "Not started yet"}{l.minutes > 0 ? ` · ${minutesText(l.minutes)}` : ""}</div>
+            </div>); })}
+          {done.length === lines.length && <div className="small"><b>Next:</b> {j.work?.allDone ? "all work on this job is finished. The branch user sends it to the quality check." : `other work on ${j.doc_no} is still open${j.work ? ` (${[...new Set([...j.work.working, ...j.work.paused, ...j.work.waiting])].join(", ")})` : ""}. The job goes to the quality check when that is finished too.`}</div>}
           {j.qcFailed.length > 0 && <div className="small" style={{ color: "var(--late)" }}>Quality check failed: {j.qcFailed.map((q: { label: string; note?: string }) => `${q.label}${q.note ? ` (${q.note})` : ""}`).join(", ")}</div>}
-          {askSwitch === j.line_id && <div className="flash err">{sp.err}
-            <form action={clockAction}><input type="hidden" name="line_id" value={j.line_id} /><input type="hidden" name="kind" value={j.state === "paused" ? "resume" : "clock_in"} /><input type="hidden" name="confirm" value="1" />
-              <button className="btn big">Yes, switch to this job</button></form></div>}
-          {j.state === "not_started" && <form action={clockAction}><input type="hidden" name="line_id" value={j.line_id} /><input type="hidden" name="kind" value="clock_in" /><input type="hidden" name="$back" value={`/my-jobs?switch=${j.line_id}`} /><button className="btn green big">Clock in</button></form>}
-          {j.state === "done" && <form action={clockAction}><input type="hidden" name="line_id" value={j.line_id} /><input type="hidden" name="kind" value="clock_in" /><input type="hidden" name="$back" value={`/my-jobs?switch=${j.line_id}`} /><button className="btn ghost sm">Not finished after all? Clock in again</button></form>}
-          {j.state === "paused" && <form action={clockAction}><input type="hidden" name="line_id" value={j.line_id} /><input type="hidden" name="kind" value="resume" /><input type="hidden" name="$back" value={`/my-jobs?switch=${j.line_id}`} /><button className="btn green big">Resume</button></form>}
-          {j.state === "working" && <form action={clockAction}><input type="hidden" name="line_id" value={j.line_id} /><input type="hidden" name="kind" value="pause" />
-            <select name="reason" data-add="list:pause_reason" required defaultValue="" aria-label="Pause reason" style={{ marginTop: 8, minHeight: 48 }}><option value="" disabled>Pause reason</option>{reasons.map((r) => <option key={r.code} value={r.code}>{r.name_en}</option>)}</select>
-            <button className="btn amber big">Pause</button></form>}
-          {(j.state === "working" || j.state === "paused") && <form action={clockAction}><input type="hidden" name="line_id" value={j.line_id} /><input type="hidden" name="kind" value="clock_out" /><button className="btn ghost big">Work finished (clock out)</button></form>}
-          <ExtraWorkButton id={`extra-${j.line_id}`} jobId={j.job_id} lineId={j.line_id} back="/my-jobs" className="btn ghost big" />
+          {askSwitch === j.job_id && <div className="flash err">{sp.err}
+            {clockForm("clock_in", <button className="btn big">Yes, switch to this job</button>, <input type="hidden" name="confirm" value="1" />)}</div>}
+          {(fresh.length > 0 || paused.length > 0) && clockForm("clock_in", <button className="btn green big">{startLabel}</button>)}
+          {working.length > 0 && clockForm("pause", <button className="btn amber big">Pause</button>,
+            <select name="reason" data-add="list:pause_reason" required defaultValue="" aria-label="Pause reason" style={{ marginTop: 8, minHeight: 48 }}><option value="" disabled>Pause reason</option>{reasons.map((r) => <option key={r.code} value={r.code}>{r.name_en}</option>)}</select>)}
+          {(working.length > 0 || paused.length > 0) && clockForm("clock_out", <button className="btn ghost big">Work finished (clock out)</button>)}
+          {done.length === lines.length && clockForm("clock_in", <button className="btn ghost sm">Not finished after all? Clock in again</button>)}
+          <ExtraWorkButton id={`extra-${j.job_id}`} jobId={j.job_id} back="/my-jobs" className="btn ghost big" />
           {/* UAT, 3 Dec: the part request opens here; the job card page is not the technician's screen. */}
-          <Popup id={`part-${j.line_id}`} title="Ask the store for a part" label="Need part" className="btn ghost big">
+          <Popup id={`part-${j.job_id}`} title="Ask the store for a part" label="Need part" className="btn ghost big">
             <form action={partRequestAction}>
               <input type="hidden" name="job_id" value={j.job_id} /><input type="hidden" name="$back" value="/my-jobs" />
               <p className="small muted">For {j.doc_no}. The store gives out a part the customer already approved; a new part goes to the advisor to quote first.</p>
@@ -77,7 +92,7 @@ export default async function MyJobs({ searchParams }: { searchParams: Promise<R
             </form>
           </Popup>
         </div>
-      ))}
+        ); })}
       {parts.length > 0 && (
         <div className="card" style={{ marginTop: 16 }}>
           <h2>Parts you asked for</h2>

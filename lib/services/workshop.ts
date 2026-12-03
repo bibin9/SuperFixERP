@@ -242,6 +242,65 @@ export async function clock(ctx: Ctx, lineId: string, kind: "clock_in" | "pause"
   });
 }
 
+/**
+ * One tap for the whole job card (UAT, 3 Dec: "clock in all the jobs under one job card"). Acts on every approved
+ * line of the job assigned to this technician, in one go:
+ *  - clock_in: starts or resumes each line not being worked on (new or paused). Other lines on this same job keep
+ *    running; work on another job is paused as "switched" once the technician confirms. If every line is already
+ *    finished, it clocks in on them again ("not finished after all").
+ *  - pause: pauses every line being worked on, with the reason.
+ *  - clock_out: Work finished on every started line. Lines never started stay open (new approved extra work).
+ * Time is recorded on each line, so lines worked at the same time each show the full time.
+ */
+export async function clockJob(ctx: Ctx, jobId: string, kind: "clock_in" | "pause" | "clock_out", f: { reason?: string; confirmSwitch?: boolean; device?: string } = {}) {
+  return withTx(ctx, async (c) => {
+    const j = (await c.query("SELECT id, branch_id, status, doc_no, checked_in_at FROM job_card WHERE id = $1", [jobId])).rows[0];
+    if (!j) throw notFound("Job card");
+    const lines = (await c.query(
+      `SELECT l.id FROM job_line l WHERE l.job_card_id = $1 AND NOT l.removed AND l.approval_status = 'approved'
+          AND (l.technician_id = $2 OR EXISTS (SELECT 1 FROM job_assignment a WHERE a.job_line_id = l.id AND a.technician_id = $2))
+        ORDER BY l.line_no`, [jobId, ctx.userId])).rows.map((r) => r.id as string);
+    if (!lines.length) throw forbidden("No work on this job is assigned to you.");
+    if (!["approved", "awaiting_parts", "in_progress"].includes(j.status)) throw invalid(`The job is ${STATUS_LABEL[j.status] ?? j.status}; clocking is closed.`);
+    if (kind === "clock_in" && !j.checked_in_at) throw invalid(`The car for job ${j.doc_no} is not checked in yet. Ask the branch user to check it in on the job card first.`);
+    await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [ctx.userId]);
+    const last = (await c.query(
+      `SELECT DISTINCT ON (job_line_id) job_line_id, kind FROM time_event WHERE technician_id = $1 AND job_line_id = ANY($2::uuid[])
+        ORDER BY job_line_id, at DESC, created_at DESC`, [ctx.userId, lines])).rows;
+    const state = (id: string) => lineState(last.find((e) => e.job_line_id === id));
+    const ins = (lineId: string, k: string, reason: string | null) => c.query(
+      "INSERT INTO time_event (branch_id, job_card_id, job_line_id, technician_id, kind, reason, device) VALUES ($1,$2,$3,$4,$5,$6,$7)",
+      [j.branch_id, jobId, lineId, ctx.userId, k, reason, optStr(f.device)]);
+    let n = 0;
+    if (kind === "clock_in") {
+      let todo = lines.filter((id) => state(id) === "not_started" || state(id) === "paused");
+      if (!todo.length) todo = lines.filter((id) => state(id) === "done");
+      if (!todo.length) throw conflict("You are already clocked in on all your work on this job.");
+      const other = (await c.query(
+        `SELECT DISTINCT ON (job_line_id) e.*, j.doc_no FROM time_event e JOIN job_card j ON j.id = e.job_card_id
+          WHERE e.technician_id = $1 AND e.job_card_id <> $2 ORDER BY job_line_id, at DESC, created_at DESC`, [ctx.userId, jobId])).rows
+        .filter((e) => e.kind === "clock_in" || e.kind === "resume");
+      if (other.length && !f.confirmSwitch) throw conflict(`You are clocked in on job ${other[0].doc_no}. Switch to this job? It will be paused.`);
+      for (const o of other) {
+        await c.query("INSERT INTO time_event (branch_id, job_card_id, job_line_id, technician_id, kind, reason, device) VALUES ($1,$2,$3,$4,'pause','switched',$5)",
+          [o.branch_id, o.job_card_id, o.job_line_id, ctx.userId, optStr(f.device)]);
+      }
+      for (const id of todo) { await ins(id, state(id) === "paused" ? "resume" : "clock_in", null); n++; }
+      if (["approved", "awaiting_parts"].includes(j.status)) await setStatus(c, ctx, { id: jobId, branch_id: j.branch_id, status: j.status }, "in_progress", "Technician clocked in");
+    } else if (kind === "pause") {
+      const reason = required(f.reason, "Pause reason");
+      const ok = await c.query("SELECT 1 FROM lookup_value WHERE list = 'pause_reason' AND code = $1 AND active", [reason]);
+      if (!ok.rowCount) throw invalid("Choose a pause reason.");
+      for (const id of lines.filter((x) => state(x) === "working")) { await ins(id, "pause", reason); n++; }
+      if (!n) throw invalid("You are not clocked in on this job.");
+    } else {
+      for (const id of lines.filter((x) => state(x) === "working" || state(x) === "paused")) { await ins(id, "clock_out", null); n++; }
+      if (!n) throw invalid("You have not started any work on this job.");
+    }
+    return { kind, lines: n };
+  });
+}
+
 /** WS-07: a supervisor corrects a clock event; the original time is kept and the event is marked. */
 export async function correctEvent(ctx: Ctx, eventId: string, newAt: string, reason: string) {
   const why = required(reason, "Reason");
