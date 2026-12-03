@@ -354,10 +354,11 @@ export async function removeLine(ctx: Ctx, lineId: string) {
     const o = await lockOwner(c, ctx, line.job_card_id ? { kind: "job", id: line.job_card_id } : { kind: "enquiry", id: line.enquiry_id });
     if (D(line.issued_qty).gt(0)) throw invalid("Parts were issued on this line. Return them to the store first.");
     if (line.approval_status === "approved") throw invalid("The customer approved this line. Create a revised quotation instead.");
+    if ((await c.query("SELECT 1 FROM time_event WHERE job_line_id = $1 LIMIT 1", [lineId])).rowCount) throw invalid("A technician has clocked time on this line, so it stays on the job.");
     await c.query("UPDATE job_line SET removed = true, version = version + 1 WHERE id = $1", [lineId]);
     await releaseCommitment(c, lineId);
     const cancelled = await supersedeQuotesWith(c, [lineId]);
-    await audit(c, ctx, "job_line", lineId, "remove", { ref: o.ref, quotations_cancelled: cancelled }, o.branchId);
+    await audit(c, ctx, "job_line", lineId, "remove", { ref: o.ref, description: line.description, qty: line.qty, quotations_cancelled: cancelled }, o.branchId);
     return { cancelled };
   });
 }

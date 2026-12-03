@@ -10,6 +10,7 @@ import type { LineSourcing } from "@/lib/services/part-sourcing";
 import { Link, Money, Status } from "./ui";
 import { D } from "@/lib/money";
 import { Popup } from "./Popup";
+import { ConfirmButton } from "./ConfirmButton";
 import type { QuickSpec } from "@/lib/services/quick-add";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -125,6 +126,10 @@ export function WorkLines(p: {
             : <span className="muted">—</span>}</td>
             {isJob && <td className="small">{p.techCells?.[l.id] ?? l.technician_name ?? (l.line_type === "labour" && p.open && l.approval_status === "approved" ? <span className="muted">{partsWaiting ? "after the parts are issued" : "not assigned"}</span> : "")}</td>}
             <td style={{ whiteSpace: "nowrap" }}>
+              {/* UAT, 3 Dec: a line added by mistake comes off with one tap, while the customer has not approved it. */}
+              {p.canEdit && p.open && l.approval_status === "pending" && !D(l.issued_qty ?? 0).gt(0) && (
+                <form action={removeLineAction} style={{ margin: 0 }}><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={`${p.back}#lines`} />
+                  <ConfirmButton className="iconbtn" message={`Remove line ${l.line_no}: ${l.description}?`}><span aria-hidden>✕</span><span className="vh">Remove line {l.line_no}</span></ConfirmButton></form>)}
               </td>
           </tr>
           );

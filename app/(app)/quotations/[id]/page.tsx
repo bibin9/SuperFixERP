@@ -1,4 +1,5 @@
 import { summaryOf } from "@/lib/services/quote-flow";
+import { KeepAbove } from "@/components/KeepAbove";
 import { headers } from "next/headers";
 import { requireCtx } from "@/lib/session";
 import { getEnquiry } from "@/lib/services/enquiries";
@@ -121,7 +122,7 @@ export default async function QuotationPage({ params, searchParams }: { params: 
       </div>
       {/* The button for the next step is at the bottom of the page (UAT, 2 Dec). */}
       {action && !showSave && <div className="card nextstep nextact">
-        <div className="nextrow">
+        <KeepAbove /><div className="nextrow">
           <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2></div>
           <div className="shrink">{action}</div>
         </div>
