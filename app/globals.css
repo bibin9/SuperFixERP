@@ -885,5 +885,3 @@ details.who-menu{position:relative}details.who-menu>summary{list-style:none;curs
 .main:has(> #checkin) > .nextact{order:1}
 .main:has(> #checkin) > #checkin ~ *{order:2}
 .main:has(> #checkin) > details.history,.main:has(> #checkin) > .after-next{order:95}
-/* While the check-in is open its action spot carries the next step, so the separate card is not repeated. */
-.main:has(#checkin[open] .checkin-act) > #move{display:none}
