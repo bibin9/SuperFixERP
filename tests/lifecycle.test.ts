@@ -87,6 +87,8 @@ test("1. approved stocked part: requested, issued once against the job (a repeat
   assert.ok(!q.requests.some((r) => r.job_card_id === jobId));
   assert.ok(!q.toIssue.some((r) => r.job_line_id === part.id));
   assert.equal((await one("SELECT status FROM part_request WHERE job_card_id = $1", [jobId])).status, "issued");
+  await ws.clock(ramesh, lines[0].id, "clock_in", { confirmSwitch: true });
+  await ws.clock(ramesh, lines[0].id, "clock_out"); // Work finished on My jobs
   await changeStatus(priya, jobId, "quality_check");
   assert.equal(await ws.recordQc(khalid, jobId, await qcAll("done"), {}), true);
   const inv = await postInvoice(priya, jobId, key());

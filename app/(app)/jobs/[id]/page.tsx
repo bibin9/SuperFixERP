@@ -12,7 +12,7 @@ import { can, canAnywhere, fieldLevel } from "@/lib/access";
 import { quoteStep } from "@/lib/next-step";
 import { StepLinks } from "@/components/StepLinks";
 import { jobRelease } from "@/lib/services/billing";
-import { statusAction, whatsappAction, newTimeAction, checkinAction } from "@/app/actions";
+import { statusAction, whatsappAction, newTimeAction, checkinAction, issueAllAction } from "@/app/actions";
 import { checkinPhotos } from "@/lib/services/jobs";
 import { askFeedbackAction } from "@/app/actions-front";
 import { CarDamage } from "@/components/CarDamage";
@@ -22,7 +22,10 @@ import { WorkLines, QuotationPanel, SaveQuoteForm, needsSave, quoteIsCurrent } f
 import { listBundles, rankForVehicle } from "@/lib/services/bundles";
 import { ManualMessage } from "@/components/ManualMessage";
 import { messagesFor } from "@/lib/services/messaging";
-import { WorkshopPanel, jobTechCells } from "@/components/WorkshopPanel";
+import { WorkshopPanel, jobTechCells, BulkAssign } from "@/components/WorkshopPanel";
+import { markCompleteAction } from "@/app/actions-ops";
+import { ConfirmButton } from "@/components/ConfirmButton";
+import { unfinishedWork } from "@/lib/services/jobs";
 import { Flash, Link, Money, PageHead, Status, custName, plate, dt, label } from "@/components/ui";
 import { D } from "@/lib/money";
 import { withTx } from "@/lib/db";
@@ -87,6 +90,13 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const toFind = shortLines.filter((l) => !sourcing!.lines[l.id].status);
   const onTheWay = shortLines.filter((l) => sourcing!.lines[l.id].status);
   const toIssueNow = lines.filter((l) => !l.removed && l.approval_status === "approved" && l.item_id && l.item_type !== "service" && !sourcing?.lines[l.id] && D(l.issued_qty).lt(l.qty));
+  const left = job.status === "in_progress" ? await withTx(ctx, (c) => unfinishedWork(c, id)) : [];
+  // UAT, 3 Dec ("issue parts coming where?"): one press in the next-step spot issues every approved part in stock,
+  // each line's open quantity, instead of opening each part's line on its own. A repeat press issues nothing twice.
+  const issueKey = crypto.randomUUID();
+  const issueAll = <form action={issueAllAction}><input type="hidden" name="job_id" value={id} /><input type="hidden" name="request_key" value={issueKey} /><input type="hidden" name="$back" value={`${back}#lines`} />
+    {toIssueNow.map((l) => <input key={l.id} type="hidden" name={`qty.${l.id}`} value={D(l.qty).minus(l.issued_qty).toString()} />)}
+    <button className="btn green">Issue the parts ({toIssueNow.length})</button></form>;
   // Other finished job cards of the same customer at this branch: they can go on one combined invoice.
   const otherJobs = ["ready", "delivered", "invoiced"].includes(job.status) && unbilled > 0 && can(ctx, "invoices", "create", b)
     ? await withTx(ctx, async (c) => Number((await c.query(
@@ -118,6 +128,12 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         <Link className="btn ghost sm" href={`/vehicles/${job.vehicle_id}`}>Vehicle page</Link>
         <details className="moreacts"><summary className="btn ghost sm">More actions</summary><div className="moremenu">
         <Link className="btn ghost sm" href={`/print/job-card/${job.id}`}>Print job card</Link>
+        {/* UAT, 3 Dec: one button on the job card; other status moves live here. */}
+        {canEdit && !draft && manual.length > 0 && <form action={statusAction} className="moves">
+          <input type="hidden" name="job_id" value={id} /><input type="hidden" name="version" value={job.version} />
+          {late && !job.delay_reason && <select name="delay_reason" required defaultValue="" aria-label="Delay reason"><option value="" disabled>Delay reason (job is late)</option>{delayReasons.map((r) => <option key={r.code}>{r.name_en}</option>)}</select>}
+          {manual.map((st) => <button key={st} name="to" value={st} className="btn ghost sm">Move to {STATUS_LABEL[st]}</button>)}</form>}
+        {otherJobs > 0 && <Link className="btn ghost sm" href={`/invoices/combined?customer=${job.customer_id}`}>One invoice for several cars ({otherJobs + 1})</Link>}
         {runEdit && !runsClosed && <Popup id="schedule-run" wide title="Schedule a pickup, drop-off or recovery" label="Pickup / drop-off" className="btn ghost sm">
           <RunForm back={`/jobs/${id}#runs`} drivers={runDrivers} jobId={id} canCharge={canSeePrices} defaults={{ type: "drop_off", from: job.branch_name ?? "" }}
             chargeTarget={["approved", "awaiting_parts", "in_progress", "quality_check"].includes(job.status) ? "job" : null} /></Popup>}
@@ -192,13 +208,13 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         else if ((job.status === "approved" || job.status === "awaiting_parts") && toIssueNow.length > 0) {
           title = "Issue the parts";
           hint = `Issue ${toIssueNow.map((l) => l.description).join(", ")} to this job first. Technicians are assigned once the parts are issued.`;
-          if (canIssue) primary = <a className="btn green" href={`#line-${toIssueNow[0].id}`}>Issue the parts</a>;
+          if (canIssue) primary = issueAll;
           else who = "Procurement or a branch user with store access issues them.";
         }
         else if ((job.status === "approved" || job.status === "awaiting_parts") && unassigned > 0) {
           if (canAssignTech) {
-            title = "Assign technicians"; hint = `The parts are here. ${unassigned} work line${unassigned > 1 ? "s have" : " has"} no technician yet. Choose who does each job, then start the work.`;
-            primary = <a className="btn green" href={`#assign-${unassignedIds[0]}`}>Assign technicians</a>;
+            title = "Assign technicians"; hint = `The parts are here. ${unassigned} work line${unassigned > 1 ? "s have" : " has"} no technician yet. Assign one technician to the whole job, or tick the lines for each person.`;
+            primary = <BulkAssign job={job} lines={lines} m={m} back={back} unassignedIds={unassignedIds} />;
           } else { title = "Waiting for technicians to be assigned"; hint = `${unassigned} work line${unassigned > 1 ? "s have" : " has"} no technician yet.`; who = "A branch user assigns technicians."; }
         } else if (job.status === "approved" || job.status === "awaiting_parts") {
           const back = lines.filter((l) => !l.removed && D(l.back_ordered ?? 0).gt(0)).map((l) => l.description);
@@ -214,7 +230,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           const found = reports.map((r) => `${r.description}${r.reported_name ? ` (${r.reported_name})` : ""}`).join(", ");
           title = "Quote the extra work the technician found";
           hint = `Found: ${found}. Send it to the customer: pick the work or part and a revised quotation is made. Or mark it Not needed.`;
-          if (canEdit) primary = <StepLinks links={[{ href: `#send-extra-${reports[0].id}`, text: "Send to customer" }, { href: `#no-extra-${reports[0].id}`, text: "Not needed", ghost: true }]} />;
+          if (canEdit) primary = <a className="btn green" href={`#send-extra-${reports[0].id}`}>Send to customer</a>;
           else who = "The service advisor does this step.";
           at = job.status === "in_progress" ? "Work" : "Quality check";
         } else if (["in_progress", "quality_check"].includes(job.status) && unassigned > 0 && !qstep) {
@@ -223,7 +239,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           title = "Assign the extra work";
           hint = `The customer approved ${names}, but no technician is assigned, so it is not on anyone's My jobs yet. Choose who does it.`
             + (job.status === "quality_check" ? " Then move the job back to In progress under More so the work can be done." : "");
-          if (canAssignTech) primary = <a className="btn green" href={`#assign-${unassignedIds[0]}`}>Assign technicians</a>;
+          if (canAssignTech) primary = <BulkAssign job={job} lines={lines} m={m} back={back} unassignedIds={unassignedIds} />;
           else who = "A branch user assigns technicians.";
           at = job.status === "in_progress" ? "Work" : "Quality check";
         } else if (qstep) {
@@ -242,7 +258,17 @@ export default async function JobPage({ params, searchParams }: { params: Promis
             hint = short ? `${short.description} is not in stock here. Ask a branch that has it for a transfer, or order it from a supplier.`
               : `The store still has to issue ${toIssue.map((l) => l.description).join(", ")}. Then send the job to quality check.`;
             if (short && (sourcing!.canTransfer || sourcing!.canOrder)) primary = <a className="btn green" href={`#source-${short.id}`}>Find the part</a>;
-            else if (canIssue) primary = <a className="btn green" href={`#line-${(toIssueNow[0] ?? toIssue[0]).id}`}>Issue the parts</a>; else who = "Procurement or a branch user with store access issues them. Ask them if the technician is waiting.";
+            else if (canIssue && toIssueNow.length) primary = issueAll; else if (canIssue) primary = <a className="btn green" href={`#line-${toIssue[0].id}`}>Issue the parts</a>; else who = "Procurement or a branch user with store access issues them. Ask them if the technician is waiting.";
+          } else if (left.length) {
+            // UAT, 3 Dec: the quality check comes only once the work is finished. The technician confirms it on My jobs;
+            // if their phone or tablet is not working, the branch user marks it complete for them (recorded).
+            const who2 = (k: string) => [...new Set(left.filter((r) => k === "w" ? ["clock_in", "resume"].includes(r.last ?? "") : k === "p" ? r.last === "pause" : !r.last).map((r) => r.full_name))];
+            const parts = [who2("w").length ? `working: ${who2("w").join(", ")}` : "", who2("p").length ? `paused: ${who2("p").join(", ")}` : "", who2("n").length ? `not started: ${who2("n").join(", ")}` : ""].filter(Boolean);
+            title = failed.length ? "Fix what failed the quality check" : "Waiting for the technicians to finish";
+            hint = `${failed.length ? `Failed: ${failed.map((i) => `${i.label}${i.note ? ` (${i.note})` : ""}`).join(", ")}. ` : ""}Still open (${parts.join("; ")}). The technician taps Work finished on My jobs. If their phone or tablet is not working and they confirm the work is done, mark it complete here.`;
+            if (canAssignTech) primary = <form action={markCompleteAction}><input type="hidden" name="job_id" value={id} /><input type="hidden" name="$back" value={back} />
+              <ConfirmButton className="btn green" message={`Mark the work complete for ${[...new Set(left.map((r) => r.full_name))].join(", ")}? Do this only when the technician confirms it is done. It is recorded under your name.`}>Mark work complete</ConfirmButton></form>;
+            if (floorOnly) who = "Technicians: when your work is finished, tap Work finished on My jobs.";
           } else {
             title = failed.length ? "Fix what failed the quality check" : "Send to quality check";
             hint = failed.length
@@ -259,14 +285,14 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           if (can(ctx, "workshop", "edit", b)) primary = <a className="btn green" href="#qc-form">Record the quality check</a>; else { hint = "Waiting for the quality check."; who = "A branch user records it (not the technician who did the work)."; }
         } else if (unbilled > 0) {
           title = job.status === "invoiced" ? "Invoice the rest" : "Prepare the invoice"; hint = "Check the lines, change them if needed, then post.";
-          if (canInvoice) primary = <>{go(`/jobs/${id}/invoice`, title)}{otherJobs > 0 && <> <Link className="btn ghost" href={`/invoices/combined?customer=${job.customer_id}`}>One invoice with {otherJobs} other car{otherJobs > 1 ? "s" : ""}</Link></>}</>;
+          if (canInvoice) primary = go(`/jobs/${id}/invoice`, title);
           else who = "The service advisor or the cashier prepares the invoice.";
-          if (canInvoice && otherJobs > 0) hint += ` This customer has ${otherJobs} other finished job card${otherJobs > 1 ? "s" : ""} waiting: you can bill them together on one invoice.`;
+          if (canInvoice && otherJobs > 0) hint += ` This customer has ${otherJobs} other finished job card${otherJobs > 1 ? "s" : ""} waiting: you can bill them together on one invoice (More actions, One invoice for several cars).`;
         } else if (openInv && !delivered && release?.basis && release.basis !== "paid") {
           // Credit customer (or released by a manager): the car may leave now; the invoice is paid later.
           title = "Hand the car over"; at = "Handed over";
           hint = `${release.basis === "credit_terms" ? "The customer is on credit terms" : "A manager released the car on credit"}, so the car can go now. Invoice ${openInv.doc_no} stays open until it is paid.`;
-          primary = <>{canEdit && go("#delivery", "Open delivery")}{canInvoice && <> <Link className="btn ghost" href={`/invoices/${openInv.id}`}>Take payment</Link></>}</>;
+          if (canEdit) primary = go("#delivery", "Open delivery");
           if (!canEdit) who = "The service advisor hands the car over.";
         } else if (openInv) {
           title = "Take payment"; hint = `Invoice ${openInv.doc_no} still has money owing.`;
@@ -275,7 +301,6 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         } else if (!delivered) { title = "Hand the car over"; hint = "Fill in the delivery checklist below."; if (canEdit) primary = go("#delivery", "Open delivery"); else who = "The service advisor hands the car over."; }
         else { title = "Waiting to close"; hint = "The job closes by itself once every invoice is paid."; }
         const current = at ? steps.findIndex(([n]) => n === at) : steps.findIndex(([, done]) => !done);
-        const others = canEdit && !draft ? manual.filter((s) => s !== primaryTo) : [];
         const nextBtn = <>{primaryTo && canEdit ? (
                   <form action={statusAction} className="row" style={{ alignItems: "flex-end" }}>
                     <input type="hidden" name="job_id" value={id} /><input type="hidden" name="version" value={job.version} />
@@ -283,16 +308,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                     <button name="to" value={primaryTo} className="btn green shrink">{STATUS_LABEL[primaryTo] === "In progress" ? "Start work" : "Send to quality check"}</button>
                   </form>
                 ) : primary}</>;
-        const otherMoves = others.length > 0 ? (
-              <details className="more"><summary className="small">More: other moves</summary>
-                {others.length > 0 && <form action={statusAction} className="row" style={{ marginTop: 8 }}>
-                  <input type="hidden" name="job_id" value={id} /><input type="hidden" name="version" value={job.version} />
-                  {late && !job.delay_reason && <div className="field"><label>Delay reason</label><select name="delay_reason" required defaultValue=""><option value="" disabled>Choose</option>{delayReasons.map((r) => <option key={r.code}>{r.name_en}</option>)}</select></div>}
-                  {others.map((s) => <button key={s} name="to" value={s} className="btn ghost sm shrink">Move to {STATUS_LABEL[s]}</button>)}
-                </form>}
-              </details>
-            ) : null;
-        stepBtn = draft && !toFind.length ? null : <>{nextBtn}{otherMoves}</>;
+        stepBtn = draft && !toFind.length ? null : nextBtn;
         return (
           <>
           {/* The stages and what comes next stay at the top; the button for it is at the bottom of the page (UAT, 2 Dec). */}
@@ -307,7 +323,6 @@ export default async function JobPage({ params, searchParams }: { params: Promis
               <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2></div>
                             <div className="shrink">{nextBtn}</div>
             </div>
-            {otherMoves}
           </div>}
           </>
         );

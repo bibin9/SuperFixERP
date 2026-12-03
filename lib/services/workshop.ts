@@ -6,7 +6,7 @@ import { audit } from "./audit";
 import { getSetting } from "./settings";
 import { D, parseDec } from "../money";
 import { optStr, required, str, int } from "../validate";
-import { setStatus, STATUS_LABEL, pendingExtraWork } from "./jobs";
+import { setStatus, STATUS_LABEL, pendingExtraWork, unfinishedWork } from "./jobs";
 import { releaseStatus, maybeCloseJob } from "./billing";
 import { isTechnicianAt } from "./technicians";
 
@@ -59,7 +59,27 @@ export function jobColour(promisedAt: Date | string | null, warnMinutes: number,
 
 /** Several technicians can share a line; the first is the line's main technician. */
 export async function setAssignments(ctx: Ctx, lineId: string, techIds: string[], bayId?: string | null) {
+  return withTx(ctx, (c) => setAssignmentsIn(c, ctx, lineId, techIds, bayId));
+}
+
+/**
+ * UAT, 3 Dec: assign the same technicians to several work lines, or the whole job, in one go. All or nothing:
+ * the same rules as one line (parts issued first, technicians of this branch only).
+ */
+export async function assignLines(ctx: Ctx, jobId: string, lineIds: string[], techIds: string[], bayId?: string | null) {
+  const ids = [...new Set(lineIds.filter(Boolean))];
+  if (!ids.length) throw invalid("Tick the work lines to assign.");
+  if (!techIds.filter(Boolean).length) throw invalid("Tick at least one technician.");
   return withTx(ctx, async (c) => {
+    const ok = (await c.query("SELECT id FROM job_line WHERE job_card_id = $1 AND id = ANY($2::uuid[])", [jobId, ids])).rowCount;
+    if (ok !== ids.length) throw invalid("A ticked line is not on this job card.");
+    for (const id of ids) await setAssignmentsIn(c, ctx, id, techIds, bayId);
+    return ids.length;
+  });
+}
+
+async function setAssignmentsIn(c: PoolClient, ctx: Ctx, lineId: string, techIds: string[], bayId?: string | null) {
+  {
     const l = (await c.query("SELECT l.*, j.status job_status FROM job_line l JOIN job_card j ON j.id = l.job_card_id WHERE l.id = $1 FOR UPDATE OF l", [lineId])).rows[0];
     if (!l) throw notFound("Job line");
     if (!can(ctx, "workshop", "edit", l.branch_id) && !can(ctx, "jobs", "edit", l.branch_id)) throw forbidden();
@@ -84,6 +104,28 @@ export async function setAssignments(ctx: Ctx, lineId: string, techIds: string[]
     await c.query("UPDATE job_line SET technician_id = $2, version = version + 1 WHERE id = $1", [lineId, ids[0] ?? null]);
     if (bayId) await c.query("UPDATE job_card SET bay_id = $2 WHERE id = $1", [l.job_card_id, bayId]);
     await audit(c, ctx, "job_line", lineId, "assign", { technicians: { old: before, new: ids } }, l.branch_id);
+  }
+}
+
+/**
+ * Mark work complete on the technician's behalf (UAT, 3 Dec: the technician's phone or tablet is not working):
+ * a clock-out for each assigned technician not finished yet, on the given lines or the whole job, recorded as made
+ * by this user. A running timer stops now.
+ */
+export async function markWorkComplete(ctx: Ctx, jobId: string, lineIds?: string[]) {
+  return withTx(ctx, async (c) => {
+    const j = (await c.query("SELECT * FROM job_card WHERE id = $1 FOR UPDATE", [jobId])).rows[0];
+    if (!j) throw notFound("Job card");
+    if (!can(ctx, "workshop", "edit", j.branch_id) && !can(ctx, "jobs", "edit", j.branch_id)) throw forbidden();
+    if (!["approved", "awaiting_parts", "in_progress"].includes(j.status)) throw invalid("Work can be marked complete only while the job is in the workshop.");
+    const left = await unfinishedWork(c, jobId, lineIds?.length ? lineIds : undefined);
+    if (!left.length) throw invalid("The work is already marked finished.");
+    for (const r of left) await c.query(
+      `INSERT INTO time_event (branch_id, job_card_id, job_line_id, technician_id, kind, reason, device, recorded_by) VALUES ($1,$2,$3,$4,'clock_out','marked_complete','branch',$5)`,
+      [r.branch_id, jobId, r.line_id, r.tech, ctx.userId]);
+    if (j.status !== "in_progress") await setStatus(c, ctx, j, "in_progress", "Work marked complete by the branch");
+    await audit(c, ctx, "job_card", jobId, "work_marked_complete", { for: left.map((r) => `${r.full_name}: ${r.description}`) }, j.branch_id);
+    return left.length;
   });
 }
 

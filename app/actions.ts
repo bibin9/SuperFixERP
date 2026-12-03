@@ -356,6 +356,20 @@ export async function issueAction(fd: FormData) {
   }, "Parts issued to the job");
 }
 
+/** Issue every approved part listed on the job card's next step (UAT, 3 Dec). Each line has its own retry key. */
+export async function issueAllAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const back = String(fd.get("$back") || `/jobs/${fd.get("job_id")}`);
+  const key = String(fd.get("request_key") ?? "");
+  const lines = [...fd.keys()].filter((k) => k.startsWith("qty.")).map((k) => [k.slice(4), String(fd.get(k))] as const);
+  await run(back, async () => {
+    let done = 0;
+    for (const [lineId, qty] of lines) if (!(await issueToJobLine(ctx, lineId, qty, key ? `${key}:${lineId}` : undefined)).duplicate) done++;
+    if (!done) return withQ(back, "ok", "Already issued: this was a repeat of the same request, nothing was issued twice");
+    return withQ(back, "ok", `${done} part line${done === 1 ? "" : "s"} issued to the job`);
+  });
+}
+
 export async function returnToStoreAction(fd: FormData) {
   const ctx = await requireCtx();
   const back = String(fd.get("$back") || `/jobs/${fd.get("job_id")}`);

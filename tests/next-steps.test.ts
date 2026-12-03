@@ -64,6 +64,7 @@ test("late job at quality check: the delay reason given in the check lets it pas
   const line = (await adminQuery("SELECT id FROM job_line WHERE job_card_id = $1", [job.id]))[0].id;
   await ws.setAssignments(khalid, line, [ramesh.userId]);
   await ws.clock(ramesh, line, "clock_in");
+  await ws.clock(ramesh, line, "clock_out"); // the work is finished before the quality check (UAT, 3 Dec)
   await changeStatus(priya, job.id, "quality_check");
   await adminQuery("UPDATE job_card SET promised_at = now() - interval '1 hour', delay_reason = NULL WHERE id = $1", [job.id]);
   const items = (await adminQuery("SELECT code FROM lookup_value WHERE list = 'qc_checklist' AND active")).map((r) => r.code as string);
