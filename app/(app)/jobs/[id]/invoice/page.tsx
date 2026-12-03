@@ -6,7 +6,7 @@ import { masters } from "@/lib/services/masters";
 import { fieldLevel } from "@/lib/access";
 import { Flash, Link, Money, PageHead, label } from "@/components/ui";
 import { ConfirmButton } from "@/components/ConfirmButton";
-import { D } from "@/lib/money";
+import { D, fmtAED } from "@/lib/money";
 
 export default async function InvoiceDraft({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
@@ -34,15 +34,16 @@ export default async function InvoiceDraft({ params, searchParams }: { params: P
       ) : (
         <form action={postInvoiceAction} className="card">
           <input type="hidden" name="job_id" value={id} /><input type="hidden" name="idempotency_key" value={crypto.randomUUID()} />
-          <table className="invlines">
+          <table className="invlines" data-live-scope="">
             <thead><tr><th>Bill</th><th>Line</th><th>Type</th><th className="num">Qty</th><th className="num">Unit price</th><th className="num">Discount</th><th className="num">Taxable</th><th className="num">VAT</th><th className="num">Total</th></tr></thead>
             <tbody>{d.lines.map((l) => (
-              <tr key={l.job_line_id}><td><input type="checkbox" name="line_id" value={l.job_line_id} defaultChecked aria-label={`Bill ${l.description}`} /></td>
+              <tr key={l.job_line_id} data-live="" data-qty={String(l.qty)} data-price={String(l.unit_price)} data-disc={D(l.line_discount).plus(l.doc_discount_share).toFixed(2)}
+                data-rate={D(l.taxable_amount).gt(0) ? D(l.vat_amount).div(l.taxable_amount).toDecimalPlaces(2).toString() : "0.05"}><td><input type="checkbox" name="line_id" value={l.job_line_id} defaultChecked aria-label={`Bill ${l.description}`} /></td>
                 <td>{l.description}</td><td>{label(l.line_type)}</td>
-                <td className="num"><input name={`qty.${l.job_line_id}`} defaultValue={D(l.qty).toString()} inputMode="decimal" className="numin" aria-label={`Quantity of ${l.description}`} /></td>
-                <td className="num"><input name={`price.${l.job_line_id}`} defaultValue={D(l.unit_price).toFixed(2)} inputMode="decimal" className="numin" readOnly={!priceEdit} title={priceEdit ? undefined : "You cannot change the selling price"} aria-label={`Unit price of ${l.description}`} /></td>
-                <td className="num"><input name={`disc.${l.job_line_id}`} defaultValue={D(l.line_discount).plus(l.doc_discount_share).toFixed(2)} inputMode="decimal" className="numin" readOnly={!discEdit} title={discEdit ? undefined : "You cannot give a discount"} aria-label={`Discount on ${l.description}`} /></td>
-                <td className="num"><Money v={l.taxable_amount} /></td><td className="num"><Money v={l.vat_amount} /></td><td className="num"><Money v={l.line_total} /></td></tr>
+                <td className="num"><input data-f="qty" name={`qty.${l.job_line_id}`} defaultValue={D(l.qty).toString()} inputMode="decimal" className="numin" aria-label={`Quantity of ${l.description}`} /></td>
+                <td className="num"><input data-f="price" name={`price.${l.job_line_id}`} defaultValue={D(l.unit_price).toFixed(2)} inputMode="decimal" className="numin" readOnly={!priceEdit} title={priceEdit ? undefined : "You cannot change the selling price"} aria-label={`Unit price of ${l.description}`} /></td>
+                <td className="num"><input data-f="disc" name={`disc.${l.job_line_id}`} defaultValue={D(l.line_discount).plus(l.doc_discount_share).toFixed(2)} inputMode="decimal" className="numin" readOnly={!discEdit} title={discEdit ? undefined : "You cannot give a discount"} aria-label={`Discount on ${l.description}`} /></td>
+                <td className="num" data-lt="">{fmtAED(l.taxable_amount)}</td><td className="num" data-lvat="">{fmtAED(l.vat_amount)}</td><td className="num" data-ltot="">{fmtAED(l.line_total)}</td></tr>
             ))}
               <tr className="addline"><td></td>
                 <td colSpan={2}>
@@ -55,9 +56,9 @@ export default async function InvoiceDraft({ params, searchParams }: { params: P
                 <td className="num"><input name="new_qty" placeholder="1" inputMode="decimal" className="numin" aria-label="New line quantity" /></td>
                 <td className="num"><input name="new_unit_price" placeholder="List price" inputMode="decimal" className="numin" aria-label="New line price" /></td>
                 <td className="num"><input name="new_discount_amount" placeholder="0.00" inputMode="decimal" className="numin" readOnly={!discEdit} aria-label="New line discount" /></td>
-                <td colSpan={3} className="small muted">Totals update when you save.</td></tr>
+                <td colSpan={3} className="small muted">The new line is added to the totals when you save.</td></tr>
             </tbody>
-            <tfoot><tr><td colSpan={6}>All lines (AED)</td><td className="num"><Money v={d.taxable} /></td><td className="num"><Money v={d.vat} /></td><td className="num"><Money v={d.total} /></td></tr></tfoot>
+            <tfoot><tr><td colSpan={6}>All lines (AED)</td><td className="num" data-sum="taxable">{fmtAED(d.taxable)}</td><td className="num" data-sum="vat">{fmtAED(d.vat)}</td><td className="num" data-sum="total">{fmtAED(d.total)}</td></tr></tfoot>
           </table>
           <div style={{ marginTop: 8 }}><button className="btn" formAction={saveInvoiceLinesAction}>Save changes</button>
             <span className="small muted"> Changes are recorded as approved by you at the counter. Parts added are taken from the store.</span></div>

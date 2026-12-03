@@ -15,6 +15,7 @@ import { ConfirmButton } from "@/components/ConfirmButton";
 import { Status, dt, label, custName } from "@/components/ui";
 import { Popup } from "@/components/Popup";
 import type { QuickSpec } from "@/lib/services/quick-add";
+import { QuickAdd } from "./QuickAdd";
 import type { TechnicianGap } from "@/lib/services/technicians";
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -23,7 +24,7 @@ const KIND: Record<string, string> = { clock_in: "Clock in", pause: "Pause", res
 const local = (v: string | Date) => new Date(new Date(v).getTime() + 4 * 3600_000).toISOString().slice(0, 16);
 
 /** Workshop floor on the job card: who works on what, clocked time, part requests, quality check and delivery. */
-export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: { ctx: Ctx; job: Row; lines: Row[]; m: { technicians: Row[]; bays: Row[]; items: Row[]; services?: Row[]; lookups?: Row[]; techGaps?: TechnicianGap[] }; back: string; quick?: { items?: QuickSpec | null }; canAddUsers?: boolean }) {
+export async function WorkshopPanel({ ctx, job, lines, m, back, quick, canAddUsers }: { ctx: Ctx; job: Row; lines: Row[]; m: { technicians: Row[]; bays: Row[]; items: Row[]; services?: Row[]; lookups?: Row[]; techGaps?: TechnicianGap[] }; back: string; quick?: { items?: QuickSpec | null; services?: QuickSpec | null }; canAddUsers?: boolean }) {
   const w = await jobWorkshop(ctx, job.id);
   const rel = !w.delivery && can(ctx, "jobs", "view", job.branch_id) && (job.status === "ready" || (job.status === "invoiced" && !job.delivered_at)) ? await jobRelease(ctx, job.id) : null;
   const b = job.branch_id;
@@ -71,12 +72,15 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: {
                       <input type="hidden" name="job_id" value={job.id} /><input type="hidden" name="enquiry_id" value={job.enquiry_id} /><input type="hidden" name="report_id" value={x.id} />
                       <input type="hidden" name="request_key" value={crypto.randomUUID()} /><input type="hidden" name="$back" value={`${back}#extra`} />
                       <p className="small muted">Pick the work or part for it. It goes on the job as waiting for the customer, and a revised quotation is made for you to send. The approved work carries on meanwhile.</p>
-                      <div className="field"><label>Work or part</label><select name="pick" required defaultValue="">
+                      <div className="field"><label>Work or part</label><div className="picker"><select name="pick" required defaultValue="">
                         <option value="" disabled>Pick the work or part…</option>
                         <optgroup label="Labour and services">{(m.services ?? []).map((s) => <option key={s.id} value={`svc:${s.id}`}>{s.name_en} · {Number(s.standard_hours)} h</option>)}</optgroup>
                         <optgroup label="Parts and service items">{m.items.map((i) => <option key={i.id} value={`item:${i.id}`}>{i.part_no} · {i.description}{stockText(i)}</option>)}</optgroup>
                         <optgroup label="Other"><option value="outside">Outside work</option></optgroup>
-                      </select></div>
+                      </select>
+                      {/* A part or service not on the list is added here (line check, 3 Dec). */}
+                      {quick?.services && <QuickAdd spec={quick.services} target="pick" prefix="svc:" label="+ New service" />}
+                      {quick?.items && <QuickAdd spec={quick.items} target="pick" prefix="item:" label="+ New part" />}</div></div>
                       <div className="row">
                         <div className="field"><label>Description (for outside work)</label><input name="description" defaultValue={x.description} /></div>
                         <div className="field"><label>Qty or hours</label><input name="qty" inputMode="decimal" placeholder="1 or std h" /></div>

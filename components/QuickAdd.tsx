@@ -73,7 +73,8 @@ export function QuickAdd({ spec, target, ownerFrom, owner, label = "+ New", go, 
       if (sel) {
         const v = valueIsLabel ? r.label : `${prefix}${r.id}`;
         let o = [...sel.options].find((x) => x.value === v);
-        if (!o) { o = new Option(r.label, v); sel.add(o, sel.options[1] ?? null); }
+        // A picker with groups (services and parts): the new one goes at the top of its own group (line check, 3 Dec).
+        if (!o) { o = new Option(r.label, v); const before = sel.options[1] ?? null; (before?.parentNode ?? sel).insertBefore(o, before && before.parentNode ? before : null); }
         sel.value = v;
         sel.dispatchEvent(new Event("change", { bubbles: true }));
       }
