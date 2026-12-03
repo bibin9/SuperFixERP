@@ -1,3 +1,4 @@
+import { PR_STAGE_SQL } from "./workshop";
 import type { PoolClient } from "pg";
 import Decimal from "decimal.js";
 import { Ctx, assertCan, can, canSee, redact } from "../access";
@@ -408,7 +409,7 @@ export async function storeQueue(ctx: Ctx) {
   assertCan(ctx, "stock", "view", b);
   return withTx(ctx, async (c) => {
     const requests = (await c.query(
-      `SELECT pr.*, j.doc_no job_no, i.part_no, coalesce(i.description, pr.description) item_desc, u.full_name requested_name, l.qty line_qty, l.issued_qty
+      `SELECT pr.*, ${PR_STAGE_SQL} stage, j.doc_no job_no, i.part_no, coalesce(i.description, pr.description) item_desc, u.full_name requested_name, l.qty line_qty, l.issued_qty
          FROM part_request pr JOIN job_card j ON j.id = pr.job_card_id LEFT JOIN item i ON i.id = pr.item_id
          LEFT JOIN app_user u ON u.id = pr.requested_by LEFT JOIN job_line l ON l.id = pr.job_line_id
         WHERE pr.branch_id = $1 AND pr.status IN ('open','needs_quote') ORDER BY pr.requested_at`, [b])).rows;

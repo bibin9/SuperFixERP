@@ -1,3 +1,4 @@
+import { PR_STAGE } from "@/lib/services/workshop";
 import { requireCtx } from "@/lib/session";
 import { storeQueue } from "@/lib/services/stock-ops";
 import { can } from "@/lib/access";
@@ -24,9 +25,9 @@ export default async function Queue({ searchParams }: { searchParams: Promise<Re
           <tbody>{requests.map((r) => (
             <tr key={r.id}><td><Link href={`/jobs/${r.job_card_id}`}>{r.job_no}</Link></td><td>{r.part_no ?? ""}<div className="small muted">{r.item_desc}</div></td>
               <td className="num">{D(r.qty).toString()}</td><td className="small">{r.requested_name}<div className="muted">{dt(r.requested_at)}</div></td>
-              <td>{r.status === "needs_quote" ? <span className="pill amber">Advisor to quote first</span> : <Status s="open" />}</td><td className="small">{r.note}</td>
+              <td>{(() => { const st = PR_STAGE[r.stage] ?? PR_STAGE.to_quote; return <span className={`pill ${st.tone}`}>{st.store}</span>; })()}</td><td className="small">{r.note}</td>
               <td>{canIssue && <form action={partRequestCloseAction} className="row"><input type="hidden" name="id" value={r.id} /><input type="hidden" name="$back" value="/stock/queue" />
-                {r.status === "open" && <button name="status" value="issued" className="btn ghost sm shrink">Mark handed out</button>}
+                {r.stage === "to_issue" && <button name="status" value="issued" className="btn ghost sm shrink">Mark handed out</button>}
                 <button name="status" value="cancelled" className="btn ghost sm shrink">Close</button></form>}</td></tr>
           ))}</tbody>
         </table>

@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { Ctx, assertCan, redact } from "../access";
+import { calcDocument } from "../money";
 import { withTx, withBranchSystemTx } from "../db";
 import { forbidden, notFound } from "../errors";
 import { getSetting } from "./settings";
@@ -80,8 +81,24 @@ export async function jobCardPrint(ctx: Ctx, jobId: string) {
         WHERE l.job_card_id = $1 GROUP BY l.id`, [jobId])).rows) techs[r.id] = r.names;
     const checkedInBy = j.job.checked_in_by ? (await c.query("SELECT full_name FROM app_user WHERE id = $1", [j.job.checked_in_by])).rows[0]?.full_name ?? null : null;
     const photos = Number((await c.query("SELECT count(*) n FROM attachment WHERE entity = 'job_checkin' AND entity_id = $1", [jobId])).rows[0].n);
+    const lines = j.lines.filter((l) => l.approval_status === "approved" || l.approval_status === "pending");
+    // Amounts (UAT, 3 Dec: the printed job card had none). An answered line keeps the amount on its latest quotation;
+    // a line not quoted yet is priced from the line itself. Only for users who may see selling prices.
+    let amounts: Record<string, { taxable: string; vat: string; total: string }> | null = null;
+    if (j.canSeePrices && lines.length) {
+      amounts = {};
+      const ids = lines.map((l) => l.id as string);
+      for (const q of (await c.query(
+        `SELECT DISTINCT ON (ql.job_line_id) ql.job_line_id, ql.taxable_amount, ql.vat_amount, ql.line_total FROM quotation_line ql JOIN quotation qq ON qq.id = ql.quotation_id
+          WHERE ql.job_line_id = ANY($1::uuid[]) AND qq.status <> 'cancelled' ORDER BY ql.job_line_id, qq.revision DESC`, [ids])).rows)
+        amounts[q.job_line_id] = { taxable: q.taxable_amount, vat: q.vat_amount, total: q.line_total };
+      const rest = (await c.query(`SELECT l.id, l.qty, l.unit_price, l.discount_amount, coalesce(t.rate, 0) vat_rate FROM job_line l LEFT JOIN tax_code t ON t.code = l.vat_code WHERE l.id = ANY($1::uuid[])`,
+        [ids.filter((x) => !amounts![x])])).rows;
+      if (rest.length) for (const x of calcDocument(rest.map((l) => ({ key: l.id, qty: l.qty, unitPrice: l.unit_price ?? 0, lineDiscount: l.discount_amount ?? 0, vatRate: l.vat_rate }))).lines)
+        amounts[x.key] = { taxable: x.taxable.toFixed(2), vat: x.vat.toFixed(2), total: x.total.toFixed(2) };
+    }
     return { job: { ...j.job, customer_name_ar: cust?.name_ar, checked_in_name: checkedInBy, photo_count: photos },
-      lines: j.lines.filter((l) => l.approval_status === "approved" || l.approval_status === "pending"), techs, names, setup: await setupIn(c, j.job.branch_id, "job_card") };
+      lines, amounts, techs, names, setup: await setupIn(c, j.job.branch_id, "job_card") };
   });
 }
 

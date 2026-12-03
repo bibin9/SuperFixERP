@@ -5,13 +5,19 @@ import { Plate } from "@/components/ui";
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const COLS = ["approved", "awaiting_parts", "in_progress", "quality_check", "ready"];
 
-/** Who has to act next on a car, in plain words. */
-const nextOwner = (j: Row) =>
-  j.status === "invoiced" ? "front desk, hand over (paid or invoiced)" : j.status === "ready" ? "front desk, invoice and hand over"
-  : j.status === "quality_check" ? "foreman, quality check"
-  : j.waiting_parts || j.status === "awaiting_parts" ? "store, parts"
-  : !j.technicians ? "foreman, assign a technician"
-  : j.status === "in_progress" ? `${j.technicians}, working` : `${j.technicians}, start work`;
+/** Who has to act next on a car, in plain words, from the clock events (not only the job status). */
+const nextOwner = (j: Row) => {
+  const w = j.work as { working: string[]; paused: string[]; waiting: string[]; done: string[]; allDone: boolean } | undefined;
+  if (j.status === "invoiced") return "front desk, hand over (paid or invoiced)";
+  if (j.status === "ready") return "front desk, invoice and hand over";
+  if (j.status === "quality_check") return "branch user, quality check";
+  if (j.waiting_parts || j.status === "awaiting_parts") return "store, parts";
+  if (!w || (!w.working.length && !w.paused.length && !w.waiting.length && !w.done.length)) return "foreman, assign a technician";
+  if (w.allDone) return "work finished: branch user sends it to quality check";
+  if (w.working.length) return `${w.working.join(", ")}, working`;
+  if (w.paused.length) return `${w.paused.join(", ")}, paused`;
+  return `${w.waiting.join(", ")}, start work`;
+};
 
 /** Board tiles grouped by status; the colour shows time to the promised time (green, amber, red). */
 export function BoardTiles({ jobs, link, columns }: { jobs: Row[]; link?: boolean; columns?: boolean }) {
