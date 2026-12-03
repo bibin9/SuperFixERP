@@ -907,3 +907,5 @@ html{scroll-padding-bottom:150px}
 /* Third UAT report: on a tablet the line table fits without sideways scrolling, so the line total stays in view. */
 @media (max-width:1100px){.linetable tr.newline .picker{min-width:150px}.linetable select[aria-label="For which customer concern"]{min-width:100px!important;max-width:130px!important}.linetable td,.linetable th{padding-left:5px;padding-right:5px}}
 .moremenu form.moves{display:flex;flex-direction:column;gap:6px;margin:0}
+/* UAT, 3 Dec: a part shows its stock here and at other branches, so the pick list wraps instead of cutting it off. */
+.ss-opt{white-space:normal;overflow-wrap:anywhere;line-height:1.35}.ss-list{min-width:min(420px,94vw)}
