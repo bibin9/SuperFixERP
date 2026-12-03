@@ -173,7 +173,7 @@ test("pressing Receive twice on the same goods-received form books the goods onc
   await rejects(pu.receiveGoods(anil, po.id, { qty: { [pl.id]: "2" }, request_key: key }), "conflict");
 });
 
-test("moving a job to quality check clocks out everyone still clocked in or paused", async () => {
+test("the quality check waits for the work to be finished; Mark work complete clocks out everyone still clocked in or paused", async () => {
   const { priya, jobId } = await approvedJob();
   const labour = (await adminQuery("SELECT id FROM job_line WHERE job_card_id = $1", [jobId]))[0];
   const ramesh = await id("app_user", "username = $1", ["ramesh"]), arjun = await id("app_user", "username = $1", ["arjun"]);
@@ -183,11 +183,13 @@ test("moving a job to quality check clocks out everyone still clocked in or paus
   await ws.clock(a, labour.id, "clock_in", { confirmSwitch: true });
   const reason = (await one("SELECT code FROM lookup_value WHERE list = 'pause_reason' AND active LIMIT 1")).code;
   await ws.clock(a, labour.id, "pause", { reason });
+  await assert.rejects(changeStatus(priya, jobId, "quality_check"), /not finished yet/);
+  await ws.markWorkComplete(priya, jobId);
   await changeStatus(priya, jobId, "quality_check");
   const last = await adminQuery(
-    "SELECT DISTINCT ON (technician_id) technician_id, kind, reason FROM time_event WHERE job_line_id = $1 ORDER BY technician_id, at DESC, created_at DESC", [labour.id]);
+    "SELECT DISTINCT ON (technician_id) technician_id, kind, reason, recorded_by FROM time_event WHERE job_line_id = $1 ORDER BY technician_id, at DESC, created_at DESC", [labour.id]);
   assert.equal(last.length, 2);
-  for (const e of last) assert.deepEqual([e.kind, e.reason], ["clock_out", "quality_check"]);
+  for (const e of last) assert.deepEqual([e.kind, e.reason, e.recorded_by], ["clock_out", "marked_complete", priya.userId]);
 });
 
 test("a job in progress can be cancelled by the manager once issued parts are back in the store", async () => {

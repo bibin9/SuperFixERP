@@ -387,6 +387,7 @@ test("a part request is settled before the car goes: undecided blocks the handov
   // The clip is quoted and declined; the battery is never quoted.
   const clip = await addJobLine(priya, j.jobId, { line_type: "part", item_id: items["CLT-L"], qty: "1" });
   await adminQuery("UPDATE job_line SET approval_status = 'declined' WHERE id = $1", [clip.id]);
+  await ws.markWorkComplete(priya, j.jobId);
   await changeStatus(priya, j.jobId, "quality_check");
   const codes = (await adminQuery("SELECT code FROM lookup_value WHERE list = 'qc_checklist'")).map((r) => r.code);
   assert.equal(await ws.recordQc(khalid, j.jobId, Object.fromEntries(codes.map((c) => [c, "done"])), {}), true);
@@ -436,4 +437,49 @@ test("a request left open on a job handed over before this change is listed apar
   await ws.decidePartRequest(anil, left.id, "not_needed", "Car already handed over");
   assert.ok(!(await so.storeQueue(anil)).leftOnClosed.some((r) => r.job_card_id === j.jobId));
   assert.equal((await adminQuery("SELECT status, closed_by FROM part_request WHERE id = $1", [left.id]))[0].closed_by, anil.userId);
+});
+
+test("several work lines, or the whole job, are assigned in one go; parts still come first; all or nothing", async () => {
+  const priya = await ctxFor("priya", "YAS");
+  const e = await createEnquiry(priya, { follow_up_at: "2026-12-01T10:00", customer_id: cust, vehicle_id: veh, service_asked: "bulk", source: "walk_in" });
+  await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: svc["BRK-FR"] });
+  await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: svc["OIL-QK"] });
+  await addEnquiryLine(priya, e.id, { line_type: "part", item_id: items["FLT-OIL-90915"], qty: "1" });
+  const qt = await saveQuotation(priya, e.id, {}); await sendQuotation(priya, qt.id);
+  const ql = await adminQuery("SELECT id FROM quotation_line WHERE quotation_id = $1", [qt.id]);
+  await recordDecisionsByStaff(priya, qt.id, Object.fromEntries(ql.map((l) => [l.id, "approved"])), "in_person", null);
+  odo += 10;
+  const j = await createJobCard(priya, e.id, { odometer_in: String(odo) });
+  const ls = await adminQuery("SELECT id, line_type FROM job_line WHERE job_card_id = $1 ORDER BY line_no", [j.id]);
+  const work = ls.filter((l) => l.line_type === "labour").map((l) => l.id), part = ls.find((l) => l.line_type === "part")!.id;
+  const ramesh = await ctxFor("ramesh", "YAS");
+  await rejects(ws.assignLines(priya, j.id, work, [ramesh.userId]), "validation"); // the filter is not issued yet
+  assert.equal(Number((await adminQuery("SELECT count(*) n FROM job_assignment WHERE job_line_id = ANY($1::uuid[])", [work]))[0].n), 0);
+  await issueToJobLine(await ctxFor("anil", "YAS"), part, "1");
+  await rejects(ws.assignLines(priya, j.id, [], [ramesh.userId]), "validation");
+  await rejects(ws.assignLines(priya, j.id, work, []), "validation");
+  assert.equal(await ws.assignLines(priya, j.id, work, [ramesh.userId]), 2);
+  const rows = await adminQuery("SELECT job_line_id, technician_id FROM job_assignment WHERE job_line_id = ANY($1::uuid[])", [work]);
+  assert.equal(rows.length, 2); assert.ok(rows.every((r) => r.technician_id === ramesh.userId));
+  // A line from another job card is refused, and nothing changes.
+  const other = await jobWith([], true);
+  await rejects(ws.assignLines(priya, j.id, [work[0], other.lines[0].id], [ramesh.userId]), "validation");
+});
+
+test("the quality check comes only after the work is finished: by the technician, or marked complete by the branch user (recorded)", async () => {
+  const j = await jobWith([], true);
+  const priya = await ctxFor("priya", "YAS"), ramesh = await ctxFor("ramesh", "YAS");
+  await adminQuery("UPDATE job_card SET status = 'in_progress', checked_in_at = now() WHERE id = $1", [j.jobId]);
+  await ws.setAssignments(priya, j.lines[0].id, [ramesh.userId]);
+  await rejects(changeStatus(priya, j.jobId, "quality_check"), "validation"); // not started
+  await ws.clock(ramesh, j.lines[0].id, "clock_in", { confirmSwitch: true });
+  await assert.rejects(changeStatus(priya, j.jobId, "quality_check"), /not finished yet: Ramesh K\. on/);
+  await rejects(ws.markWorkComplete(ramesh, j.jobId), "forbidden");
+  assert.equal(await ws.markWorkComplete(priya, j.jobId), 1);
+  await rejects(ws.markWorkComplete(priya, j.jobId), "validation");
+  const ev = (await adminQuery("SELECT kind, device, recorded_by, reason FROM time_event WHERE job_line_id = $1 ORDER BY at DESC, created_at DESC LIMIT 1", [j.lines[0].id]))[0];
+  assert.deepEqual([ev.kind, ev.device, ev.recorded_by, ev.reason], ["clock_out", "branch", priya.userId, "marked_complete"]);
+  assert.equal((await ws.myJobs(ramesh)).find((x) => x.line_id === j.lines[0].id)!.state, "done");
+  await changeStatus(priya, j.jobId, "quality_check");
+  assert.equal((await adminQuery("SELECT status FROM job_card WHERE id = $1", [j.jobId]))[0].status, "quality_check");
 });

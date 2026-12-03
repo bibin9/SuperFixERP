@@ -283,6 +283,21 @@ export async function pendingExtraWork(c: PoolClient, jobId: string) {
 }
 
 /** Clocks out every technician still clocked in (or paused) on the job, with the reason the job moved on. */
+/**
+ * Assigned technicians whose work on an approved line is not finished (UAT, 3 Dec): still working, paused, or not
+ * started. The job goes to the quality check only when this is empty.
+ */
+export async function unfinishedWork(c: PoolClient, jobId: string, lineIds?: string[]) {
+  return (await c.query(
+    `WITH pairs AS (
+       SELECT l.id line_id, l.description, l.branch_id, t.tech FROM job_line l
+         CROSS JOIN LATERAL (SELECT l.technician_id tech WHERE l.technician_id IS NOT NULL UNION SELECT a.technician_id FROM job_assignment a WHERE a.job_line_id = l.id) t
+        WHERE l.job_card_id = $1 AND NOT l.removed AND l.approval_status = 'approved' AND ($2::uuid[] IS NULL OR l.id = ANY($2::uuid[])))
+     SELECT p.*, u.full_name, (SELECT e.kind FROM time_event e WHERE e.job_line_id = p.line_id AND e.technician_id = p.tech ORDER BY e.at DESC, e.created_at DESC LIMIT 1) last
+       FROM pairs p JOIN app_user u ON u.id = p.tech ORDER BY p.description, u.full_name`, [jobId, lineIds ?? null])).rows
+    .filter((r) => r.last !== "clock_out") as { line_id: string; description: string; branch_id: string; tech: string; full_name: string; last: string | null }[];
+}
+
 export async function clockOutEveryone(c: PoolClient, jobId: string, reason: string) {
   await c.query(
     `INSERT INTO time_event (branch_id, job_card_id, job_line_id, technician_id, kind, reason, device)
@@ -439,6 +454,10 @@ export async function changeStatus(ctx: Ctx, jobId: string, to: string, f: { rea
       // Superfix rule (29 Nov): extra work still waiting for the customer's answer stops the job at this point.
       const waiting = await pendingExtraWork(c, jobId);
       if (waiting.length) throw invalid(`Extra work has no answer from the customer yet: ${waiting.join(", ")}. Quote it and record the customer's answer, or remove the line, first. The Next step box at the top of the job card shows where it is.`);
+      // UAT, 3 Dec: the quality check comes only after the work is finished, confirmed by the technician (Work finished
+      // on My jobs) or by a branch user with Mark work complete.
+      const left = await unfinishedWork(c, jobId);
+      if (left.length) throw invalid(`The work is not finished yet: ${left.map((r) => `${r.full_name} on ${r.description}`).join(", ")}. The technician taps Work finished on My jobs, or press Mark work complete on the job card.`);
     }
     // Superfix rule (29 Nov): nobody stays clocked in on a job that has gone to Quality check or was cancelled.
     if (to === "quality_check" || to === "cancelled") await clockOutEveryone(c, jobId, to === "quality_check" ? "quality_check" : "job_cancelled");

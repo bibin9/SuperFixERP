@@ -7,7 +7,7 @@ import { jobWorkshop, minutesText, lineColour } from "@/lib/services/workshop";
 import { jobRelease } from "@/lib/services/billing";
 import { creditReleaseAction } from "@/app/actions-billing";
 import { sendExtraWorkAction } from "@/app/actions-quote";
-import { assignAction, correctClockAction, partRequestAction, qcAction, deliverAction, closeExtraWorkAction } from "@/app/actions-ops";
+import { assignAction, assignLinesAction, correctClockAction, partRequestAction, qcAction, deliverAction, closeExtraWorkAction } from "@/app/actions-ops";
 import { ExtraWorkButton } from "@/components/ExtraWorkButton";
 import { SignaturePad } from "@/components/SignaturePad";
 import { ConfirmButton } from "@/components/ConfirmButton";
@@ -223,4 +223,30 @@ export async function jobTechCells({ ctx, job, lines, m, back, canAddUsers }: { 
     );
   }
   return out;
+}
+
+/**
+ * UAT, 3 Dec: assign technicians to the whole job, or to the ticked work lines, in one go. Opens from the next step.
+ * Lines with nobody yet are ticked; a line already assigned is ticked only when the whole job is unassigned.
+ */
+export function BulkAssign({ job, lines, m, back, unassignedIds }: { job: Row; lines: Row[]; m: { technicians: Row[]; bays: Row[] }; back: string; unassignedIds: string[] }) {
+  const work = lines.filter((l) => !l.removed && l.approval_status === "approved" && (l.line_type === "labour" || l.line_type === "outside"));
+  return (
+    <Popup id="assign-all" title="Assign technicians" label={work.length > 1 ? "Assign technicians (whole job)" : "Assign technician"} className="btn green" wide>
+      <form action={assignLinesAction}>
+        <input type="hidden" name="job_id" value={job.id} /><input type="hidden" name="$back" value={back} />
+        {work.length > 1 && <><h4 style={{ margin: "0 0 4px" }}>Work lines</h4>
+          <p className="small muted" style={{ marginTop: 0 }}>Every line without a technician is ticked: leave them all for the whole job, or untick the ones someone else does.</p></>}
+        {work.map((l) => <label key={l.id} className="check" style={work.length === 1 ? { display: "none" } : undefined}>
+          <input type="checkbox" name="line_id" value={l.id} defaultChecked={work.length === 1 || unassignedIds.includes(l.id)} /> {l.line_no}. {l.description}
+          {l.technician_name && <span className="small muted"> · now {l.technician_name}</span>}</label>)}
+        <h4 style={{ margin: "10px 0 4px" }}>Technicians</h4>
+        {m.technicians.map((t) => <label key={t.id} className="check"><input type="checkbox" name="technician_id" value={t.id} /> {t.full_name}{t.skills && <span className="small muted"> · {t.skills}</span>}</label>)}
+        {!m.technicians.length && <div className="flash warn">This branch has no technicians set up yet.</div>}
+        <p className="small muted">Each technician sees the work on My jobs; the clock starts when they tap Clock in. To give lines to different people, assign one group, then the rest.</p>
+        <div className="row" style={{ marginTop: 8 }}><div className="field"><label>Bay</label><select name="bay_id" defaultValue={job.bay_id ?? ""}><option value="">No bay</option>{m.bays.map((x) => <option key={x.id} value={x.id}>{x.code}</option>)}</select></div>
+          <button className="btn green shrink">Assign</button></div>
+      </form>
+    </Popup>
+  );
 }

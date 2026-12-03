@@ -1,7 +1,7 @@
 "use server";
 import { requireCtx } from "@/lib/session";
 import { canAnywhere } from "@/lib/access";
-import { obj, keyed, run } from "@/lib/action-run";
+import { obj, keyed, run, withQ } from "@/lib/action-run";
 import * as so from "@/lib/services/stock-ops";
 import * as pu from "@/lib/services/purchasing";
 import * as ws from "@/lib/services/workshop";
@@ -174,6 +174,20 @@ export async function reorderLevelAction(fd: FormData) {
 export async function assignAction(fd: FormData) {
   const ctx = await requireCtx();
   await run(back(fd), () => ws.setAssignments(ctx, String(fd.get("line_id")), fd.getAll("technician_id").map(String), String(fd.get("bay_id") || "") || null), "Assigned");
+}
+export async function assignLinesAction(fd: FormData) {
+  const ctx = await requireCtx();
+  await run(back(fd), async () => {
+    const n = await ws.assignLines(ctx, String(fd.get("job_id")), fd.getAll("line_id").map(String), fd.getAll("technician_id").map(String), String(fd.get("bay_id") || "") || null);
+    return withQ(back(fd), "ok", `Technicians assigned to ${n} work line${n === 1 ? "" : "s"}`);
+  });
+}
+export async function markCompleteAction(fd: FormData) {
+  const ctx = await requireCtx();
+  await run(back(fd), async () => {
+    const n = await ws.markWorkComplete(ctx, String(fd.get("job_id")), fd.getAll("line_id").map(String).filter(Boolean));
+    return withQ(back(fd), "ok", `Work marked complete for ${n} technician line${n === 1 ? "" : "s"}. Recorded under your name.`);
+  });
 }
 export async function clockAction(fd: FormData) {
   const ctx = await requireCtx();

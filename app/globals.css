@@ -906,3 +906,4 @@ html{scroll-padding-bottom:150px}
 .savebar.sticky .savenote{margin-top:2px!important}
 /* Third UAT report: on a tablet the line table fits without sideways scrolling, so the line total stays in view. */
 @media (max-width:1100px){.linetable tr.newline .picker{min-width:150px}.linetable select[aria-label="For which customer concern"]{min-width:100px!important;max-width:130px!important}.linetable td,.linetable th{padding-left:5px;padding-right:5px}}
+.moremenu form.moves{display:flex;flex-direction:column;gap:6px;margin:0}
