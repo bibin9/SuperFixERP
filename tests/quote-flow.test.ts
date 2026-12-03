@@ -11,7 +11,7 @@ import { AppError } from "../lib/errors";
 import { addEnquiryLine, addJobLine, assignTechnician, changeStatus, saveCheckin } from "../lib/services/jobs";
 import { createEnquiry, createJobCard, listEnquiries } from "../lib/services/enquiries";
 import { saveQuotation, sendQuotation, recordDecisionsByStaff } from "../lib/services/quotations";
-import { createQuotation, listQuotations, updateLine, updateLinesFromForm, parsePick, getQuotationView, addComplaintWork, complaintsWithWork, deferConcern } from "../lib/services/quote-flow";
+import { createQuotation, listQuotations, updateLine, updateLinesFromForm, parsePick, getQuotationView, addComplaintWork, complaintsWithWork, deferConcern, linkLineToConcern } from "../lib/services/quote-flow";
 import * as ws from "../lib/services/workshop";
 import { storeQueue } from "../lib/services/stock-ops";
 
@@ -285,4 +285,24 @@ test("a concern put off to a later visit keeps its wording, gets no work, and on
   await deferConcern(priya, e.id, "Door handle loose", false);
   row = (await adminQuery("SELECT deferred_concerns FROM enquiry WHERE id = $1", [e.id]))[0];
   assert.deepEqual(row.deferred_concerns, []);
+});
+
+test("an older line with no concern can be linked to it later; the saved and sent quotation stays as it is (third UAT report)", async () => {
+  const { priya, e } = await enquiry();
+  await adminQuery("UPDATE enquiry SET complaints = 'Brake noise. Wiper streaks' WHERE id = $1", [e.id]);
+  const l = await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: service });
+  await adminQuery("UPDATE job_line SET for_request = NULL WHERE id = $1", [l.id]); // as on an older record
+  const qt = await saveQuotation(priya, e.id, {});
+  await sendQuotation(priya, qt.id);
+  await fails(linkLineToConcern(priya, e.id, l.id, "Not on this enquiry"), /not on this enquiry/);
+  assert.equal(await linkLineToConcern(priya, e.id, l.id, "brake noise"), "Brake noise");
+  assert.equal((await adminQuery("SELECT for_request FROM job_line WHERE id = $1", [l.id]))[0].for_request, "Brake noise");
+  // Only what the line is for changed: the sent quotation is not withdrawn and no new revision is made.
+  assert.equal((await adminQuery("SELECT status FROM quotation WHERE id = $1", [qt.id]))[0].status, "sent");
+  assert.equal((await adminQuery("SELECT count(*)::int n FROM quotation WHERE enquiry_id = $1", [e.id]))[0].n, 1);
+  // The other concern is put off; once answered, the line cannot be relinked.
+  await deferConcern(priya, e.id, "Wiper streaks", true);
+  const ql = await qLines(qt.id);
+  await recordDecisionsByStaff(priya, qt.id, Object.fromEntries(ql.map((x) => [x.id, "approved"])), "in_person", null);
+  await fails(linkLineToConcern(priya, e.id, l.id, "Wiper streaks"), /answered/);
 });

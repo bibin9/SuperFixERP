@@ -242,7 +242,9 @@ export async function jobTime(c: PoolClient, ctx: Ctx, jobId: string, branchId: 
   const qc = (await c.query("SELECT q.*, u.full_name FROM qc_check q LEFT JOIN app_user u ON u.id = q.checked_by WHERE job_card_id = $1 ORDER BY checked_at DESC", [jobId])).rows;
   const delivery = (await c.query("SELECT d.*, u.full_name FROM delivery d LEFT JOIN app_user u ON u.id = d.delivered_by WHERE job_card_id = $1", [jobId])).rows[0] ?? null;
   const requests = (await c.query(
-    `SELECT pr.*, ${PR_STAGE_SQL} stage, i.part_no, i.description item_desc, u.full_name requested_name FROM part_request pr LEFT JOIN item i ON i.id = pr.item_id LEFT JOIN app_user u ON u.id = pr.requested_by
+    `SELECT pr.*, ${PR_STAGE_SQL} stage, i.part_no, i.description item_desc, u.full_name requested_name, fu.full_name follow_up_name, cu.full_name closed_name
+       FROM part_request pr LEFT JOIN item i ON i.id = pr.item_id LEFT JOIN app_user u ON u.id = pr.requested_by
+       LEFT JOIN app_user fu ON fu.id = pr.follow_up_by LEFT JOIN app_user cu ON cu.id = pr.closed_by
       WHERE pr.job_card_id = $1 ORDER BY pr.requested_at DESC`, [jobId])).rows;
   const extra = (await c.query(
     `SELECT x.*, u.full_name reported_name, h.full_name handled_name, l.description line_description FROM extra_work_report x
@@ -272,7 +274,7 @@ export async function jobWorkshop(ctx: Ctx, jobId: string) {
  * A part not in the approved work waits for the advisor to quote it; the customer's answer on the part line
  * that the advisor adds for it moves it on. Use as a column: ${PR_STAGE_SQL} stage (alias pr).
  */
-export const PR_STAGE_SQL = `CASE WHEN pr.status = 'issued' THEN 'issued' WHEN pr.status = 'cancelled' THEN 'cancelled' WHEN pr.status = 'open' THEN 'to_issue'
+export const PR_STAGE_SQL = `CASE WHEN pr.status IN ('issued','cancelled','not_needed','follow_up') THEN pr.status WHEN pr.status = 'open' THEN 'to_issue'
   ELSE coalesce((SELECT CASE WHEN l.approval_status = 'approved' THEN CASE WHEN l.issued_qty < l.qty THEN 'approved' ELSE 'issued' END
                              WHEN l.approval_status = 'pending' THEN 'quoted' WHEN l.approval_status = 'declined' THEN 'declined' ELSE 'quoted' END
                    FROM job_line l WHERE pr.item_id IS NOT NULL AND l.job_card_id = pr.job_card_id AND l.item_id = pr.item_id AND NOT l.removed
@@ -285,7 +287,53 @@ export const PR_STAGE: Record<string, { tech: string; advisor: string; store: st
   declined: { tech: "Customer declined this part", advisor: "Customer declined: close the request", store: "Customer declined: do not issue", tone: "red" },
   issued: { tech: "Issued", advisor: "Issued", store: "Issued", tone: "" },
   cancelled: { tech: "Closed", advisor: "Closed", store: "Closed", tone: "" },
+  not_needed: { tech: "Not required on this visit", advisor: "Not required on this visit", store: "Not required on this visit: nothing to issue", tone: "" },
+  follow_up: { tech: "Kept for a later visit", advisor: "Follow up separately: quote it to the customer, then mark it done", store: "Follow-up with the service advisor: nothing to issue now", tone: "violet" },
 };
+/** The car has left or the job is over (alias j): its part requests are no longer store work. */
+export const JOB_GONE_SQL = `(j.status IN ('delivered','closed','cancelled') OR j.delivered_at IS NOT NULL)`;
+/** A request that still needs someone's decision: the store has not handed it out and nobody chose an outcome. */
+export const PR_UNDECIDED = ["to_quote", "quoted", "approved", "to_issue"];
+
+/**
+ * Part requests on a job that are still open, settled first where the job lines already answer them:
+ * the part was issued on a job line, or the customer declined it. Used before the car is handed over.
+ */
+export async function settleAndListOpenRequests(c: PoolClient, ctx: Ctx, jobId: string) {
+  const rows = (await c.query(
+    `SELECT pr.id, pr.qty, ${PR_STAGE_SQL} stage, coalesce(i.part_no || ' · ' || i.description, pr.description) part
+       FROM part_request pr LEFT JOIN item i ON i.id = pr.item_id WHERE pr.job_card_id = $1 AND pr.status IN ('open','needs_quote') ORDER BY pr.requested_at`, [jobId])).rows;
+  const open: { id: string; part: string; stage: string }[] = [];
+  for (const r of rows) {
+    if (r.stage === "issued") await c.query("UPDATE part_request SET status = 'issued', closed_by = $2, closed_at = now(), outcome_note = 'Issued on the job line' WHERE id = $1", [r.id, ctx.userId]);
+    else if (r.stage === "declined") await c.query("UPDATE part_request SET status = 'not_needed', closed_by = $2, closed_at = now(), outcome_note = 'Customer declined the part' WHERE id = $1", [r.id, ctx.userId]);
+    else open.push({ id: r.id, part: r.part, stage: r.stage });
+  }
+  return open;
+}
+
+/**
+ * The outcome of a part request that will not be handed out now (UAT, 3 Dec): not required on this visit, or
+ * followed up separately (owned by the person who chose it, until they mark it done). The request and its history stay;
+ * nothing is issued, billed or quoted by this.
+ */
+export async function decidePartRequest(ctx: Ctx, id: string, outcome: "not_needed" | "follow_up" | "follow_up_done", note?: string) {
+  return withTx(ctx, async (c) => {
+    const pr = (await c.query("SELECT * FROM part_request WHERE id = $1 FOR UPDATE", [id])).rows[0];
+    if (!pr) throw notFound("Part request");
+    if (!can(ctx, "jobs", "edit", pr.branch_id) && !can(ctx, "stock", "edit", pr.branch_id)) throw forbidden();
+    const from = outcome === "follow_up_done" ? ["follow_up"] : outcome === "not_needed" ? ["open", "needs_quote", "follow_up"] : ["open", "needs_quote"];
+    if (!from.includes(pr.status)) throw invalid(pr.status === "follow_up" && outcome === "follow_up" ? "This request is already kept for a follow-up." : "This part request is already closed.");
+    const why = optStr(note);
+    if (outcome === "follow_up") {
+      await c.query("UPDATE part_request SET status = 'follow_up', follow_up_by = $2, follow_up_at = now(), outcome_note = $3 WHERE id = $1", [id, ctx.userId, why]);
+    } else {
+      await c.query("UPDATE part_request SET status = 'not_needed', closed_by = $2, closed_at = now(), outcome_note = coalesce($3, outcome_note) WHERE id = $1",
+        [id, ctx.userId, why ?? (outcome === "follow_up_done" ? "Followed up" : null)]);
+    }
+    await audit(c, ctx, "part_request", pr.job_card_id, `part_request_${outcome}`, { request_id: id, from: pr.status, note: why }, pr.branch_id);
+  });
+}
 
 /** "Need part" from the technician. A part already approved on the job goes to the store queue; a new part needs a quote first. */
 export async function requestPart(ctx: Ctx, jobId: string, f: Record<string, unknown>) {
@@ -393,6 +441,9 @@ export async function deliver(ctx: Ctx, jobId: string, f: Record<string, unknown
     if (!j) throw notFound("Job card");
     assertCan(ctx, "jobs", "edit", j.branch_id);
     if (!(j.status === "ready" || (j.status === "invoiced" && !j.delivered_at))) throw invalid("Only a job at Ready (or invoiced and not yet handed over) can be delivered.");
+    // UAT, 3 Dec: a part request nobody decided on would stay in the store queue after the car has gone.
+    const undecided = await settleAndListOpenRequests(c, ctx, jobId);
+    if (undecided.length) throw invalid(`Decide the technician's part request first: ${undecided.map((r) => r.part).join(", ")}. Under Part requests on the job card, choose Not required this visit or Follow up separately.`);
     // IV-08 / PY-05: the car leaves only when paid, on credit terms within the limit, or released by a manager.
     const rel = await releaseStatus(c, jobId);
     if (!rel.basis) throw invalid(`AED ${rel.balance.toFixed(2)} is still owed on this job. Take payment first, or ask a manager to release the car on credit.`);

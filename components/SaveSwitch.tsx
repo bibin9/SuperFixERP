@@ -25,10 +25,21 @@ export function SaveSwitch({ form, saved, save, next, saveNote, nextNote, stamp 
       const t = e.target as Element | null;
       if (t?.closest?.(`#${CSS.escape(form)}`) && t.closest("canvas, svg, button[type=button]")) setDirty(true);
     };
+    // Third UAT report, 3 Dec: a field that gets the focus (Tab, a tap) is never left under the sticky Save bar.
+    const focus = (e: Event) => {
+      const t = e.target as HTMLElement | null;
+      const bar = document.getElementById(form);
+      if (!t || !bar || bar.contains(t) || getComputedStyle(bar).position !== "sticky" || !t.getBoundingClientRect) return;
+      requestAnimationFrame(() => {
+        const r = t.getBoundingClientRect(), top = bar.getBoundingClientRect().top;
+        if (r.bottom > top - 8 && r.top < top) window.scrollBy({ top: r.bottom - top + 16 });
+      });
+    };
+    document.addEventListener("focusin", focus, true);
     document.addEventListener("input", on, true);
     document.addEventListener("change", on, true);
     document.addEventListener("pointerup", press, true);
-    return () => { document.removeEventListener("input", on, true); document.removeEventListener("change", on, true); document.removeEventListener("pointerup", press, true); };
+    return () => { document.removeEventListener("focusin", focus, true); document.removeEventListener("input", on, true); document.removeEventListener("change", on, true); document.removeEventListener("pointerup", press, true); };
   }, [form]);
   return (
     <>

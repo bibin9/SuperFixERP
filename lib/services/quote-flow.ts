@@ -257,7 +257,8 @@ export function summaryOf(complaints: string) {
 export function requestsOf(asked?: string | null, complaints?: string | null) {
   // An enquiry made from complaints alone has its title taken from them: list the complaints, not the title too.
   if (asked && complaints && asked === summaryOf(complaints)) asked = null;
-  const out = [asked ?? "", ...(complaints ?? "").split(/\.\s+|[\n;,]+/)].map((x) => x.trim().replace(/\.$/, "")).filter(Boolean);
+  // Third UAT report: a comma stays inside one concern ("noise when turning, worse in the morning" is one concern).
+  const out = [asked ?? "", ...(complaints ?? "").split(/\.\s+|[\n;]+/)].map((x) => x.trim().replace(/\.$/, "")).filter(Boolean);
   return [...new Set(out)].slice(0, 30);
 }
 
@@ -306,6 +307,22 @@ export async function deferConcern(ctx: Ctx, enquiryId: string, concern: string,
     await audit(c, ctx, "enquiry", enquiryId, on ? "concern_deferred" : "concern_restored", { concern: name }, e.branch_id);
     return name;
   });
+}
+
+/**
+ * Links a line on the quotation to one of the enquiry's concerns (third UAT report: older lines had no link).
+ * Only what the line is for changes, so the quotation already saved or sent stays as it is.
+ */
+export async function linkLineToConcern(ctx: Ctx, enquiryId: string, lineId: string, concern: string) {
+  const e = await withTx(ctx, async (c) => (await c.query("SELECT id, branch_id, complaints FROM enquiry WHERE id = $1", [enquiryId])).rows[0]);
+  if (!e) throw notFound("Enquiry");
+  assertCan(ctx, "jobs", "edit", e.branch_id);
+  const name = requestsOf(null, e.complaints).find((x) => x.toLowerCase() === concern.trim().toLowerCase());
+  if (!name) throw invalid("That concern is not on this enquiry.");
+  const ok = await withTx(ctx, async (c) => (await c.query("SELECT 1 FROM job_line WHERE id = $1 AND enquiry_id = $2 AND NOT removed", [lineId, enquiryId])).rowCount);
+  if (!ok) throw invalid("That line is not on this quotation.");
+  await updateLine(ctx, lineId, { for_request: name });
+  return name;
 }
 
 /** Complaints that have standard work set up (a suggested service or parts), for the quotation screen. */

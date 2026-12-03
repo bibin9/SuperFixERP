@@ -244,6 +244,9 @@ export async function issueToLineIn(c: PoolClient, ctx: Ctx, lineId: string, qty
       else await c.query("UPDATE stock_commitment SET qty = $2, back_ordered = $3 WHERE id = $1", [sc.id, left.toFixed(3), back.toFixed(3)]);
     }
     await c.query("UPDATE job_line SET issued_qty = issued_qty + $2, version = version + 1 WHERE id = $1", [lineId, qty.toFixed(3)]);
+    // Third UAT report: once the line is fully issued, the technician's request for it is done, wherever it was issued from.
+    if (D(line.issued_qty).plus(qty).gte(line.qty)) await c.query(
+      "UPDATE part_request SET status = 'issued', closed_by = $2, closed_at = now(), outcome_note = 'Issued on the job line' WHERE job_line_id = $1 AND status = 'open'", [lineId, ctx.userId]);
     await c.query(
       `INSERT INTO stock_move (branch_id, item_id, move_type, doc_ref, job_line_id, qty_out, unit_cost, value, balance_qty, balance_avg_cost, user_id)
        VALUES ($1,$2,'issue',$3,$4,$5,$6,$7,$8,$9,$10)`,
