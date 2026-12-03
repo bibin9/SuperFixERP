@@ -9,6 +9,7 @@ import { optStr, required, str, int } from "../validate";
 import { setStatus, STATUS_LABEL, pendingExtraWork, unfinishedWork } from "./jobs";
 import { releaseStatus, maybeCloseJob } from "./billing";
 import { isTechnicianAt } from "./technicians";
+export { workedHoursSql } from "./worked-sql";
 
 /** M05 workshop floor: assignment, clocking, part requests, quality check, delivery and the board. */
 
@@ -34,6 +35,70 @@ export function clockedMinutes(events: TimeEvent[], now = new Date()) {
   if (start !== null) total += (+now - start) / 60000;
   return { minutes: Math.max(0, Math.round(total)), pauses };
 }
+
+/**
+ * One technician's time over several lines (UAT, 3 Dec: "show overall job time"). A tap on My jobs clocks every line
+ * of the job card at once, so the working spans of the lines overlap: they are merged, so the time is counted once.
+ * Pauses are merged the same way, per reason.
+ */
+export function techMinutes(events: (TimeEvent & { job_line_id: string })[], now = new Date()) {
+  const work: [number, number][] = [];
+  const pause: Record<string, [number, number][]> = {};
+  const byLine = new Map<string, (TimeEvent & { job_line_id: string })[]>();
+  for (const e of events) byLine.set(e.job_line_id, [...(byLine.get(e.job_line_id) ?? []), e]);
+  for (const list of byLine.values()) {
+    let w: number | null = null, p: number | null = null, reason = "";
+    for (const e of [...list].sort((a, b) => +new Date(a.at) - +new Date(b.at))) {
+      const t = +new Date(e.at);
+      if (p !== null && e.kind !== "pause") { (pause[reason] ??= []).push([p, t]); p = null; }
+      if (e.kind === "clock_in" || e.kind === "resume") { if (w === null) w = t; }
+      else if (e.kind === "pause" || e.kind === "clock_out") {
+        if (w !== null) { work.push([w, t]); w = null; }
+        if (e.kind === "pause" && p === null) { p = t; reason = e.reason ?? "other"; }
+      }
+    }
+    if (w !== null) work.push([w, +now]);
+  }
+  const pauses: Record<string, number> = {};
+  for (const [r, iv] of Object.entries(pause)) pauses[r] = mergedMs(iv) / 60000;
+  return { minutes: Math.max(0, Math.round(mergedMs(work) / 60000)), pauses };
+}
+
+/**
+ * One technician's time split across the lines worked at the same time (UAT, 3 Dec: "average time for each work").
+ * While several lines are clocked together, each minute is shared by them in proportion to their standard hours
+ * (evenly when none has a standard); time on a single line counts in full. The parts add up to techMinutes.
+ */
+export function splitLineMinutes(events: (TimeEvent & { job_line_id: string })[], stdHours: Record<string, number | string | null | undefined>, now = new Date()) {
+  const out: Record<string, number> = {};
+  const working = new Set<string>();
+  let last: number | null = null;
+  const share = (to: number) => {
+    if (last === null || !working.size || to <= last) return;
+    const ids = [...working], w = ids.map((id) => Math.max(0, Number(stdHours[id] ?? 0)));
+    const sum = w.reduce((a, b) => a + b, 0);
+    ids.forEach((id, k) => { out[id] = (out[id] ?? 0) + ((to - last!) / 60000) * (sum > 0 ? w[k] / sum : 1 / ids.length); });
+  };
+  for (const e of [...events].sort((a, b) => +new Date(a.at) - +new Date(b.at))) {
+    const t = +new Date(e.at);
+    share(t); last = t;
+    if (e.kind === "clock_in" || e.kind === "resume") working.add(e.job_line_id); else working.delete(e.job_line_id);
+  }
+  share(+now);
+  for (const id of Object.keys(out)) out[id] = Math.round(out[id] * 10) / 10;
+  return out;
+}
+
+/** Total length of a set of time spans, counting overlaps once. */
+export function mergedMs(spans: [number, number][]) {
+  let total = 0, cs = -Infinity, ce = -Infinity;
+  for (const [a, b] of [...spans].sort((x, y) => x[0] - y[0])) {
+    if (a > ce) { if (ce > cs) total += ce - cs; cs = a; ce = b; } else if (b > ce) ce = b;
+  }
+  if (ce > cs) total += ce - cs;
+  return total;
+}
+
 
 /** State of one technician on one line, from that technician's last event on it. */
 const lineState = (last?: { kind: string } | null) =>
@@ -186,12 +251,19 @@ export async function myJobs(ctx: Ctx) {
       `SELECT DISTINCT ON (job_card_id) job_card_id, result, items, note FROM qc_check WHERE job_card_id = ANY($1::uuid[]) ORDER BY job_card_id, checked_at DESC`,
       [[...new Set(rows.map((r) => r.job_id))]])).rows.filter((q) => q.result === "fail") : [];
     const work = await jobWorkState(c, [...new Set(rows.map((r) => r.job_id as string))]);
+    const jobMin: Record<string, number> = {};
+    for (const id of new Set(rows.map((r) => r.job_id as string))) {
+      const ids = new Set(rows.filter((r) => r.job_id === id).map((r) => r.line_id));
+      jobMin[id] = techMinutes(ev.filter((e) => ids.has(e.job_line_id))).minutes;
+    }
+    const jobStd: Record<string, number> = {};
+    for (const r of rows) jobStd[r.job_id] = (jobStd[r.job_id] ?? 0) + Number(r.standard_hours ?? 0);
     return rows.map((r) => {
       const mine = ev.filter((e) => e.job_line_id === r.line_id);
       const last = mine[mine.length - 1];
       const t = clockedMinutes(mine);
       const qc = failed.find((q) => q.job_card_id === r.job_id);
-      return { ...r, work: work[r.job_id], state: lineState(last), pauseReason: last?.kind === "pause" ? last.reason : null, minutes: t.minutes, colour: lineColour(t.minutes, r.standard_hours, amber),
+      return { ...r, work: work[r.job_id], state: lineState(last), job_minutes: jobMin[r.job_id], job_std: jobStd[r.job_id], job_colour: lineColour(jobMin[r.job_id], jobStd[r.job_id], amber), pauseReason: last?.kind === "pause" ? last.reason : null, minutes: t.minutes, colour: lineColour(t.minutes, r.standard_hours, amber),
         qcFailed: qc ? (qc.items as { label: string; result: string; note?: string }[]).filter((i) => i.result === "failed") : [] };
     });
   });
@@ -340,6 +412,13 @@ export async function jobTime(c: PoolClient, ctx: Ctx, jobId: string, branchId: 
       v.minutes += m;
     }
   }
+  // UAT, 3 Dec: time is shown per technician for the whole job, overlapping lines counted once.
+  const byTech = [...new Set(ev.map((e) => e.technician_id as string))].map((tid) => {
+    const mine = ev.filter((e) => e.technician_id === tid);
+    return { id: tid, name: mine[0].technician_name as string, minutes: techMinutes(mine).minutes };
+  });
+  const totalMinutes = byTech.reduce((a, t) => a + t.minutes, 0);
+  const stdHours = Math.round(Number((await c.query("SELECT coalesce(sum(standard_hours), 0) h FROM job_line WHERE job_card_id = $1 AND NOT removed AND approval_status = 'approved' AND line_type IN ('labour','outside')", [jobId])).rows[0].h) * 100) / 100;
   const qc = (await c.query("SELECT q.*, u.full_name FROM qc_check q LEFT JOIN app_user u ON u.id = q.checked_by WHERE job_card_id = $1 ORDER BY checked_at DESC", [jobId])).rows;
   const delivery = (await c.query("SELECT d.*, u.full_name FROM delivery d LEFT JOIN app_user u ON u.id = d.delivered_by WHERE job_card_id = $1", [jobId])).rows[0] ?? null;
   const requests = (await c.query(
@@ -351,7 +430,7 @@ export async function jobTime(c: PoolClient, ctx: Ctx, jobId: string, branchId: 
     `SELECT x.*, u.full_name reported_name, h.full_name handled_name, l.description line_description FROM extra_work_report x
        LEFT JOIN app_user u ON u.id = x.reported_by LEFT JOIN app_user h ON h.id = x.handled_by LEFT JOIN job_line l ON l.id = x.job_line_id
       WHERE x.job_card_id = $1 ORDER BY x.status <> 'open', x.reported_at DESC`, [jobId])).rows;
-  return { events: can(ctx, "workshop", "edit", branchId) || can(ctx, "jobs", "view", branchId) ? ev : [], byLine, assignments, amber, qc, delivery, requests, extra };
+  return { events: can(ctx, "workshop", "edit", branchId) || can(ctx, "jobs", "view", branchId) ? ev : [], byLine, byTech, totalMinutes, stdHours, assignments, amber, qc, delivery, requests, extra };
 }
 
 /** Workshop panel data for the job card page; the caller's job access is checked by getJob first. */
@@ -672,7 +751,6 @@ export async function techTimeline(ctx: Ctx, day: string) {
         if (to > from) {
           const tone = o.kind === "work" && acc.std > 0 ? (acc.worked > acc.std ? "over" : acc.worked >= acc.std * 0.85 ? "near" : "ok") : "ok";
           out.push({ kind: o.kind, from, to, job: e.doc_no, jobId: e.job_id, line: e.description, reason: o.reason ? reasons[o.reason] ?? o.reason : null, tone });
-          if (o.kind === "pause") { const r = o.reason ? reasons[o.reason] ?? o.reason : "Other"; pauseBy.set(r, (pauseBy.get(r) ?? 0) + (to - from)); }
         }
       };
       for (const e of list) {
@@ -687,11 +765,24 @@ export async function techTimeline(ctx: Ctx, day: string) {
       for (const [lineId] of [...open]) { const last = list.filter((x) => x.job_line_id === lineId).at(-1)!; close(lineId, stop, last); }
       segs.set(tech, out.filter((s) => s.to > start && s.from < end));
     }
+    // UAT, 3 Dec: lines clocked together share the time (by standard hours), so a line's worked time and the
+    // efficiency are not multiplied; the bars stay as clocked.
+    for (const [, list] of byTech) {
+      const std: Record<string, number> = {};
+      for (const e of list) std[e.job_line_id] = Number(e.std);
+      const split = splitLineMinutes(list.map((e) => ({ kind: e.kind, at: new Date(Number(e.t)), job_line_id: e.job_line_id })), std, new Date(stop));
+      for (const [lineId, m] of Object.entries(split)) { const acc = lines.get(lineId); if (acc) acc.worked = m * 60000; }
+    }
+    for (const ss of segs.values()) {
+      const by = new Map<string, [number, number][]>();
+      for (const x of ss) if (x.kind === "pause") { const r = x.reason ?? "Other"; by.set(r, [...(by.get(r) ?? []), [x.from, x.to]]); }
+      for (const [r, iv] of by) pauseBy.set(r, (pauseBy.get(r) ?? 0) + mergedMs(iv));
+    }
     const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
     const done = [...lines.values()].filter((l) => l.outToday && l.std > 0);
     const eff = (ls: LineAcc[]) => { const w = sum(ls.map((l) => l.worked)); return w > 0 ? Math.round((sum(ls.map((l) => l.std)) / w) * 100) : null; };
-    const worked = sum([...segs.values()].flat().filter((s) => s.kind === "work").map((s) => s.to - s.from));
-    const paused = sum([...segs.values()].flat().filter((s) => s.kind === "pause").map((s) => s.to - s.from));
+    const worked = sum([...segs.values()].map((ss) => mergedMs(ss.filter((s) => s.kind === "work").map((s) => [s.from, s.to] as [number, number]))));
+    const paused = sum([...segs.values()].map((ss) => mergedMs(ss.filter((s) => s.kind === "pause").map((s) => [s.from, s.to] as [number, number]))));
     const stdBooked = sum([...lines.values()].map((l) => l.std));
     return {
       start, end, now, techs: techs.map((t) => ({ ...t, segs: segs.get(t.id) ?? [], eff: eff(done.filter((l) => l.tech === t.id)) })),

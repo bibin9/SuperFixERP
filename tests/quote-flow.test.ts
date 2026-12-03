@@ -256,6 +256,21 @@ test("the technician clocks the whole job card in one tap; approved extra work n
   assert.ok((await ws.boardWorkState(ramesh, job.id)).allDone);
   await changeStatus(priya, job.id, "quality_check");
   await fails(ws.clockJob(ramesh, job.id, "clock_in"), /clocking is closed/);
+
+  // Time is counted once for the job, not once per line: put the clock events at known times.
+  await adminQuery("DELETE FROM time_event WHERE job_card_id = $1 AND kind IN ('pause','resume')", [job.id]);
+  await adminQuery(`UPDATE time_event SET at = CASE WHEN kind = 'clock_in' THEN timestamptz '2026-12-03 08:00+04' ELSE timestamptz '2026-12-03 09:00+04' END
+                     WHERE job_card_id = $1`, [job.id]);
+  const w = await ws.jobWorkshop(priya, job.id);
+  assert.equal(w.totalMinutes, 60, "one hour on the job, not three");
+  assert.deepEqual(w.byTech.map((t) => t.minutes), [60]);
+  const sqlH = (await adminQuery(`SELECT ${ws.workedHoursSql("e.job_card_id = $1")} h`, [job.id]))[0].h;
+  assert.equal(Number(sqlH), 1);
+  const { runReport } = await import("../lib/services/reports");
+  const anil = await ctxFor("admin", "YAS");
+  const avg = await runReport(anil, "work_avg_time", { from: "2026-12-01", to: "2026-12-31" });
+  const ours = (await adminQuery("SELECT coalesce(s.name_en, l.description) w, l.standard_hours FROM job_line l LEFT JOIN service s ON s.id = l.service_id WHERE l.job_card_id = $1 AND NOT l.removed AND l.line_type = 'labour'", [job.id]));
+  assert.ok(ours.every((o) => avg.rows.some((r) => r.work === o.w)), "each work type of the job is in the report");
 });
 
 test("extra work the advisor adds without a report goes, once approved, to the technician already on the job", async () => {

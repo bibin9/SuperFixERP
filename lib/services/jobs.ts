@@ -2,6 +2,7 @@ import { blockSql, toChunk } from "../paging";
 import type { PoolClient } from "pg";
 import { Ctx, assertCan, can, canSee, roleAt, redact, fieldLevel } from "../access";
 import { withTx } from "../db";
+import { workedHoursSql } from "./worked-sql";
 import { forbidden, invalid, notFound, conflict } from "../errors";
 import { audit } from "./audit";
 import { claimRequest, finishRequest } from "./requests";
@@ -63,7 +64,7 @@ export async function listJobs(ctx: Ctx, status = "", q = "", offset = 0) {
             j.branch_id,
             (SELECT string_agg(DISTINCT tu.full_name, ', ') FROM job_line l JOIN job_assignment a ON a.job_line_id = l.id JOIN app_user tu ON tu.id = a.technician_id WHERE l.job_card_id = j.id AND NOT l.removed) techs,
             (SELECT coalesce(sum(l.standard_hours), 0) FROM job_line l WHERE l.job_card_id = j.id AND l.line_type = 'labour' AND l.approval_status = 'approved' AND NOT l.removed) std_h,
-            (SELECT coalesce(sum(extract(epoch FROM coalesce(t.nx, now()) - t.at)), 0) / 3600 FROM (SELECT e.kind, e.at, lead(e.at) OVER (PARTITION BY e.technician_id, e.job_line_id ORDER BY e.at) nx FROM time_event e WHERE e.job_card_id = j.id) t WHERE t.kind IN ('clock_in','resume')) actual_h,
+            ${workedHoursSql("e.job_card_id = j.id")} actual_h,
             (SELECT coalesce(sum(round(l.qty * l.unit_price, 2) - l.discount_amount), 0) FROM job_line l WHERE l.job_card_id = j.id AND l.approval_status = 'approved' AND NOT l.removed) value
        FROM job_card j JOIN branch b ON b.id = j.branch_id JOIN vehicle v ON v.id = j.vehicle_id JOIN customer c ON c.id = j.customer_id LEFT JOIN app_user u ON u.id = j.advisor_id
       WHERE ($1 = '' OR $1 = 'late' OR j.status = $1 OR ($1 = 'active' AND j.status NOT IN ('closed','cancelled')))
