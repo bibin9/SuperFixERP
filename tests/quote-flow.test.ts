@@ -414,3 +414,31 @@ test("removing a line numbers the rest 1, 2, 3; a purchase order needs no approv
   await pu.updatePoLines(anil, po.id, { [`ln.${l2}.qty`]: "41" });
   assert.equal((await adminQuery("SELECT status FROM purchase_order WHERE id = $1", [po.id]))[0].status, "approved");
 });
+
+test("UAT, 3 Dec: every unsent line, the enquiry's own too, can have its description and its work or part changed", async () => {
+  const { priya, e } = await enquiry();
+  await createQuotation(priya, e.id);
+  const svcs = (await adminQuery("SELECT id, name_en, labour_rate, standard_hours FROM service WHERE active ORDER BY name_en LIMIT 2"));
+  const part = (await adminQuery("SELECT id, part_no, description, list_price FROM item WHERE active AND item_type <> 'service' ORDER BY part_no LIMIT 1"))[0];
+  const a = await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: svcs[0].id, for_request: "Noise" });
+  const get = async () => (await adminQuery("SELECT * FROM job_line WHERE id = $1", [a.id]))[0];
+  // A labour line's description is changed in place.
+  await updateLinesFromForm(priya, { [`ln.${a.id}.description`]: "Front brake noise check" });
+  assert.equal((await get()).description, "Front brake noise check");
+  // Switched to another service: its name, rate, hours come from the master; the concern link stays.
+  await updateLinesFromForm(priya, { [`ln.${a.id}.pick`]: `svc:${svcs[1].id}`, [`ln.${a.id}.description`]: "Front brake noise check", [`ln.${a.id}.qty`]: "1" });
+  let l = await get();
+  assert.equal(l.service_id, svcs[1].id);
+  assert.equal(l.description, svcs[1].name_en);
+  assert.equal(Number(l.unit_price), Number(svcs[1].labour_rate));
+  assert.equal(l.for_request, "Noise");
+  // Switched to a part, with a typed description: the part is set, the typed text kept.
+  await updateLinesFromForm(priya, { [`ln.${a.id}.pick`]: `item:${part.id}`, [`ln.${a.id}.description`]: "Brake pads (front)" });
+  l = await get();
+  assert.equal(l.line_type, "part"); assert.equal(l.item_id, part.id); assert.equal(l.service_id, null);
+  assert.equal(l.description, "Brake pads (front)");
+  assert.equal(Number(l.unit_price), Number(part.list_price));
+  // A new line is not linked to a concern unless one is picked.
+  const b = await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: svcs[0].id });
+  assert.equal((await adminQuery("SELECT for_request FROM job_line WHERE id = $1", [b.id]))[0].for_request, null);
+});
