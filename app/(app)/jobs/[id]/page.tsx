@@ -101,8 +101,10 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   return (
     <>
       <PageHead title={`Job card ${job.doc_no}`} sub={`${plate(job)} · ${job.make} ${job.model} ${job.model_year ?? ""} · ${custName(job)} · ${job.mobile} · ${job.branch_name}`}>
-        <Status s={job.status} />{late && <span className="pill red">Late</span>}{draft && <span className="pill amber" title="Made from the customer's approval. Complete the vehicle and check-in, then Save job card.">Draft</span>}
+        {/* A draft says what it is waiting for (UAT, 3 Dec): not "Approved" and "Draft" side by side. */}
+        {draft ? <><span className="pill green">Customer approved</span><span className="pill amber">Awaiting vehicle check-in</span></> : <Status s={job.status} />}{late && <span className="pill red">Late</span>}
         <Link className="btn ghost sm" href={`/vehicles/${job.vehicle_id}`}>Vehicle page</Link>
+        <details className="moreacts"><summary className="btn ghost sm">More actions</summary><div className="moremenu">
         <Link className="btn ghost sm" href={`/print/job-card/${job.id}`}>Print job card</Link>
         {runEdit && !runsClosed && <Popup id="schedule-run" wide title="Schedule a pickup, drop-off or recovery" label="Pickup / drop-off" className="btn ghost sm">
           <RunForm back={`/jobs/${id}#runs`} drivers={runDrivers} jobId={id} canCharge={canSeePrices} defaults={{ type: "drop_off", from: job.branch_name ?? "" }}
@@ -111,6 +113,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           fields={{ job_id: id, to: "cancelled" }} reasons={m.lookups.filter((l: { list: string }) => l.list === "lost_reason")} button="Cancel the job card"
           confirm="Cancel this job card? Reserved parts go back to stock."
           note="Reserved parts go back to stock, open part requests and extra-work reports are closed, and anyone clocked in is clocked out. The job card stays on record as cancelled. It cannot be cancelled once parts were issued, a part was bought for it, a deposit was taken or it was invoiced." />}
+        </div></details>
       </PageHead>
       <Flash sp={sp} />
       <ManualMessage ctx={ctx} id={sp.msg} back={`${back}?msg=${sp.msg ?? ""}`} />
@@ -150,7 +153,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           // The job card can be made before the car arrives (UAT, 2 Dec); work starts only after check-in.
           title = "Draft: complete the job card when the car arrives";
           hint = `Customer, car, complaints and the approved work are already filled in from the quotation. When the car is here, enter the odometer, fuel and any missing vehicle details, mark the damage, take the photos and press Save job card. Nobody can clock in before that.${toFind.length ? ` Meanwhile, find the parts that are not in stock: ${toFind.map((l) => l.description).join(", ")}.` : ""}`;
-          if (canEdit) primary = toFind.length > 0 ? <a className="btn ghost" href={`#source-${toFind[0].id}`}>Find the missing parts</a> : <a className="btn green" href="#checkin">Go to the check-in</a>;
+          if (canEdit) primary = toFind.length > 0 ? <a className="btn ghost" href={`#source-${toFind[0].id}`}>Find the missing parts</a> : <a className="btn green" href="#checkin">Complete check-in</a>;
           else who = "A branch user checks the car in.";
         }
         else if ((job.status === "approved" || job.status === "awaiting_parts") && toFind.length > 0) {

@@ -66,7 +66,7 @@ export async function listJobs(ctx: Ctx, status = "", q = "", offset = 0) {
             (SELECT coalesce(sum(extract(epoch FROM coalesce(t.nx, now()) - t.at)), 0) / 3600 FROM (SELECT e.kind, e.at, lead(e.at) OVER (PARTITION BY e.technician_id, e.job_line_id ORDER BY e.at) nx FROM time_event e WHERE e.job_card_id = j.id) t WHERE t.kind IN ('clock_in','resume')) actual_h,
             (SELECT coalesce(sum(round(l.qty * l.unit_price, 2) - l.discount_amount), 0) FROM job_line l WHERE l.job_card_id = j.id AND l.approval_status = 'approved' AND NOT l.removed) value
        FROM job_card j JOIN branch b ON b.id = j.branch_id JOIN vehicle v ON v.id = j.vehicle_id JOIN customer c ON c.id = j.customer_id LEFT JOIN app_user u ON u.id = j.advisor_id
-      WHERE ($1 = '' OR $1 = 'late' OR j.status = $1)
+      WHERE ($1 = '' OR $1 = 'late' OR j.status = $1 OR ($1 = 'active' AND j.status NOT IN ('closed','cancelled')))
         AND (NOT $4 OR (j.promised_at < now() AND j.status NOT IN ('ready','delivered','invoiced','closed','cancelled')))
         AND ($5 = '' OR concat_ws(' ', j.doc_no, v.plate_code, v.plate_number, v.make, v.model, v.vin, c.first_name, c.last_name, c.company_name, c.mobile) ILIKE '%' || $5 || '%')
         AND (NOT $2 OR EXISTS (SELECT 1 FROM job_line l WHERE l.job_card_id = j.id AND (l.technician_id = $3 OR EXISTS (SELECT 1 FROM job_assignment a WHERE a.job_line_id = l.id AND a.technician_id = $3))))
@@ -473,8 +473,8 @@ export async function jobCounts(ctx: Ctx): Promise<Record<string, number>> {
     `SELECT j.status, count(*)::int n, count(*) FILTER (WHERE j.promised_at < now() AND j.status NOT IN ('ready','delivered','invoiced','closed','cancelled'))::int late FROM job_card j
       WHERE (NOT $1 OR EXISTS (SELECT 1 FROM job_line l WHERE l.job_card_id = j.id AND (l.technician_id = $2 OR EXISTS (SELECT 1 FROM job_assignment a WHERE a.job_line_id = l.id AND a.technician_id = $2))))
       GROUP BY j.status`, [ownOnly, ctx.userId])).rows);
-  const out: Record<string, number> = { "": 0, late: 0 };
-  for (const r of rows) { out[r.status] = r.n; out[""] += r.n; out.late += r.late; }
+  const out: Record<string, number> = { "": 0, late: 0, active: 0 };
+  for (const r of rows) { out[r.status] = r.n; out[""] += r.n; out.late += r.late; if (!["closed", "cancelled"].includes(r.status)) out.active += r.n; }
   return out;
 }
 

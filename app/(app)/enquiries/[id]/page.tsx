@@ -66,9 +66,9 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
         <EnquiryStatus s={e.status} />
         {e.vehicle_id && <Link className="btn ghost sm" href={`/vehicles/${e.vehicle_id}`}>Vehicle page</Link>}
         {e.converted_job_id && <Link className="btn" href={`/jobs/${e.converted_job_id}`}>Open job card {e.job_no}</Link>}
-        {open && canEditEnq && <CancelDoc id="cancel-enquiry" label="Cancel enquiry" title={`Cancel enquiry ${e.doc_no}`} action={lostEnquiryAction}
+        {open && canEditEnq && <details className="moreacts"><summary className="btn ghost sm">More actions</summary><div className="moremenu"><CancelDoc id="cancel-enquiry" label="Cancel enquiry" title={`Cancel enquiry ${e.doc_no}`} action={lostEnquiryAction}
           fields={{ id, $back: back }} reasons={lost} button="Cancel the enquiry" confirm="Cancel this enquiry? Its open quotation is withdrawn."
-          note={q && q.status !== "draft" ? `The quotation ${q.doc_no} is withdrawn with it. The enquiry stays on record as cancelled.` : "Nothing was sent to the customer yet, so this simply discards it. It stays on record as cancelled."} />}
+          note={q && q.status !== "draft" ? `The quotation ${q.doc_no} is withdrawn with it. The enquiry stays on record as cancelled.` : "Nothing was sent to the customer yet, so this simply discards it. It stays on record as cancelled."} /></div></details>}
       </PageHead>
       <Flash sp={sp} />
       {openJobs.length > 0 && <div className="flash warn">This car is already in the workshop on job card {openJobs.map((j, i) => <span key={j.id}>{i ? ", " : ""}<Link href={`/jobs/${j.id}`}>{j.doc_no}</Link> ({STATUS_WORD[j.status] ?? j.status})</span>)}. If the customer wants more work on it, open that job card and add it there as extra work instead of making a second job card.</div>}
@@ -127,7 +127,7 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
                 <div className="field"><label>Fuel (0 to 8)</label><input name="fuel_level" type="number" min={0} max={8} defaultValue={e.fuel_level ?? ""} /></div>
               </div>
               <div className="row">
-                <div className="field"><label>Customer complaints</label><ComplaintPicker list={complaints} defaultValue={e.complaints ?? ""} canAdd={canQuickAdd(ctx, "complaints")} /></div>
+                <div className="field"><label>Customer's concern</label><ComplaintPicker list={complaints} defaultValue={e.complaints ?? ""} canAdd={canQuickAdd(ctx, "complaints")} /></div>
                 <div className="field"><label>Valuables</label><textarea name="valuables" defaultValue={e.valuables ?? ""} /></div>
               </div>
               <button className="btn green">Save</button>

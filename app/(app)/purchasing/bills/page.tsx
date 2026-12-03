@@ -25,6 +25,7 @@ export default async function Bills({ searchParams }: { searchParams: Promise<Re
         <form action="/purchasing/bills/new" className="card row"><div className="field"><label>Enter a bill from</label><div className="picker"><select name="supplier_id" required>{m.suppliers.map((s) => <option key={s.id} value={s.id}>{s.name_en}</option>)}</select>{qs && <QuickAdd spec={qs} target="supplier_id" label="+ New supplier" />}</div></div>
           <div className="shrink"><button className="btn">Next</button></div></form>
       )}
+      {!rows.length && !sp.page ? <div className="card empty-state"><b>No supplier bills yet.</b><p className="muted small">When a supplier's invoice arrives, choose the supplier above and press Next. Each line is matched to the order price and what was received.</p></div> : <>
       <div className="card">
         <table>
           <thead><tr><th>Bill</th><th>Supplier</th><th>Their invoice</th><th>Match</th><th>Status</th><th className="num">Total</th><th>Due</th></tr></thead>
@@ -36,6 +37,7 @@ export default async function Bills({ searchParams }: { searchParams: Promise<Re
         </table>
       </div>
       <OlderRows rows={rows} base="/purchasing/bills" sp={sp} />
+      </>}
     </>
   );
 }

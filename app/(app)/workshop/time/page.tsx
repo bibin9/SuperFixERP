@@ -31,12 +31,8 @@ export default async function TechTime({ searchParams }: { searchParams: Promise
         {!isToday && <Link className="btn ghost sm" href="/workshop/time">Today</Link>}
       </PageHead>
       <Flash sp={sp} />
-      <div className="grid4">
-        <div className="kpi"><div className="v">{t.kpi.eff === null ? "—" : `${t.kpi.eff}%`}</div><div className="l">Workshop efficiency (standard ÷ actual, finished lines)</div></div>
-        <div className="kpi"><div className="v">{hm(t.kpi.worked)}</div><div className="l">Hours clocked · standard booked {hm(t.kpi.stdBooked)}</div></div>
-        <div className="kpi"><div className="v">{hm(t.kpi.paused)}</div><div className="l">Paused time{t.pauses[0] ? ` · mostly ${t.pauses[0][0].toLowerCase()}` : ""}</div></div>
-        <div className="kpi"><div className="v" style={{ color: t.kpi.over ? "var(--late)" : undefined }}>{t.kpi.over}</div><div className="l">Job lines over standard</div></div>
-      </div>
+      {/* UAT, 3 Dec: today first, a short note when nobody has clocked yet, and the analysis folded away. */}
+      {!all.length ? <div className="card empty-state"><b>No clocking {isToday ? "yet today" : "on this day"}.</b><p className="muted small">Bars appear here when technicians press Clock in on My jobs.</p></div> : <>
       <div className="card" style={{ marginTop: 16 }}>
         <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}><h2 style={{ margin: 0 }}>Timeline</h2>
           <div className="tl-legend small"><span><i className="ok" />Within standard</span><span><i className="near" />Near standard (85%)</span><span><i className="over" />Over standard</span><span><i className="pause" />Paused</span></div></div>
@@ -59,6 +55,13 @@ export default async function TechTime({ searchParams }: { searchParams: Promise
           {!t.techs.length && <p className="muted">No technicians at this branch.</p>}
         </div>
       </div>
+      <details className="card" style={{ marginTop: 16 }}><summary><b>Analysis</b> <span className="muted small">efficiency, hours and pauses</span></summary>
+      <div className="grid4">
+        <div className="kpi"><div className="v">{t.kpi.eff === null ? "—" : `${t.kpi.eff}%`}</div><div className="l">Workshop efficiency (standard ÷ actual, finished lines)</div></div>
+        <div className="kpi"><div className="v">{hm(t.kpi.worked)}</div><div className="l">Hours clocked · standard booked {hm(t.kpi.stdBooked)}</div></div>
+        <div className="kpi"><div className="v">{hm(t.kpi.paused)}</div><div className="l">Paused time{t.pauses[0] ? ` · mostly ${t.pauses[0][0].toLowerCase()}` : ""}</div></div>
+        <div className="kpi"><div className="v" style={{ color: t.kpi.over ? "var(--late)" : undefined }}>{t.kpi.over}</div><div className="l">Job lines over standard</div></div>
+      </div>
       <div className="grid2">
         <div className="card"><h2>Efficiency by technician</h2>
           {t.techs.map((x) => <div key={x.id} className="barrow"><span>{x.full_name}</span><div className="bar"><i className={x.eff === null ? "" : x.eff >= 100 ? "ok" : x.eff >= 85 ? "near" : "over"} style={{ width: `${Math.min(100, x.eff ?? 0)}%` }} /></div><b>{x.eff === null ? "—" : `${x.eff}%`}</b></div>)}
@@ -68,6 +71,8 @@ export default async function TechTime({ searchParams }: { searchParams: Promise
           {!t.pauses.length && <p className="muted small">No pauses on this day.</p>}
           <p className="small muted">Technicians choose the reason when they press Pause on My jobs.</p></div>
       </div>
+      </details>
+      </>}
     </>
   );
 }

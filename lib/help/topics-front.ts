@@ -80,16 +80,18 @@ export const FRONT: HelpTopic[] = [
     summary: "The jobs each role does in Superfix.", who: "Everyone", access: ["all"],
     parts: [
       { h: "Roles", intro: "Your administrator gives each user a role at each branch. The role decides the menu you see and what you may do. These are the usual jobs of each role:", steps: [
+        "**Branch user**: the front desk and store at one branch: enquiries, quotations, job cards, issuing parts, invoices and hand-over.",
         "**Service advisor**: takes enquiries, adds customers and vehicles, makes quotations, gets the customer's approval, creates job cards, prepares invoices and takes payments.",
         "**Foreman**: runs the workshop board, assigns technicians and bays, corrects clock times, does the quality check.",
         "**Technician**: uses **My jobs** on a phone to clock in and out of work and to ask for parts.",
         "**Stock keeper**: issues parts to jobs, receives goods, transfers stock between branches, counts stock.",
         "**Purchasing officer**: raises purchase orders, receives goods, enters supplier bills.",
+        "**Procurement (head office)**: fills part requests from the branches, replenishes low stock by transfer or purchase, and follows purchase orders.",
         "**Branch manager**: approves discounts, purchase orders, credit notes and adjustments, signs off cash closing, releases cars on credit.",
         "**Accountant**: vouchers, ledgers, supplier payments, bank reconciliation, VAT return and month end.",
         "**HR / payroll**: employee files, attendance, leave, letters, recruitment and the monthly payroll.",
         "**Owner / HQ**: sees every branch, approves payroll and final settlements, closes the year and reopens months.",
-        "**Administrator**: users, roles, branches, master forms, settings and numbering.",
+        "**Admin**: users, roles, branches, master forms, settings and numbering.",
         "**Everyone** has **My HR** for their own leave, payslips and letters.",
       ] },
     ],
@@ -97,16 +99,19 @@ export const FRONT: HelpTopic[] = [
 
   // ---------------- Front office ----------------
   {
-    slug: "my-day", group: "Front office", title: "My day: what needs you now",
-    summary: "The Home page lists what to do next, with one button on each line.", who: "Service advisor, branch manager",
+    slug: "my-day", group: "Front office", title: "Home and Today's work",
+    summary: "Home has one tile for each main screen; Today's work lists what to do next, with one button on each line.", who: "Branch user, service advisor, branch manager",
     access: ["customers", "jobs"], open: { label: "Open Home", href: "/" },
     parts: [
-      { h: "Start from the top", steps: [
-        "Open **Home**. The line under your name says how many things need you today.",
-        "Use the big search box to find a customer or car by plate, mobile, name or job card number.",
-        "The four tiles start the common jobs: **Customer is asking** (a new enquiry), **A car has arrived**, **Book a time** and **Take payment**.",
+      { h: "Home", steps: [
+        "After you sign in you arrive on **Home**. It has a tile for each main screen: **Enquiry**, **Quotation**, **Job cards** and **Quick job**. A technician goes straight to **My jobs**; procurement sees **Parts needed**, **Purchase orders**, **Receive goods** and **Low stock**, each with its count.",
+        "Use the search box at the top to find anything: a customer, plate, mobile, enquiry, quotation, job card or invoice.",
       ] },
-      { h: "Needs you now", steps: [
+      { h: "Today's work", steps: [
+        "Open **Workshop**, **More workshop screens**, **Today's work**. The line under the title says how many things need you today.",
+        "The tiles start the common jobs: **Customer is asking** (a new enquiry), **A car has arrived**, **Book a time** and **Take payment**.",
+      ] },
+      { h: "Needs you now (on Today's work)", steps: [
         "**Reply or call back**: enquiries whose follow-up is due today or overdue. Press **Open** and call the customer.",
         "**Waiting for customer OK**: quotations sent with no answer yet. Press **Open** to send a reminder or record the answer.",
         "**Approved, create the job card**: shown when a customer has approved. Press **Create job card**.",
@@ -130,7 +135,7 @@ export const FRONT: HelpTopic[] = [
         "If the customer is new, press **New customer** and add them first (see [Adding a customer and vehicle](/help/customers)). If you only have a name and number, tick **Contact only (no customer record yet)** and fill in **Contact name** and **Contact mobile**.",
         "Choose the **Vehicle**. If the car is not there yet, choose **Not known yet**. You will need it before the job card. If the customer has no vehicle yet, press **Add one**.",
         "Choose the **Source** (walk-in, phone, WhatsApp, referral and so on).",
-        "Under **Service asked about**, choose what the customer wants. Write their words in **Customer complaints** (for example \"AC not cold, noise from front left\").",
+        "Under **Customer's concern**, choose what the customer says (for example \"AC not cold, noise from front left\"). Anything only staff should read goes in **Internal note**. If the car is already here, open **The car is here** for the odometer, fuel and valuables.",
         "If the car is here, fill in **Odometer (km)**, **Fuel level (0 to 8 eighths)** and **Valuables in the car**. If it is not here yet, leave them: the car is checked in on the job card when it arrives.",
         "If you need to call them back, set **Follow up at**.",
         "Press **Save enquiry**. The enquiry gets its number, for example YAS-ENQ-26-00012.",
@@ -145,7 +150,7 @@ export const FRONT: HelpTopic[] = [
       ] },
       { h: "Find an enquiry later", steps: [
         "The [Enquiries](/enquiries) list shows the number, customer, vehicle, service asked, status, follow-up time, the quotation number and approved amount, and the job card once it exists. Press the number to open it.",
-        "The [Home](/) page shows quotations sent and waiting for the customer, and approved ones that still need a job card.",
+        "[Today's work](/?view=today) shows quotations sent and waiting for the customer, and approved ones that still need a job card.",
       ] },
     ],
   },
@@ -277,7 +282,7 @@ export const FRONT: HelpTopic[] = [
         "To add a photo, choose **What it shows** (for example Front or Odometer), take or choose the photo and press **Add photo**. Up to 12 photos per job.",
       ] },
       { h: "The job is running late: send a new time", steps: [
-        "Late jobs show **Running late: send the customer a new time** under Check-in. Late jobs are also listed on **Home** and counted on **Workshop board** in the menu.",
+        "Late jobs show **Running late: send the customer a new time** under Check-in. Late jobs are also listed on **Today's work** and on the **Workshop board**, where a car that is ready and waiting for collection is not counted as late.",
         "Choose the **New promised time** and the **Delay reason**. **Note** is for the team and is not sent.",
         "Press **Send new time**. The job gets the new time and the WhatsApp text with it is shown.",
         "Press **Open WhatsApp**, send it, then press **Mark as sent**.",
@@ -378,7 +383,7 @@ export const FRONT: HelpTopic[] = [
         "The boxes at the top show the average rating and how many customers answered.",
       ] },
       { h: "Customer complaints on the enquiry", steps: [
-        "On a new enquiry, choose what the customer says from **Customer complaints** (for example *AC not cooling*), and add extra notes in the customer's own words.",
+        "On a new enquiry, choose what the customer says from **Customer's concern** (for example *AC not cooling*), and add extra notes in the customer's own words.",
         "The enquiry then suggests the services for those complaints. Press **Add to quotation** to add them.",
         "The list of complaints and the services they suggest is kept under **Settings, Masters, Customer complaints**.",
       ] },
@@ -488,7 +493,7 @@ export const FRONT: HelpTopic[] = [
         "The job goes to the foreman's quality check.",
       ], tips: ["If you forgot to clock out, tell the foreman. They correct the time with a reason."] },
       { h: "Sign in on the bay tablet with your PIN", steps: [
-        "First set your PIN: sign in with your password, open **My jobs**, press **Set my tablet PIN**, type 4 digits twice and press **Save PIN**. Easy PINs like 1234 are not allowed.",
+        "First set your PIN: sign in with your password, open your name at the top right, press **Tablet PIN**, type 4 digits twice and press **Save PIN**. Easy PINs like 1234 are not allowed.",
         "On the shared tablet in the bay, tap your name and type your PIN. My jobs opens.",
         "When you finish, press **Lock**. The tablet also locks by itself after 2 minutes without a touch.",
         "Five wrong PINs lock your account for 15 minutes. If you forget the PIN, ask the foreman to clear it and set a new one.",
@@ -589,8 +594,8 @@ export const FRONT: HelpTopic[] = [
       { h: "Order what is low", steps: [
         "Open **Parts, Low stock**. The red number in the menu is how many parts are at or below their level.",
         "Each line shows the **Free** stock, the **Reorder level**, what is already **On order**, the **Days of cover** and what other branches have free.",
-        "If another branch has it, choose the branch, check the quantity and press **Ask branch**. A transfer order is made (see [Transfer orders](/help/transfers)).",
-        "Otherwise choose the supplier, check the quantity and press **Raise PO**. A draft purchase order opens. Check the price and submit it.",
+        "Press **Replenish** on the part. If another branch has it, under **Transfer from another branch** choose the branch, check the quantity and press **Ask branch**. A transfer order is made (see [Transfer orders](/help/transfers)).",
+        "Otherwise, under **Purchase from a supplier**, choose the supplier, check the quantity and press **Raise PO**. A draft purchase order opens. Check the price and submit it.",
       ] },
       { h: "Set reorder levels", steps: [
         "Press **Reorder levels** on the Low stock page.",

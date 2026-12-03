@@ -32,8 +32,10 @@ export async function listBundles(ctx: Ctx, opts: { all?: boolean } = {}): Promi
 /** Puts the bundles that fit the car first (make or model named in "for vehicles"). */
 export function rankForVehicle<T extends Row>(bundles: T[], v: { make?: string | null; model?: string | null } | null) {
   const words = [v?.make, v?.model].filter(Boolean).map((w) => String(w).toLowerCase());
-  const score = (b: T) => { const f = (b.for_vehicles ?? "").toLowerCase(); return words.filter((w) => f.includes(w)).length; };
-  return [...bundles].map((b) => ({ ...b, match: score(b) > 0 })).sort((a, b) => score(b) - score(a));
+  // Fits the car first, then bundles for any car, then ones made for other cars (labelled "Fit not checked").
+  const hits = (b: T) => { const f = (b.for_vehicles ?? "").toLowerCase(); return words.filter((w) => f.includes(w)).length; };
+  const score = (b: T) => hits(b) > 0 ? 10 + hits(b) : !String(b.for_vehicles ?? "").trim() ? 1 : 0;
+  return [...bundles].map((b) => ({ ...b, match: hits(b) > 0 })).sort((a, b) => score(b) - score(a));
 }
 
 /** Adds every line of the bundle to the enquiry's quotation (or the job card as extra work), all or nothing. */

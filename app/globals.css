@@ -869,3 +869,15 @@ details.who-menu{position:relative}details.who-menu>summary{list-style:none;curs
 .gs-empty{padding:10px 14px;font-size:13px;color:var(--muted)}
 .gs-all{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--line,#e5e7eb);background:none;padding:9px 14px;font-weight:600;color:var(--blue,#2563eb);cursor:pointer}
 .nav .navsub{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);padding:12px 14px 4px;margin-top:6px;border-top:1px solid rgba(148,163,184,.25)}
+/* The Save / Send spot stays in view at the bottom of the screen while the lines are on it (UAT, 3 Dec). */
+.savebar.sticky{position:sticky;bottom:0;z-index:5;box-shadow:0 -6px 16px rgba(15,23,42,.08)}
+.scanmore summary{cursor:pointer;color:var(--blue,#2563eb);margin-top:4px}
+/* Less used actions (print, cancel) folded under one button at the top (UAT, 3 Dec). */
+.moreacts{position:relative}
+.moreacts>summary{list-style:none;cursor:pointer}
+.moreacts>summary::-webkit-details-marker{display:none}
+.moreacts .moremenu{position:absolute;right:0;top:calc(100% + 6px);z-index:30;background:var(--card,#fff);border:1px solid var(--line,#e5e7eb);border-radius:10px;box-shadow:0 10px 28px rgba(15,23,42,.14);padding:8px;display:flex;flex-direction:column;gap:6px;min-width:190px}
+.moreacts .moremenu .btn{width:100%;justify-content:flex-start}
+.empty-state{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:20px}.empty-state p{margin:0}
+.moremenu.wide{min-width:320px;gap:10px}.moremenu .rp h4{margin:0 0 4px;font-size:13px}.moremenu .rp .row{flex-wrap:wrap}
+.arrived{margin:6px 0 14px}.arrived>summary{cursor:pointer;padding:6px 0}
