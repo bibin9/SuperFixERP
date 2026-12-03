@@ -180,6 +180,12 @@ export async function removeLineAction(fd: FormData) {
   const ctx = await requireCtx();
   const back = String(fd.get("$back"));
   await run(back, async () => {
+    // Changes typed in the other lines are saved first, so removing a line does not lose them (UAT, 3 Dec).
+    if ([...fd.keys()].some((k) => k.startsWith("ln."))) {
+      const { updateLinesFromForm } = await import("@/lib/services/quote-flow");
+      const lineId = String(fd.get("line_id"));
+      await updateLinesFromForm(ctx, Object.fromEntries([...fd.entries()].filter(([k]) => k.startsWith("ln.") && !k.startsWith(`ln.${lineId}.`)).map(([k, v]) => [k, String(v)])));
+    }
     const r = await removeLine(ctx, String(fd.get("line_id")));
     return withQ(back, "ok", `Line removed${quoteNote(r.cancelled)}`);
   });

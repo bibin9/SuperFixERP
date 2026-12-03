@@ -1,7 +1,7 @@
 "use server";
 import { requireCtx } from "@/lib/session";
 import { obj, run, withQ } from "@/lib/action-run";
-import { createQuotation, updateLine, parsePick, addComplaintWork, deferConcern, linkLineToConcern } from "@/lib/services/quote-flow";
+import { createQuotation, updateLine, updateLinesFromForm, parsePick, addComplaintWork, deferConcern, linkLineToConcern } from "@/lib/services/quote-flow";
 import { invalid } from "@/lib/errors";
 import { addJobLine, addEnquiryLine } from "@/lib/services/jobs";
 import { saveQuotation } from "@/lib/services/quotations";
@@ -24,6 +24,8 @@ export async function addPickedLineAction(fd: FormData) {
   const ctx = await requireCtx();
   const b = back(fd);
   await run(b, async () => {
+    // UAT, 3 Dec: changes typed in the other lines (qty, price…) are kept when a line is added, not lost on reload.
+    if ([...fd.keys()].some((k) => k.startsWith("ln."))) await updateLinesFromForm(ctx, obj(fd));
     const f = parsePick(obj(fd));
     const r = f.owner_kind === "job" ? await addJobLine(ctx, String(f.owner_id), f) : await addEnquiryLine(ctx, String(f.owner_id), f);
     return withQ(b, "ok", r.belowMargin ? "Line added. Needs manager approval: price below allowed level" : "Line added");

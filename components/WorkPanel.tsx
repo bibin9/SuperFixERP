@@ -69,8 +69,8 @@ export function WorkLines(p: {
   // The work-or-part choices, for the new line and for switching a line not answered yet. A line whose service or
   // part is no longer active keeps it as its own choice.
   const pickOptions = (keep?: string) => (<>
-    <optgroup label="Labour and services">{p.m.services.map((s) => <option key={s.id} value={`svc:${s.id}`}>{s.name_en} · {D(s.standard_hours).toString()} h{p.canSeePrices && s.labour_rate ? ` · AED ${s.labour_rate}` : ""}</option>)}</optgroup>
-    <optgroup label="Parts and service items">{p.m.items.map((i) => <option key={i.id} value={`item:${i.id}`} data-codes={i.codes}>{i.part_no} · {i.description}{i.item_type === "service" ? " (service)" : ""}{p.canSeePrices ? ` · AED ${i.list_price}` : ""}{stockText(i)}</option>)}</optgroup>
+    <optgroup label="Labour and services">{p.m.services.map((s) => <option key={s.id} value={`svc:${s.id}`} data-qty={String(s.standard_hours ?? 1)} data-price={p.canSeePrices ? String(s.labour_rate ?? "") : undefined}>{s.name_en} · {D(s.standard_hours).toString()} h{p.canSeePrices && s.labour_rate ? ` · AED ${s.labour_rate}` : ""}</option>)}</optgroup>
+    <optgroup label="Parts and service items">{p.m.items.map((i) => <option key={i.id} value={`item:${i.id}`} data-codes={i.codes} data-qty="1" data-price={p.canSeePrices ? String(i.list_price ?? "") : undefined}>{i.part_no} · {i.description}{i.item_type === "service" ? " (service)" : ""}{p.canSeePrices ? ` · AED ${i.list_price}` : ""}{stockText(i)}</option>)}</optgroup>
     <optgroup label="Other"><option value="outside">Outside work (type the description)</option></optgroup>
     {keep && keep !== "outside" && !p.m.services.some((s) => `svc:${s.id}` === keep) && !p.m.items.some((i) => `item:${i.id}` === keep) && <option value={keep}>As it is now</option>}
   </>);
@@ -160,7 +160,7 @@ export function WorkLines(p: {
             <td style={{ whiteSpace: "nowrap" }}>
               {/* UAT, 3 Dec: a line added by mistake comes off with one tap, while the customer has not approved it. */}
               {p.canEdit && p.open && l.approval_status === "pending" && !D(l.issued_qty ?? 0).gt(0) && (
-                <form action={removeLineAction} data-keep-place style={{ margin: 0 }}><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={`${p.back}#lines`} />
+                <form action={removeLineAction} data-keep-place data-carry="save-quote" style={{ margin: 0 }}><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={`${p.back}#lines`} />
                   <ConfirmButton className="iconbtn" message={`Remove line ${l.line_no}: ${l.description}?`}><span aria-hidden>✕</span><span className="vh">Remove line {l.line_no}</span></ConfirmButton></form>)}
               </td>
           </tr>
@@ -168,9 +168,9 @@ export function WorkLines(p: {
         })}
         {!p.lines.length && !(p.canEdit && p.open) && <tr><td colSpan={11} className="muted">No work added yet.</td></tr>}
         {p.canEdit && p.open && (
-          <tr className="newline" id="new-line" data-scan-scope>
+          <tr className="newline" id="new-line" data-scan-scope data-live="" data-skip="" data-qty="0" data-price="0" data-disc="0" data-rate="0">
             <td className="muted">+</td>
-            <td><div className="picker"><select form="new-line-form" name="pick" required defaultValue="" aria-label="Work or part">
+            <td><div className="picker"><select form="new-line-form" name="pick" data-f="pick" required defaultValue="" aria-label="Work or part">
                 <option value="" disabled>Pick the work or part…</option>
                 {pickOptions()}
               </select>
@@ -183,12 +183,12 @@ export function WorkLines(p: {
               <input form="new-line-form" name="description" placeholder="Description of the outside work" aria-label="Description" style={{ marginTop: 4 }} hidden />
               <details className="scanmore"><summary className="small">Scan a barcode</summary><ScanBox select="pick" label="Scan a part barcode" /></details></td>
             <td>{concernPick("for_request", "new-line-form", undefined, true)}</td>
-            <td className="num"><input form="new-line-form" name="qty" placeholder="1 or std h" inputMode="decimal" aria-label="Quantity or hours" style={{ width: 70, minWidth: 60 }} /></td>
-            {p.canSeePrices && <td className="num"><input form="new-line-form" name="unit_price" placeholder={p.priceEdit ? "list price" : "outside only"} inputMode="decimal" aria-label="Unit price" style={{ width: 90, minWidth: 70 }} /></td>}
-            {p.canSeePrices && <td className="num ld">{p.discountEdit ? <input form="new-line-form" name="discount_amount" placeholder="0.00" inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /> : null}</td>}
-            {p.canSeePrices && <td />}
+            <td className="num"><input form="new-line-form" name="qty" data-f="qty" placeholder="1 or std h" inputMode="decimal" aria-label="Quantity or hours" style={{ width: 70, minWidth: 60 }} /></td>
+            {p.canSeePrices && <td className="num"><input form="new-line-form" name="unit_price" data-f="price" placeholder={p.priceEdit ? "list price" : "outside only"} inputMode="decimal" aria-label="Unit price" style={{ width: 90, minWidth: 70 }} /></td>}
+            {p.canSeePrices && <td className="num ld">{p.discountEdit ? <input form="new-line-form" name="discount_amount" data-f="disc" placeholder="0.00" inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /> : null}</td>}
+            {p.canSeePrices && <td className="num"><span data-lt="">—</span></td>}
             <td className="small muted">{isJob ? "Extra work: goes to the customer for approval" : ""}</td><td className="ld" />{isJob && <td />}
-            <td><form id="new-line-form" action={addPickedLineAction}>{hidden}{key()}</form></td>
+            <td><form id="new-line-form" action={addPickedLineAction} data-carry="save-quote">{hidden}{key()}</form></td>
           </tr>
         )}</tbody>
         {p.canSeePrices && p.lines.some((l) => !l.removed) && <tfoot><tr className="livesum"><td colSpan={12} style={{ textAlign: "right" }}>

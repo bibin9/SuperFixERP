@@ -442,3 +442,29 @@ test("UAT, 3 Dec: every unsent line, the enquiry's own too, can have its descrip
   const b = await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: svcs[0].id });
   assert.equal((await adminQuery("SELECT for_request FROM job_line WHERE id = $1", [b.id]))[0].for_request, null);
 });
+
+test("UAT, 3 Dec: a discount on the invoice total is shared over the billed lines in proportion", async () => {
+  const { spreadDiscount } = await import("../lib/services/billing-quick");
+  const out = spreadDiscount([
+    { id: "a", qty: "2", price: "100", disc: "0" },   // 200
+    { id: "b", qty: "1", price: "110", disc: "10" },  // 100
+    { id: "c", qty: "1", price: "0", disc: "0" },     // nothing to discount
+  ], "30");
+  assert.deepEqual(out, { a: "20.00", b: "20.00" });
+  const odd = spreadDiscount([{ id: "a", qty: "1", price: "10", disc: "" }, { id: "b", qty: "1", price: "10", disc: "" }, { id: "c", qty: "1", price: "10", disc: "" }], "10");
+  assert.equal(Object.values(odd).reduce((s, v) => s + Number(v), 0).toFixed(2), "10.00");
+  assert.deepEqual(spreadDiscount([{ id: "a", qty: "1", price: "10", disc: "0" }], "0"), {});
+  await fails(Promise.resolve().then(() => spreadDiscount([{ id: "a", qty: "1", price: "10", disc: "0" }], "11")), /more than/);
+});
+
+test("UAT, 3 Dec: the quantity typed on a new line is kept, and other lines' typed changes are saved with it", async () => {
+  const { priya, e } = await enquiry();
+  await createQuotation(priya, e.id);
+  const svc = (await adminQuery("SELECT id, standard_hours FROM service WHERE active AND standard_hours <> 3 ORDER BY name_en LIMIT 1"))[0];
+  const a = await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: svc.id });
+  assert.equal(Number((await adminQuery("SELECT qty FROM job_line WHERE id = $1", [a.id]))[0].qty), Number(svc.standard_hours));
+  const b = await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: svc.id, qty: "3" });
+  assert.equal(Number((await adminQuery("SELECT qty FROM job_line WHERE id = $1", [b.id]))[0].qty), 3);
+  await updateLinesFromForm(priya, { [`ln.${a.id}.qty`]: "4", [`ln.${b.id}.qty`]: "3" });
+  assert.equal(Number((await adminQuery("SELECT qty FROM job_line WHERE id = $1", [a.id]))[0].qty), 4);
+});

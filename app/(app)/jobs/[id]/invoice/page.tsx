@@ -58,7 +58,10 @@ export default async function InvoiceDraft({ params, searchParams }: { params: P
                 <td className="num"><input name="new_discount_amount" placeholder="0.00" inputMode="decimal" className="numin" readOnly={!discEdit} aria-label="New line discount" /></td>
                 <td colSpan={3} className="small muted">The new line is added to the totals when you save.</td></tr>
             </tbody>
-            <tfoot><tr><td colSpan={6}>All lines (AED)</td><td className="num" data-sum="taxable">{fmtAED(d.taxable)}</td><td className="num" data-sum="vat">{fmtAED(d.vat)}</td><td className="num" data-sum="total">{fmtAED(d.total)}</td></tr></tfoot>
+            <tfoot>{discEdit && <tr><td colSpan={6} style={{ textAlign: "right" }}><label htmlFor="total_discount">Discount on the total (AED, before VAT)</label>
+                <div className="small muted">Shared over the ticked lines when you save or post.</div></td>
+                <td className="num"><input id="total_discount" name="total_discount" data-f="tdisc" placeholder="0.00" inputMode="decimal" className="numin" /></td><td colSpan={2} /></tr>}
+              <tr><td colSpan={6}>{discEdit ? "Total after the discount (AED)" : "All lines (AED)"}</td><td className="num" data-sum="taxable">{fmtAED(d.taxable)}</td><td className="num" data-sum="vat">{fmtAED(d.vat)}</td><td className="num" data-sum="total">{fmtAED(d.total)}</td></tr></tfoot>
           </table>
           <div style={{ marginTop: 8 }}><button className="btn" formAction={saveInvoiceLinesAction}>Save changes</button>
             <span className="small muted"> Changes are recorded as approved by you at the counter. Parts added are taken from the store.</span></div>
