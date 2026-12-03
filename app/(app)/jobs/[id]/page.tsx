@@ -100,6 +100,10 @@ export default async function JobPage({ params, searchParams }: { params: Promis
     : null;
   // The next-step button also sits in the one action spot under the signature (UAT, 3 Dec: "it should be here").
   let stepBtn: React.ReactNode = null;
+  // The check-in opens by itself until the car is checked in and signed; while it is open, its spot under the signature
+  // carries the next step and the separate Next step card is not shown (UAT, 3 Dec: "no need 2 buttons").
+  const checkinOpen = !job.checked_in_at || (!job.checkin_signature && !["invoiced", "closed", "cancelled"].includes(job.status));
+  const spotHere = checkinOpen && canEdit && !["closed", "cancelled"].includes(job.status);
   return (
     <>
       <PageHead title={`Job card ${job.doc_no}`} sub={`${plate(job)} · ${job.make} ${job.model} ${job.model_year ?? ""} · ${custName(job)} · ${job.mobile} · ${job.branch_name}`}>
@@ -264,7 +268,16 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                     <button name="to" value={primaryTo} className="btn green shrink">{STATUS_LABEL[primaryTo] === "In progress" ? "Start work" : "Send to quality check"}</button>
                   </form>
                 ) : primary}</>;
-        stepBtn = draft && !toFind.length ? null : nextBtn;
+        const otherMoves = others.length > 0 ? (
+              <details className="more"><summary className="small">More: other moves</summary>
+                {others.length > 0 && <form action={statusAction} className="row" style={{ marginTop: 8 }}>
+                  <input type="hidden" name="job_id" value={id} /><input type="hidden" name="version" value={job.version} />
+                  {late && !job.delay_reason && <div className="field"><label>Delay reason</label><select name="delay_reason" required defaultValue=""><option value="" disabled>Choose</option>{delayReasons.map((r) => <option key={r.code}>{r.name_en}</option>)}</select></div>}
+                  {others.map((s) => <button key={s} name="to" value={s} className="btn ghost sm shrink">Move to {STATUS_LABEL[s]}</button>)}
+                </form>}
+              </details>
+            ) : null;
+        stepBtn = draft && !toFind.length ? null : <>{nextBtn}{otherMoves}</>;
         return (
           <>
           {/* The stages and what comes next stay at the top; the button for it is at the bottom of the page (UAT, 2 Dec). */}
@@ -274,20 +287,12 @@ export default async function JobPage({ params, searchParams }: { params: Promis
               {who && <div className="small" style={{ marginTop: 4 }}><b>Who does this:</b> {who}{floorOnly && <> <Link href="/my-jobs">Open My jobs</Link></>}</div>}</div>
           </div>
           {/* A draft is saved with Save job card inside the check-in just above, so no second button here (UAT, 3 Dec). */}
-          {!(draft && canEdit && !toFind.length) && <div className="card nextstep nextact" id="move">
+          {!spotHere && <div className="card nextstep nextact" id="move">
             <div className="nextrow">
               <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2></div>
                             <div className="shrink">{nextBtn}</div>
             </div>
-            {others.length > 0 && (
-              <details className="more"><summary className="small">More: other moves</summary>
-                {others.length > 0 && <form action={statusAction} className="row" style={{ marginTop: 8 }}>
-                  <input type="hidden" name="job_id" value={id} /><input type="hidden" name="version" value={job.version} />
-                  {late && !job.delay_reason && <div className="field"><label>Delay reason</label><select name="delay_reason" required defaultValue=""><option value="" disabled>Choose</option>{delayReasons.map((r) => <option key={r.code}>{r.name_en}</option>)}</select></div>}
-                  {others.map((s) => <button key={s} name="to" value={s} className="btn ghost sm shrink">Move to {STATUS_LABEL[s]}</button>)}
-                </form>}
-              </details>
-            )}
+            {otherMoves}
           </div>}
           </>
         );
@@ -298,7 +303,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         saved={!!quotations[0] && ["ready_to_send", "sent", "pending_internal_approval"].includes(quotations[0].status) && quoteIsCurrent(lines, quotationLines.filter((x: { quotation_id: string }) => x.quotation_id === quotations[0].id))} /> : null} quick={quick} sourcing={sourcing} owner={{ kind: "job", id }} back={back} lines={lines} m={m} canEdit={canEdit} canSeePrices={canSeePrices} canIssue={canIssue && !draft} canWithdraw={can(ctx, "jobs", "cancel", b) && !["closed", "cancelled"].includes(job.status)} billedIds={invoicedLineIds}
         discountEdit={discountEdit} priceEdit={fieldLevel(ctx, "selling_price", b) === "edit"} open={open} reports={reports} requests={requestsOf(job.enquiry_asked, job.enquiry_complaints ?? job.complaints)} />
 
-      <details className="card fold" id="checkin" open={!job.checked_in_at || (!job.checkin_signature && ["approved", "awaiting_parts"].includes(job.status))}>
+      <details className="card fold" id="checkin" open={checkinOpen}>
         <summary><h2>{draft ? "Complete the job card: vehicle, check-in and photos" : "Check-in: odometer, damage, photos and signature"} <span className="small muted">{!job.checked_in_at ? "draft, waiting for the car" : job.checkin_signature ? `checked in · signed by ${job.checkin_signed_name} · ${photos.length} photo${photos.length === 1 ? "" : "s"}` : `checked in ${dt(job.checked_in_at)} · not signed yet`}</span></h2></summary>
         <div className="checkin-grid">
           <div>
@@ -331,7 +336,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
             ) : <CarDamage initial={job.damage_marks ?? []} readOnly />}
             {/* One action spot right under the signature (UAT, 3 Dec): Save job card while something is changed, otherwise the next step. */}
             {canEdit && !["closed", "cancelled"].includes(job.status) && <div className="row checkin-act" style={{ marginTop: 10 }}>
-              <SaveSwitch form="checkin-form" saved={!draft} save={<button className="btn green" form="checkin-form">Save job card</button>} next={stepBtn}
+              <SaveSwitch form="checkin-form" saved={!draft} save={<button className="btn green" form="checkin-form">Save job card</button>} next={spotHere ? stepBtn : null}
                 saveNote={draft ? "Saves the odometer, fuel, vehicle details, damage, photos and signature." : "You changed the check-in: save it."} />
             </div>}
             {job.checkin_signature && <div className="sigshow"><div className="small muted">Signed by <b>{job.checkin_signed_name}</b> · {dt(job.checkin_signed_at)}</div>
