@@ -11,7 +11,7 @@ import { AppError } from "../lib/errors";
 import { addEnquiryLine, addJobLine, assignTechnician, changeStatus, saveCheckin } from "../lib/services/jobs";
 import { createEnquiry, createJobCard, listEnquiries } from "../lib/services/enquiries";
 import { saveQuotation, sendQuotation, recordDecisionsByStaff } from "../lib/services/quotations";
-import { createQuotation, listQuotations, updateLine, updateLinesFromForm, parsePick, getQuotationView, addComplaintWork, complaintsWithWork } from "../lib/services/quote-flow";
+import { createQuotation, listQuotations, updateLine, updateLinesFromForm, parsePick, getQuotationView, addComplaintWork, complaintsWithWork, deferConcern } from "../lib/services/quote-flow";
 import * as ws from "../lib/services/workshop";
 import { storeQueue } from "../lib/services/stock-ops";
 
@@ -268,4 +268,21 @@ test("a concern without standard work gets no line by itself (never outside work
   assert.ok(!forReq.has("Door handle loose"));
   assert.ok(!lines.some((l) => l.line_type === "outside"));
   assert.ok(q.id);
+});
+
+test("a concern put off to a later visit keeps its wording, gets no work, and one with work cannot be put off", async () => {
+  const priya = await ctxFor("priya", "YAS");
+  const e = await createEnquiry(priya, { follow_up_at: "2026-12-05T10:00", customer_id: cust, vehicle_id: veh, source: "walk_in",
+    complaints: "Squeaking or grinding noise when braking. Door handle loose" });
+  await createQuotation(priya, e.id);
+  await fails(deferConcern(priya, e.id, "Squeaking or grinding noise when braking", true), /already has work/);
+  await fails(deferConcern(priya, e.id, "Not on this enquiry", true), /not on this enquiry/);
+  assert.equal(await deferConcern(priya, e.id, "door handle loose", true), "Door handle loose");
+  let row = (await adminQuery("SELECT complaints, deferred_concerns FROM enquiry WHERE id = $1", [e.id]))[0];
+  assert.deepEqual(row.deferred_concerns, ["Door handle loose"]);
+  assert.match(row.complaints, /Door handle loose/);
+  assert.equal((await adminQuery("SELECT count(*)::int n FROM job_line WHERE enquiry_id = $1 AND for_request = 'Door handle loose'", [e.id]))[0].n, 0);
+  await deferConcern(priya, e.id, "Door handle loose", false);
+  row = (await adminQuery("SELECT deferred_concerns FROM enquiry WHERE id = $1", [e.id]))[0];
+  assert.deepEqual(row.deferred_concerns, []);
 });

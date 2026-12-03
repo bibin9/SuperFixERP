@@ -1,3 +1,4 @@
+import { PR_STAGE } from "@/lib/services/workshop";
 import { ScanBox } from "@/components/ScanBox";
 import type { Ctx } from "@/lib/access";
 import { can } from "@/lib/access";
@@ -90,7 +91,9 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: {
 
       {/* Part requests and the quality check show only when there is something in them (UAT, 2 Dec: empty boxes). */}
       {(w.requests.length > 0 || (active && techOn)) && <div className={w.requests.length ? "card" : "popbtns"}>{w.requests.length > 0 && <h2>Part requests</h2>}
-          {w.requests.map((r) => <div key={r.id} className="small">{r.part_no ?? r.description} × {Number(r.qty)} · {r.requested_name} · <Status s={r.status} /> <span className="muted">{dt(r.requested_at)}</span>{r.note && <> · {r.note}</>}</div>)}
+          {w.requests.map((r) => { const st = PR_STAGE[r.stage] ?? PR_STAGE.to_quote; return (
+            <div key={r.id} className="small" style={{ padding: "4px 0" }}><b>{r.part_no ? `${r.part_no} · ${r.item_desc ?? ""}` : r.description}</b> × {Number(r.qty)} · asked by {r.requested_name} <span className="muted">{dt(r.requested_at)}</span>{r.note && <> · {r.note}</>}
+              <div><span className={`pill ${st.tone}`}>Next: {st.advisor}</span>{r.stage === "to_quote" && <> <a href="#new-line">Add it</a></>}</div></div>); })}
           {active && techOn && <div className="popbtns"><Popup id="part-request" title="Ask the store for a part" label="Request a part" className="btn ghost sm">
             <form action={partRequestAction}>
               <input type="hidden" name="job_id" value={job.id} /><input type="hidden" name="$back" value={back} />

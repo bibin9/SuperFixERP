@@ -1,7 +1,7 @@
 "use server";
 import { requireCtx } from "@/lib/session";
 import { obj, run, withQ } from "@/lib/action-run";
-import { createQuotation, updateLine, parsePick, addComplaintWork } from "@/lib/services/quote-flow";
+import { createQuotation, updateLine, parsePick, addComplaintWork, deferConcern } from "@/lib/services/quote-flow";
 import { addJobLine, addEnquiryLine } from "@/lib/services/jobs";
 import { saveQuotation } from "@/lib/services/quotations";
 import { createJobCard } from "@/lib/services/enquiries";
@@ -106,5 +106,16 @@ export async function orderPartAction(fd: FormData) {
       : r.headOffice
         ? `Purchase order ${r.docNo} is above the branch limit, so it went to head office (Procurement) for approval`
         : `Purchase order ${r.docNo} raised and waiting for approval`);
+  });
+}
+
+/** Quotation: the customer is not addressing a concern on this visit (or it is brought back). */
+export async function deferConcernAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const b = back(fd);
+  const on = fd.get("on") === "1";
+  await run(b, async () => {
+    const name = await deferConcern(ctx, String(fd.get("enquiry_id")), String(fd.get("concern") ?? ""), on);
+    return withQ(b, "ok", on ? `"${name}" put off to a later visit. It stays on the enquiry` : `"${name}" is back on this visit: add the work for it`);
   });
 }

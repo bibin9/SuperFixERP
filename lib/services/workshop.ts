@@ -89,10 +89,48 @@ export async function setAssignments(ctx: Ctx, lineId: string, techIds: string[]
 
 // ---------- technician home (WS-04, UX-02) ----------
 
+/**
+ * Who is working on each job right now, from every assigned technician's last clock event on each approved line
+ * (UAT retest, 3 Dec: the board said "working" after the technician had finished). allDone: every assigned
+ * technician has pressed Work finished, so the job can go to the quality check.
+ */
+export async function jobWorkState(c: PoolClient, jobIds: string[]) {
+  const out: Record<string, { working: string[]; paused: string[]; waiting: string[]; done: string[]; allDone: boolean }> = {};
+  if (!jobIds.length) return out;
+  const rows = (await c.query(
+    `WITH pairs AS (
+       SELECT l.job_card_id, l.id line_id, t.tech FROM job_line l
+         CROSS JOIN LATERAL (SELECT l.technician_id tech WHERE l.technician_id IS NOT NULL UNION SELECT a.technician_id FROM job_assignment a WHERE a.job_line_id = l.id) t
+        WHERE l.job_card_id = ANY($1::uuid[]) AND NOT l.removed AND l.approval_status = 'approved')
+     SELECT p.job_card_id, u.full_name,
+            (SELECT e.kind FROM time_event e WHERE e.job_line_id = p.line_id AND e.technician_id = p.tech ORDER BY e.at DESC, e.created_at DESC LIMIT 1) last
+       FROM pairs p JOIN app_user u ON u.id = p.tech`, [jobIds])).rows;
+  for (const r of rows) {
+    const o = (out[r.job_card_id] ??= { working: [], paused: [], waiting: [], done: [], allDone: false });
+    const list = r.last === "clock_in" || r.last === "resume" ? o.working : r.last === "pause" ? o.paused : r.last === "clock_out" ? o.done : o.waiting;
+    if (!list.includes(r.full_name)) list.push(r.full_name);
+  }
+  for (const id of Object.keys(out)) { const o = out[id]; o.allDone = o.done.length > 0 && !o.working.length && !o.paused.length && !o.waiting.length; }
+  return out;
+}
+
+/** The technician's own part requests on open jobs, with where each stands (UAT retest, 3 Dec). */
+export async function myPartRequests(ctx: Ctx) {
+  return withTx(ctx, async (c) => (await c.query(
+    `SELECT pr.id, pr.job_card_id, pr.qty, pr.requested_at, ${PR_STAGE_SQL} stage, coalesce(i.part_no || ' · ' || i.description, pr.description) part, j.doc_no
+       FROM part_request pr JOIN job_card j ON j.id = pr.job_card_id LEFT JOIN item i ON i.id = pr.item_id
+      WHERE pr.requested_by = $1 AND j.status = ANY($2::text[]) AND pr.status <> 'cancelled' ORDER BY pr.requested_at DESC LIMIT 20`, [ctx.userId, ACTIVE_JOB])).rows);
+}
+
+/** Board work state of one job (for tests and checks). */
+export async function boardWorkState(ctx: Ctx, jobId: string) {
+  return withTx(ctx, async (c) => (await jobWorkState(c, [jobId]))[jobId]);
+}
+
 export async function myJobs(ctx: Ctx) {
   return withTx(ctx, async (c) => {
     const rows = (await c.query(
-      `SELECT l.id line_id, l.description, l.standard_hours, l.line_no, l.extra_work, j.id job_id, j.doc_no, j.status job_status, j.promised_at, j.branch_id,
+      `SELECT l.id line_id, l.description, l.for_request, l.standard_hours, l.line_no, l.extra_work, j.id job_id, j.doc_no, j.status job_status, j.promised_at, j.branch_id,
               v.make, v.model, v.registered_in, v.plate_code, v.plate_number, b.code bay_code,
               j.complaints, e.service_asked enquiry_asked
          FROM job_line l JOIN job_card j ON j.id = l.job_card_id JOIN vehicle v ON v.id = j.vehicle_id LEFT JOIN bay b ON b.id = j.bay_id
@@ -105,12 +143,13 @@ export async function myJobs(ctx: Ctx) {
     const failed = rows.length ? (await c.query(
       `SELECT DISTINCT ON (job_card_id) job_card_id, result, items, note FROM qc_check WHERE job_card_id = ANY($1::uuid[]) ORDER BY job_card_id, checked_at DESC`,
       [[...new Set(rows.map((r) => r.job_id))]])).rows.filter((q) => q.result === "fail") : [];
+    const work = await jobWorkState(c, [...new Set(rows.map((r) => r.job_id as string))]);
     return rows.map((r) => {
       const mine = ev.filter((e) => e.job_line_id === r.line_id);
       const last = mine[mine.length - 1];
       const t = clockedMinutes(mine);
       const qc = failed.find((q) => q.job_card_id === r.job_id);
-      return { ...r, state: lineState(last), pauseReason: last?.kind === "pause" ? last.reason : null, minutes: t.minutes, colour: lineColour(t.minutes, r.standard_hours, amber),
+      return { ...r, work: work[r.job_id], state: lineState(last), pauseReason: last?.kind === "pause" ? last.reason : null, minutes: t.minutes, colour: lineColour(t.minutes, r.standard_hours, amber),
         qcFailed: qc ? (qc.items as { label: string; result: string; note?: string }[]).filter((i) => i.result === "failed") : [] };
     });
   });
@@ -203,7 +242,7 @@ export async function jobTime(c: PoolClient, ctx: Ctx, jobId: string, branchId: 
   const qc = (await c.query("SELECT q.*, u.full_name FROM qc_check q LEFT JOIN app_user u ON u.id = q.checked_by WHERE job_card_id = $1 ORDER BY checked_at DESC", [jobId])).rows;
   const delivery = (await c.query("SELECT d.*, u.full_name FROM delivery d LEFT JOIN app_user u ON u.id = d.delivered_by WHERE job_card_id = $1", [jobId])).rows[0] ?? null;
   const requests = (await c.query(
-    `SELECT pr.*, i.part_no, u.full_name requested_name FROM part_request pr LEFT JOIN item i ON i.id = pr.item_id LEFT JOIN app_user u ON u.id = pr.requested_by
+    `SELECT pr.*, ${PR_STAGE_SQL} stage, i.part_no, i.description item_desc, u.full_name requested_name FROM part_request pr LEFT JOIN item i ON i.id = pr.item_id LEFT JOIN app_user u ON u.id = pr.requested_by
       WHERE pr.job_card_id = $1 ORDER BY pr.requested_at DESC`, [jobId])).rows;
   const extra = (await c.query(
     `SELECT x.*, u.full_name reported_name, h.full_name handled_name, l.description line_description FROM extra_work_report x
@@ -227,6 +266,26 @@ export async function jobWorkshop(ctx: Ctx, jobId: string) {
 }
 
 // ---------- part requests (WS-08) ----------
+
+/**
+ * Where a part request stands, the same words for the technician, the advisor and the store (UAT retest, 3 Dec).
+ * A part not in the approved work waits for the advisor to quote it; the customer's answer on the part line
+ * that the advisor adds for it moves it on. Use as a column: ${PR_STAGE_SQL} stage (alias pr).
+ */
+export const PR_STAGE_SQL = `CASE WHEN pr.status = 'issued' THEN 'issued' WHEN pr.status = 'cancelled' THEN 'cancelled' WHEN pr.status = 'open' THEN 'to_issue'
+  ELSE coalesce((SELECT CASE WHEN l.approval_status = 'approved' THEN CASE WHEN l.issued_qty < l.qty THEN 'approved' ELSE 'issued' END
+                             WHEN l.approval_status = 'pending' THEN 'quoted' WHEN l.approval_status = 'declined' THEN 'declined' ELSE 'quoted' END
+                   FROM job_line l WHERE pr.item_id IS NOT NULL AND l.job_card_id = pr.job_card_id AND l.item_id = pr.item_id AND NOT l.removed
+                    AND l.created_at >= pr.requested_at - interval '1 minute' ORDER BY l.created_at DESC LIMIT 1), 'to_quote') END`;
+export const PR_STAGE: Record<string, { tech: string; advisor: string; store: string; tone: string }> = {
+  to_quote: { tech: "Request sent · waiting for the service advisor", advisor: "Add it under Job lines (+ Add part) and send it to the customer", store: "Not approved yet: the service advisor quotes it to the customer first", tone: "amber" },
+  quoted: { tech: "Quoted · waiting for the customer", advisor: "Sent to the customer: record their answer", store: "Waiting for the customer's approval", tone: "amber" },
+  approved: { tech: "Customer approved · the store will issue it", advisor: "Approved: the store issues it", store: "Customer approved: issue it under Approved parts below", tone: "green" },
+  to_issue: { tech: "Sent to the store", advisor: "Approved work: the store issues it", store: "Approved part: issue it", tone: "green" },
+  declined: { tech: "Customer declined this part", advisor: "Customer declined: close the request", store: "Customer declined: do not issue", tone: "red" },
+  issued: { tech: "Issued", advisor: "Issued", store: "Issued", tone: "" },
+  cancelled: { tech: "Closed", advisor: "Closed", store: "Closed", tone: "" },
+};
 
 /** "Need part" from the technician. A part already approved on the job goes to the store queue; a new part needs a quote first. */
 export async function requestPart(ctx: Ctx, jobId: string, f: Record<string, unknown>) {
@@ -375,9 +434,10 @@ async function boardRows(c: PoolClient, branchId: string) {
   const warn = Number(await getSetting(c, "workshop.job_warning_minutes", branchId, 30));
   const refresh = Number(await getSetting(c, "workshop.board_refresh_seconds", branchId, 30));
   const now = new Date();
+  const work = await jobWorkState(c, jobs.map((j) => j.id as string));
   return {
     refresh,
-    jobs: jobs.map((j) => ({ ...j, colour: ["ready", "invoiced"].includes(j.status) ? "green" : jobColour(j.promised_at, warn, now),
+    jobs: jobs.map((j) => ({ ...j, work: work[j.id], colour: ["ready", "invoiced"].includes(j.status) ? "green" : jobColour(j.promised_at, warn, now),
       minutesLeft: j.promised_at ? Math.round((+new Date(j.promised_at) - +now) / 60000) : null,
       waitingMin: ["ready", "invoiced"].includes(j.status) && j.ready_at ? Math.max(0, Math.round((+now - +new Date(j.ready_at)) / 60000)) : null })),
   };

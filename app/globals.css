@@ -885,3 +885,11 @@ details.who-menu{position:relative}details.who-menu>summary{list-style:none;curs
 .main:has(> #checkin) > .nextact{order:1}
 .main:has(> #checkin) > #checkin ~ *{order:2}
 .main:has(> #checkin) > details.history,.main:has(> #checkin) > .after-next{order:95}
+.techjob .tj-task{font-size:17px;font-weight:600;margin-top:6px}.techjob .tj-state.done{color:var(--ok,#15803d);font-weight:600}
+/* UAT retest, 3 Dec: quotation lines show work, concern, qty, price and line total; discount and stock on request. */
+.tablewrap:not(.ldall) .linetable .ld{display:none}
+#lines:has(.showld:checked) .tablewrap .linetable .ld{display:table-cell}
+.ldtoggle{display:inline-flex;align-items:center;gap:6px;margin:0 0 6px;cursor:pointer}
+/* A field scrolled into view by the keyboard stops above the sticky Save bar. */
+html{scroll-padding-bottom:140px}
+.jc-work tfoot.jc-totals td{border-top:1px solid #cfd6e0;padding:3px 6px;text-align:right;font-size:11px}.jc-work tfoot.jc-totals td .bi,.jc-work tfoot.jc-totals td span{display:inline}.jc-work tfoot.jc-totals td.num{white-space:nowrap}

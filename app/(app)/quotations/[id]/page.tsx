@@ -8,7 +8,7 @@ import { listBundles, rankForVehicle, complaintList, suggestedServices } from "@
 import { quickSpec } from "@/lib/services/quick-add";
 import { can, canAnywhere, fieldLevel } from "@/lib/access";
 import { addSuggestedAction } from "@/app/actions";
-import { createJobFromQuoteAction, addComplaintWorkAction } from "@/app/actions-quote";
+import { createJobFromQuoteAction, addComplaintWorkAction, deferConcernAction } from "@/app/actions-quote";
 import { WorkLines, QuotationPanel, SaveQuoteForm, needsSave, quoteIsCurrent } from "@/components/WorkPanel";
 import { Flash, Link, Money, PageHead, Status, custName, plate, dt } from "@/components/ui";
 import { ManualMessage } from "@/components/ManualMessage";
@@ -48,7 +48,9 @@ export default async function QuotationPage({ params, searchParams }: { params: 
   const withWork = SHOW_COMPLAINT_PICKER && open && canQuote ? await complaintsWithWork(ctx) : [];
   const quick = open && canQuote ? { items: await quickSpec(ctx, "items"), services: await quickSpec(ctx, "services") } : { items: null, services: null };
   const requests = requestsOf(e.service_asked, e.complaints);
-  const uncovered = requestsOf(null, e.complaints).filter((r) => !lines.some((l: { removed?: boolean; for_request?: string | null }) => !l.removed && (l.for_request ?? "").toLowerCase() === r.toLowerCase()));
+  const deferred: string[] = e.deferred_concerns ?? [];
+  const isDeferred = (r: string) => deferred.some((d) => d.toLowerCase() === r.toLowerCase());
+  const uncovered = requestsOf(null, e.complaints).filter((r) => !isDeferred(r)).filter((r) => !lines.some((l: { removed?: boolean; for_request?: string | null }) => !l.removed && (l.for_request ?? "").toLowerCase() === r.toLowerCase()));
   const approvedLines = lines.filter((l) => l.approval_status === "approved");
   const shown = e.status === "lost" && q.status === "superseded" ? "cancelled" : q.shown as string;
   // The same status as the header (UAT, 3 Dec: the header said Ready to send while the steps said Draft).
@@ -103,7 +105,8 @@ export default async function QuotationPage({ params, searchParams }: { params: 
 
       <div className="card nextstep">
         <div className="steps" aria-label="Quotation stages">{STEPS.map((n, i) => <span key={n} className={i < stepAt ? "done" : i === stepAt ? "on" : ""}>{i < stepAt ? "✓ " : ""}{n}</span>)}</div>
-        <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2>{hint && <div className="small muted">{hint}</div>}</div>
+        <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2>{hint && <div className="small muted">{hint}</div>}
+          {view.isLatest && open && uncovered.length > 0 && <div className="small" style={{ color: "var(--late)", marginTop: 4 }}><b>Before sending:</b> no work yet for {uncovered.map((u) => `"${u}"`).join(", ")}. <a href="#concerns">Fix it</a></div>}</div>
       </div>
       {/* The button for the next step is at the bottom of the page (UAT, 2 Dec). */}
       {action && !showSave && <div className="card nextstep nextact">
@@ -118,6 +121,10 @@ export default async function QuotationPage({ params, searchParams }: { params: 
         {/* The summary made from the complaints is not shown again above them (UAT, 2 Dec). */}
         {e.service_asked && e.service_asked !== summaryOf(e.complaints ?? "") && <p style={{ margin: "4px 0" }}><b>{e.service_asked}</b></p>}
         {e.complaints && <p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0" }}><b>Complaints:</b> {e.complaints}</p>}
+        {deferred.length > 0 && <div className="small" style={{ margin: "4px 0" }}><b>Not this visit (customer&apos;s choice):</b>{" "}
+          {deferred.map((d) => <form key={d} action={deferConcernAction} style={{ display: "inline-flex", alignItems: "center", gap: 6, marginRight: 10 }}>
+            <input type="hidden" name="enquiry_id" value={e.id} /><input type="hidden" name="$back" value={back} /><input type="hidden" name="concern" value={d} /><input type="hidden" name="on" value="0" />
+            <span className="pill amber">{d}</span>{canQuote && open && <button className="btn ghost sm">Bring back</button>}</form>)}</div>}
         <p className="small muted" style={{ margin: 0 }}>From enquiry <Link href={`/enquiries/${e.id}`}>{e.doc_no}</Link> · {dt(e.created_at)} · advisor {e.assigned_name ?? "—"}. Each line below says which request it answers.</p>
       </div>
 
@@ -125,8 +132,14 @@ export default async function QuotationPage({ params, searchParams }: { params: 
         <>
           {/* UAT, 3 Dec: a concern with no work on the quotation is shown, never turned into outside work by itself. */}
           {canQuote && open && uncovered.length > 0 && (
-            <div className="callout warn"><div><b>Customer&apos;s concern with no work yet:</b> {uncovered.join(", ")}.
-              <div className="small">Add the labour, part or outside work for it below and choose it under &quot;For request&quot;, or remove it from the enquiry.</div></div></div>
+            <div className="callout warn" id="concerns"><div style={{ flex: 1 }}><b>{uncovered.length === 1 ? "This concern has no work yet:" : `${uncovered.length} concerns have no work yet:`}</b>
+              <div className="small">Add the work below and pick the concern under &quot;For customer concern&quot;. If the customer is not doing it this visit, press Not this visit.</div>
+              {uncovered.map((u) => (
+                <form key={u} action={deferConcernAction} className="row" style={{ alignItems: "center", margin: "6px 0 0", gap: 8 }}>
+                  <input type="hidden" name="enquiry_id" value={e.id} /><input type="hidden" name="$back" value={back} /><input type="hidden" name="concern" value={u} /><input type="hidden" name="on" value="1" />
+                  <span>• {u}</span><button className="btn ghost sm shrink">Not this visit</button>
+                </form>
+              ))}</div></div>
           )}
           {canQuote && open && suggested.length > 0 && (
             <form action={addSuggestedAction} className="callout info">
@@ -149,7 +162,7 @@ export default async function QuotationPage({ params, searchParams }: { params: 
             </form>
           )}
           {!converted && <WorkLines save={showSave ? <SaveQuoteForm enquiryId={e.id} back={back} discountEdit={fieldLevel(ctx, "discount", b) === "edit"} isJob={false} q={quotations[0]} next={action} saved={saved} /> : null} quick={quick} owner={{ kind: "enquiry", id: e.id }} back={back} lines={lines} m={m} canEdit={canQuote} canSeePrices={canSeePrices}
-            discountEdit={fieldLevel(ctx, "discount", b) === "edit"} priceEdit={fieldLevel(ctx, "selling_price", b) === "edit"} open={open} requests={requests} />}
+            discountEdit={fieldLevel(ctx, "discount", b) === "edit"} priceEdit={fieldLevel(ctx, "selling_price", b) === "edit"} open={open} requests={requests} deferred={deferred} />}
           <QuotationPanel enquiryId={e.id} back={back} origin={origin} quotations={quotations} quotationLines={quotationLines} lines={lines}
             canEdit={canQuote && open} canSeePrices={canSeePrices} discountEdit={fieldLevel(ctx, "discount", b) === "edit"} open={open && !converted} isJob={false} saveBelowLines={!converted} linesShown={!converted} />
         </>

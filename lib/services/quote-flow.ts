@@ -287,6 +287,27 @@ export async function addComplaintWork(ctx: Ctx, enquiryId: string, complaintId:
   return withTx(ctx, (c) => addComplaintWorkIn(c, ctx, enquiryId, complaintId));
 }
 
+/**
+ * Puts a customer's concern off to a later visit, or brings it back (UAT retest, 3 Dec). The wording stays in the
+ * enquiry; a deferred concern gets no work on this quotation. A concern that already has live work cannot be deferred.
+ */
+export async function deferConcern(ctx: Ctx, enquiryId: string, concern: string, on: boolean) {
+  return withTx(ctx, async (c) => {
+    const e = (await c.query("SELECT id, branch_id, complaints, service_asked, deferred_concerns FROM enquiry WHERE id = $1 FOR UPDATE", [enquiryId])).rows[0];
+    if (!e) throw notFound("Enquiry");
+    assertCan(ctx, "jobs", "edit", e.branch_id);
+    const name = requestsOf(null, e.complaints).find((x) => x.toLowerCase() === concern.trim().toLowerCase());
+    if (!name) throw invalid("That concern is not on this enquiry.");
+    if (on && (await c.query("SELECT 1 FROM job_line WHERE enquiry_id = $1 AND NOT removed AND lower(for_request) = lower($2)", [enquiryId, name])).rowCount)
+      throw invalid(`"${name}" already has work on the quotation. Remove that work first, or keep the concern.`);
+    const list = (e.deferred_concerns as string[]).filter((x) => x.toLowerCase() !== name.toLowerCase());
+    if (on) list.push(name);
+    await c.query("UPDATE enquiry SET deferred_concerns = $2, updated_at = now(), updated_by = $3, version = version + 1 WHERE id = $1", [enquiryId, list, ctx.userId]);
+    await audit(c, ctx, "enquiry", enquiryId, on ? "concern_deferred" : "concern_restored", { concern: name }, e.branch_id);
+    return name;
+  });
+}
+
 /** Complaints that have standard work set up (a suggested service or parts), for the quotation screen. */
 export async function complaintsWithWork(ctx: Ctx) {
   return withTx(ctx, async (c) => (await c.query(

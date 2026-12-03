@@ -54,7 +54,12 @@ function Fuel({ level, lang }: { level: number | null; lang: PrintLang }) {
 export default async function JobCardPrint({ params }: { params: Promise<{ id: string }> }) {
   const ctx = await requireCtx();
   const { id } = await params;
-  const { job: j, lines, techs, names, setup: s } = await jobCardPrint(ctx, id);
+  const { job: j, lines, amounts, techs, names, setup: s } = await jobCardPrint(ctx, id);
+  // Totals of the approved work; work still waiting for the customer is shown on its own (UAT, 3 Dec).
+  const sum = (st: string, f: "taxable" | "vat" | "total") => lines.filter((l) => l.approval_status === st).reduce((t, l) => t.plus(amounts?.[l.id]?.[f] ?? 0), D(0));
+  const pendingTotal = sum("pending", "total");
+  const anyPart = lines.some((l) => !!l.part_no);
+  const span = anyPart ? 8 : 7;
   const L = s.lang;
   const complaints = requestsOf(j.enquiry_asked && !String(j.enquiry_no ?? "").startsWith("LEGACY-") ? j.enquiry_asked : null, j.enquiry_complaints ?? j.complaints);
   const marks: Mark[] = Array.isArray(j.damage_marks) ? j.damage_marks : [];
@@ -114,9 +119,11 @@ export default async function JobCardPrint({ params }: { params: Promise<{ id: s
         <h3 className="jc-h"><Bi k="work" lang={L} inline /></h3>
         <table className="jc-work">
           <thead><tr>
-            <th style={{ width: 28 }}><Bi k="lineNo" lang={L} /></th><th><Bi k="description" lang={L} /></th><th style={{ width: 62 }}><Bi k="type" lang={L} /></th>
-            <th style={{ width: 96 }}><Bi k="partNo" lang={L} /></th><th className="num" style={{ width: 44 }}><Bi k="qty" lang={L} /></th>
-            <th style={{ width: 120 }}><Bi k="technician" lang={L} /></th><th style={{ width: 40 }}><Bi k="done" lang={L} /></th>
+            <th style={{ width: 28 }}><Bi k="lineNo" lang={L} /></th><th><Bi k="description" lang={L} /></th><th style={{ width: 54 }}><Bi k="type" lang={L} /></th>
+            {anyPart && <th style={{ width: 80 }}><Bi k="partNo" lang={L} /></th>}<th className="num" style={{ width: 44 }}><Bi k="qty" lang={L} /></th>
+            <th style={{ width: 84 }}><Bi k="technician" lang={L} /></th>
+            {amounts && <><th className="num" style={{ width: 70 }}><Bi k="taxable" lang={L} /></th><th className="num" style={{ width: 56 }}><Bi k="vat" lang={L} /></th><th className="num" style={{ width: 76 }}><Bi k="total" lang={L} /></th></>}
+            <th style={{ width: 36 }}><Bi k="done" lang={L} /></th>
           </tr></thead>
           <tbody>
             {lines.map((l, i) => (
@@ -125,14 +132,21 @@ export default async function JobCardPrint({ params }: { params: Promise<{ id: s
                 <td><BiText en={l.description} ar={names[l.id]} lang={L} />{l.for_request && <div className="small muted"><Bi k="forRequest" lang={L} inline />: {l.for_request}</div>}
                   {l.approval_status === "pending" && <div className="small"><i>Awaiting the customer&apos;s approval</i></div>}</td>
                 <td className="small"><Bi k={l.line_type === "labour" ? "labour" : "part"} lang={L} inline /></td>
-                <td className="small mono">{l.part_no ?? ""}</td>
+                {anyPart && <td className="small mono">{l.part_no ?? ""}</td>}
                 <td className="num">{D(l.qty).toString()}</td>
                 <td className="small">{techs[l.id] ?? l.technician_name ?? ""}</td>
+                {amounts && <><td className="num">{D(amounts[l.id]?.taxable ?? 0).toFixed(2)}</td><td className="num">{D(amounts[l.id]?.vat ?? 0).toFixed(2)}</td><td className="num">{D(amounts[l.id]?.total ?? 0).toFixed(2)}</td></>}
                 <td><span className="jc-tick" /></td>
               </tr>
             ))}
-            {!lines.length && <tr><td colSpan={7} className="muted">No approved work yet.</td></tr>}
+            {!lines.length && <tr><td colSpan={10} className="muted">No approved work yet.</td></tr>}
           </tbody>
+          {amounts && lines.length > 0 && <tfoot className="jc-totals">
+            <tr><td colSpan={span}><Bi k="taxable" lang={L} inline /></td><td className="num">{sum("approved", "taxable").toFixed(2)}</td><td /></tr>
+            <tr><td colSpan={span}><Bi k="vat" lang={L} inline /></td><td className="num">{sum("approved", "vat").toFixed(2)}</td><td /></tr>
+            <tr><td colSpan={span}><b><Bi k="grandTotal" lang={L} inline /></b></td><td className="num"><b>{sum("approved", "total").toFixed(2)}</b></td><td /></tr>
+            {pendingTotal.gt(0) && <tr><td colSpan={span} className="small"><i>Awaiting the customer&apos;s approval, not included above</i></td><td className="num small">{pendingTotal.toFixed(2)}</td><td /></tr>}
+          </tfoot>}
         </table>
 
         <div className="jc-cond">

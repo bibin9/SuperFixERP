@@ -6,7 +6,7 @@ import { resetTestDb, adminQuery, id, branchId } from "./helpers";
 import { closePool } from "../lib/db";
 import { ctxFor } from "../lib/ctx-helper";
 import { AppError } from "../lib/errors";
-import { addEnquiryLine, changeStatus } from "../lib/services/jobs";
+import { addEnquiryLine, addJobLine, changeStatus } from "../lib/services/jobs";
 import { createEnquiry } from "../lib/services/enquiries";
 import { createJobCard } from "./helpers";
 import { saveQuotation, sendQuotation, recordDecisionsByStaff } from "../lib/services/quotations";
@@ -324,6 +324,48 @@ test("store queue: a technician's request for a part already approved on the job
   assert.ok(q.requests.some((r) => r.job_card_id === j.jobId && r.status === "open"));
   await issueToJobLine(anil, j.lines[1].id, "2");
   assert.ok(!(await so.storeQueue(anil)).toIssue.some((r) => r.job_line_id === j.lines[1].id));
+});
+
+test("a part request reads the same for technician, advisor and store, and follows the customer's answer on the part line", async () => {
+  const j = await jobWith([["CLT-L", "1"]], true);
+  const ramesh = await ctxFor("ramesh", "YAS");
+  await adminQuery("UPDATE job_card SET status = 'in_progress' WHERE id = $1", [j.jobId]);
+  await ws.setAssignments(await ctxFor("khalid", "YAS"), j.lines[0].id, [ramesh.userId]);
+  assert.equal(await ws.requestPart(ramesh, j.jobId, { item_id: items["BAT-70AH"], qty: "1" }), "needs_quote");
+  const stage = async () => (await ws.myPartRequests(ramesh)).find((r) => r.job_card_id === j.jobId)!.stage;
+  assert.equal(await stage(), "to_quote");
+  const anil = await ctxFor("anil", "YAS");
+  assert.equal((await so.storeQueue(anil)).requests.find((r) => r.job_card_id === j.jobId)!.stage, "to_quote");
+  // The advisor adds the part as extra work: quoted, then the customer's answer decides.
+  const line = await addJobLine(await ctxFor("priya", "YAS"), j.jobId, { line_type: "part", item_id: items["BAT-70AH"], qty: "1" });
+  assert.equal(await stage(), "quoted");
+  await adminQuery("UPDATE job_line SET approval_status = 'declined' WHERE id = $1", [line.id]);
+  assert.equal((await so.storeQueue(anil)).requests.find((r) => r.job_card_id === j.jobId)!.stage, "declined");
+  assert.ok(!(await so.storeQueue(anil)).toIssue.some((r) => r.job_line_id === line.id));
+  await adminQuery("UPDATE job_line SET approval_status = 'approved' WHERE id = $1", [line.id]);
+  assert.equal(await stage(), "approved");
+  assert.equal(ws.PR_STAGE.to_quote.tech, "Request sent · waiting for the service advisor");
+});
+
+test("Work finished ends the technician's timer once; the board then says the work is finished, not that someone is working", async () => {
+  const j = await jobWith([], true);
+  const ramesh = await ctxFor("ramesh", "YAS");
+  await adminQuery("UPDATE job_card SET checked_in_at = now() WHERE id = $1", [j.jobId]);
+  await ws.setAssignments(await ctxFor("khalid", "YAS"), j.lines[0].id, [ramesh.userId]);
+  await ws.clock(ramesh, j.lines[0].id, "clock_in", { confirmSwitch: true });
+  await ws.clock(ramesh, j.lines[0].id, "pause", { reason: (await adminQuery("SELECT code FROM lookup_value WHERE list = 'pause_reason' AND active LIMIT 1"))[0].code });
+  let mine = (await ws.myJobs(ramesh)).find((x) => x.line_id === j.lines[0].id)!;
+  assert.equal(mine.state, "paused"); assert.ok(mine.pauseReason);
+  await ws.clock(ramesh, j.lines[0].id, "resume");
+  let state = await ws.boardWorkState(ramesh, j.jobId);
+  assert.deepEqual(state?.working, [ramesh.fullName]);
+  await ws.clock(ramesh, j.lines[0].id, "clock_out");
+  await rejects(ws.clock(ramesh, j.lines[0].id, "clock_out"), "validation");
+  assert.equal((await adminQuery("SELECT count(*)::int n FROM time_event WHERE job_line_id = $1 AND kind = 'clock_out'", [j.lines[0].id]))[0].n, 1);
+  state = await ws.boardWorkState(ramesh, j.jobId);
+  assert.equal(state?.working.length, 0); assert.equal(state?.allDone, true);
+  mine = (await ws.myJobs(ramesh)).find((x) => x.line_id === j.lines[0].id)!;
+  assert.equal(mine.state, "done"); assert.equal(mine.work?.allDone, true);
 });
 
 test("workshop board: the wall-screen link works without signing in, only for its own branch, and shows no prices", async () => {

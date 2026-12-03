@@ -136,7 +136,8 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
           </div>
           <div className="callout info" style={{ margin: "8px 0", display: "block" }} id="request"><div className="small muted">Customer request</div>
             {e.service_asked && e.service_asked !== summaryOf(e.complaints ?? "") && <div><b>{e.service_asked}</b></div>}
-            {e.complaints && <div className="small" style={{ whiteSpace: "pre-wrap" }}><b>Complaints:</b> {e.complaints}</div>}</div>
+            {e.complaints && <div className="small" style={{ whiteSpace: "pre-wrap" }}><b>Complaints:</b> {e.complaints}</div>}
+            {(e.deferred_concerns ?? []).length > 0 && <div className="small"><b>Not this visit (customer&apos;s choice):</b> {(e.deferred_concerns as string[]).map((d) => <span key={d} className="pill amber" style={{ marginRight: 6 }}>{d}</span>)}</div>}</div>
           <p className="small">Source {label(e.source)} · advisor {e.assigned_name ?? "—"} · follow up {dt(e.follow_up_at) || "—"}</p>
           <div className="small">Customer <b>{e.customer_id ? custName(e) : <span className="muted">not picked yet</span>}</b> · car <b>{car ? `${plate(car)} · ${car.make} ${car.model}` : <span className="muted">not picked yet</span>}</b></div>
           <div className="small">Odometer <b>{e.odometer_in?.toLocaleString() ?? "—"} km</b> · fuel <b>{e.fuel_level ?? "—"}/8</b>{e.valuables ? <> · <b>Valuables:</b> {e.valuables}</> : null} <span className="muted">(can be filled in later, when the car arrives)</span></div>

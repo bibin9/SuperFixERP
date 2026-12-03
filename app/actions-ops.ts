@@ -1,5 +1,6 @@
 "use server";
 import { requireCtx } from "@/lib/session";
+import { canAnywhere } from "@/lib/access";
 import { obj, keyed, run } from "@/lib/action-run";
 import * as so from "@/lib/services/stock-ops";
 import * as pu from "@/lib/services/purchasing";
@@ -170,7 +171,7 @@ export async function clockAction(fd: FormData) {
   const kind = String(fd.get("kind")) as "clock_in" | "pause" | "resume" | "clock_out";
   await run(back(fd, "/my-jobs"), async () => {
     await ws.clock(ctx, String(fd.get("line_id")), kind, { reason: String(fd.get("reason") ?? ""), confirmSwitch: fd.get("confirm") === "1", device: "web" });
-  }, { clock_in: "Clocked in", resume: "Resumed", pause: "Paused", clock_out: "Clocked out" }[kind]);
+  }, { clock_in: "Clocked in", resume: "Resumed", pause: "Paused", clock_out: "Work finished and clocked out" }[kind]);
 }
 export async function correctClockAction(fd: FormData) {
   const ctx = await requireCtx();
@@ -195,7 +196,12 @@ export async function partRequestAction(fd: FormData) {
   const ctx = await requireCtx();
   await run(back(fd), async () => {
     const s = await ws.requestPart(ctx, String(fd.get("job_id")), obj(fd));
-    return `${back(fd)}${back(fd).includes("?") ? "&" : "?"}ok=${encodeURIComponent(s === "open" ? "Sent to the store" : "Part request saved. This part is not in the approved work yet, so the store will wait: add it under Job lines with + Add part so the customer can approve it")}`;
+    // UAT retest, 3 Dec: the message speaks to whoever pressed it; the technician does not add job lines.
+    const tech = !canAnywhere(ctx, "jobs", "edit");
+    const msg = s === "open" ? "Request sent · the store will issue it"
+      : tech ? "Request sent · waiting for the service advisor to quote it to the customer"
+      : "Part request saved. It is not in the approved work yet: add it under Job lines with + Add part and send it to the customer";
+    return `${back(fd)}${back(fd).includes("?") ? "&" : "?"}ok=${encodeURIComponent(msg)}`;
   });
 }
 export async function qcAction(fd: FormData) {

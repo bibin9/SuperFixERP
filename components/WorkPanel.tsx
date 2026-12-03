@@ -26,6 +26,8 @@ export function WorkLines(p: {
   reports?: { id: string; description: string; reported_name?: string }[];
   /** The customer's request and complaints, offered in the "For customer request" column. */
   requests?: string[];
+  /** Concerns the customer put off to a later visit: not offered for new work. */
+  deferred?: string[];
   /** Job card: parts not in stock here, with the other branches that have them and what is under way. */
   sourcing?: { lines: Record<string, LineSourcing>; limit: number | null; suppliers: { id: string; name_en: string }[]; seeCost: boolean; canTransfer: boolean; canOrder: boolean } | null;
   /** The Save quotation bar, shown right under the lines it saves (UAT, 2 Dec). */
@@ -34,6 +36,20 @@ export function WorkLines(p: {
   techCells?: Record<string, React.ReactNode>;
 }) {
   const isJob = p.owner.kind === "job";
+  // UAT retest, 3 Dec: each line is linked to one of the customer's concerns, picked from a list (one concern: picked for you).
+  const deferredLc = new Set((p.deferred ?? []).map((x) => x.toLowerCase()));
+  const concerns = (p.requests ?? []).filter((r) => !deferredLc.has(r.toLowerCase()));
+  const concernPick = (name: string, form: string, value: string | null | undefined, isNew: boolean) => {
+    const v = value ?? (isNew && concerns.length === 1 ? concerns[0] : "");
+    const known = !v || concerns.some((c) => c === v);
+    return (
+      <select form={form} name={name} defaultValue={v} data-add="off" aria-label="For which customer concern" style={{ minWidth: 140, maxWidth: 220 }}>
+        <option value="">{concerns.length ? "Not linked" : "No concerns recorded"}</option>
+        {concerns.map((c) => <option key={c} value={c}>{c}</option>)}
+        {!known && <option value={v}>{v} (as saved earlier)</option>}
+      </select>
+    );
+  };
   // Technicians are assigned once the approved parts are issued (UAT, 2 Dec).
   const partsWaiting = isJob && p.lines.some((l) => !l.removed && l.approval_status === "approved" && l.item_id && l.item_type !== "service" && D(l.issued_qty ?? 0).lt(l.qty));
   // Each form gets its own request key, so a double press adds the line (or bundle) only once.
@@ -50,9 +66,10 @@ export function WorkLines(p: {
       <h2>{isJob ? "Job lines" : "Work to quote"}</h2>
       {/* Lines are changed in the table itself (UAT, 2 Dec): a line the customer has not answered can be edited in
           place, and the empty row at the bottom adds work: pick the work or part first, then qty and price. */}
-      {p.requests && p.requests.length > 0 && <datalist id={`req-${p.owner.id}`}>{p.requests.map((r) => <option key={r} value={r} />)}</datalist>}
-      <div className="tablewrap"><table className="linetable">
-        <thead><tr><th>#</th><th>Work or part</th><th>For customer request</th><th className="num">Qty / hrs</th>{p.canSeePrices && <th className="num">Unit price</th>}{p.canSeePrices && <th className="num">Discount</th>}<th>Customer</th><th>Parts</th>{isJob && <th>Technician</th>}<th><span className="vh">Actions</span></th></tr></thead>
+      {/* UAT retest, 3 Dec: on a quotation, discount and stock details stay folded until asked for. */}
+      {!isJob && <label className="small ldtoggle"><input type="checkbox" className="showld" defaultChecked={p.lines.some((l) => !l.removed && D(l.discount_amount ?? 0).gt(0))} /> Show discount and stock details</label>}
+      <div className={`tablewrap${isJob ? " ldall" : ""}`}><table className="linetable">
+        <thead><tr><th>#</th><th>Work or part</th><th>For customer concern</th><th className="num">Qty / hrs</th>{p.canSeePrices && <th className="num">Unit price</th>}{p.canSeePrices && <th className="num ld">Discount</th>}{p.canSeePrices && <th className="num">Line total</th>}<th>Customer</th><th className="ld">Parts</th>{isJob && <th>Technician</th>}<th><span className="vh">Actions</span></th></tr></thead>
         <tbody>{p.lines.map((l) => {
           // Editable in place: not answered by the customer yet, nothing issued, and the page is open for changes.
           const ed = p.canEdit && p.open && l.approval_status === "pending" && !D(l.issued_qty ?? 0).gt(0);
@@ -93,12 +110,13 @@ export function WorkLines(p: {
               <div className="small muted">{service ? "service item" : l.line_type === "outside" ? "outside work" : l.line_type}{l.bundle_group ? ` · from ${bundleName(l.bundle_id)}` : ""}{l.standard_hours ? ` · std ${D(l.standard_hours).toFixed(2)} h` : ""}</div>
               {l.extra_work && <span className="pill violet">Extra work{l.approval_status === "pending" ? ": waiting for the customer" : l.approval_status === "approved" ? ": customer approved" : ""}</span>}
               {l.below_margin && <span className="pill red">Needs manager approval: price below allowed level</span>}</td>
-            <td className="small">{ed ? <input form="save-quote" name={`ln.${l.id}.for_request`} defaultValue={l.for_request ?? ""} list={`req-${p.owner.id}`} placeholder="e.g. noise from front" aria-label="For which customer request" style={{ minWidth: 120 }} /> : (l.for_request ?? <span className="muted">—</span>)}</td>
+            <td className="small">{ed ? concernPick(`ln.${l.id}.for_request`, "save-quote", l.for_request ?? "", false) : (l.for_request ?? <span className="muted">Not linked</span>)}</td>
             <td className="num">{ed ? <input form="save-quote" name={`ln.${l.id}.qty`} defaultValue={D(l.qty).toString()} inputMode="decimal" aria-label="Quantity or hours" style={{ width: 70, minWidth: 60 }} /> : D(l.qty).toString()}</td>
             {p.canSeePrices && <td className="num">{ed && (p.priceEdit || l.line_type === "outside") && "unit_price" in l ? <input form="save-quote" name={`ln.${l.id}.unit_price`} defaultValue={D(l.unit_price).toFixed(2)} inputMode="decimal" aria-label="Unit price" style={{ width: 90, minWidth: 70 }} /> : <Money v={l.unit_price} />}</td>}
-            {p.canSeePrices && <td className="num">{ed && p.discountEdit && "discount_amount" in l ? <input form="save-quote" name={`ln.${l.id}.discount_amount`} defaultValue={D(l.discount_amount).toFixed(2)} inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /> : "discount_amount" in l ? <Money v={l.discount_amount} /> : "—"}</td>}
+            {p.canSeePrices && <td className="num ld">{ed && p.discountEdit && "discount_amount" in l ? <input form="save-quote" name={`ln.${l.id}.discount_amount`} defaultValue={D(l.discount_amount).toFixed(2)} inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /> : "discount_amount" in l ? <Money v={l.discount_amount} /> : "—"}</td>}
+            {p.canSeePrices && <td className="num">{"unit_price" in l ? <Money v={D(l.qty).mul(l.unit_price ?? 0).minus(l.discount_amount ?? 0).toFixed(2)} /> : "—"}</td>}
             <td><Status s={l.approval_status} /></td>
-            <td className="small">{service ? <span className="muted">service, not from the store</span> : l.item_id && l.approval_status !== "deferred" ? (isJob ? <>
+            <td className="small ld">{service ? <span className="muted">service, not from the store</span> : l.item_id && l.approval_status !== "deferred" ? (isJob ? <>
               {l.committed_qty !== null && l.committed_qty !== undefined && <div>committed {D(l.committed_qty).toString()}{D(l.back_ordered ?? 0).gt(0) && !p.sourcing?.lines[l.id] && <span className="pill amber"> back-ordered {D(l.back_ordered).toString()}</span>}</div>}
               {p.sourcing?.lines[l.id] && <SourcePopup l={l} s={p.sourcing.lines[l.id]} all={p.sourcing} back={p.back} />}
               <div>issued {D(l.issued_qty).toString()} of {D(l.qty).toString()}</div>
@@ -110,7 +128,7 @@ export function WorkLines(p: {
           </tr>
           );
         })}
-        {!p.lines.length && !(p.canEdit && p.open) && <tr><td colSpan={10} className="muted">No work added yet.</td></tr>}
+        {!p.lines.length && !(p.canEdit && p.open) && <tr><td colSpan={11} className="muted">No work added yet.</td></tr>}
         {p.canEdit && p.open && (
           <tr className="newline" id="new-line" data-scan-scope>
             <td className="muted">+</td>
@@ -124,11 +142,12 @@ export function WorkLines(p: {
               {/* Shown only for outside work, and the scanner only when asked for (UAT, 3 Dec: less on the screen). */}
               <input form="new-line-form" name="description" placeholder="Description of the outside work" aria-label="Description" style={{ marginTop: 4 }} hidden />
               <details className="scanmore"><summary className="small">Scan a barcode</summary><ScanBox select="pick" label="Scan a part barcode" /></details></td>
-            <td><input form="new-line-form" name="for_request" list={`req-${p.owner.id}`} placeholder="Which request it answers" aria-label="For which customer request" style={{ minWidth: 120 }} /></td>
+            <td>{concernPick("for_request", "new-line-form", undefined, true)}</td>
             <td className="num"><input form="new-line-form" name="qty" placeholder="1 or std h" inputMode="decimal" aria-label="Quantity or hours" style={{ width: 70, minWidth: 60 }} /></td>
             {p.canSeePrices && <td className="num"><input form="new-line-form" name="unit_price" placeholder={p.priceEdit ? "list price" : "outside only"} inputMode="decimal" aria-label="Unit price" style={{ width: 90, minWidth: 70 }} /></td>}
-            {p.canSeePrices && <td className="num">{p.discountEdit ? <input form="new-line-form" name="discount_amount" placeholder="0.00" inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /> : null}</td>}
-            <td colSpan={isJob ? 3 : 2} className="small muted">{isJob ? "Extra work: goes to the customer for approval" : ""}</td>
+            {p.canSeePrices && <td className="num ld">{p.discountEdit ? <input form="new-line-form" name="discount_amount" placeholder="0.00" inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /> : null}</td>}
+            {p.canSeePrices && <td />}
+            <td className="small muted">{isJob ? "Extra work: goes to the customer for approval" : ""}</td><td className="ld" />{isJob && <td />}
             <td><form id="new-line-form" action={addPickedLineAction}>{hidden}{key()}</form></td>
           </tr>
         )}</tbody>
