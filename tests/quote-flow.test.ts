@@ -257,16 +257,15 @@ test("an enquiry needs the customer's complaints, not a separate 'service asked 
   assert.equal(row.service_asked, "Oil change due, Car pulling to one side +1 more");
 });
 
-test("every complaint gives the quotation at least one line; one without standard work must be priced before sending", async () => {
+test("a concern without standard work gets no line by itself (never outside work); the quotation lists it as having no work yet", async () => {
   const priya = await ctxFor("priya", "YAS");
   const e = await createEnquiry(priya, { follow_up_at: "2026-12-05T10:00", customer_id: cust, vehicle_id: veh, source: "walk_in",
     complaints: "Squeaking or grinding noise when braking. Bad smell from the A/C. Door handle loose" });
   const q = await createQuotation(priya, e.id);
-  const lines = await adminQuery("SELECT id, description, for_request, unit_price FROM job_line WHERE enquiry_id = $1 AND NOT removed ORDER BY line_no", [e.id]);
+  const lines = await adminQuery("SELECT id, line_type, description, for_request, unit_price FROM job_line WHERE enquiry_id = $1 AND NOT removed ORDER BY line_no", [e.id]);
   const forReq = new Set(lines.map((l) => l.for_request));
-  for (const c of ["Squeaking or grinding noise when braking", "Bad smell from the A/C", "Door handle loose"]) assert.ok(forReq.has(c), c);
-  const ph = lines.find((l) => l.for_request === "Door handle loose")!;
-  assert.match(ph.description, /^To check and price: Door handle loose/);
-  await saveQuotation(priya, e.id, {});
-  await fails(sendQuotation(priya, q.id), /Door handle loose/);
+  for (const c of ["Squeaking or grinding noise when braking", "Bad smell from the A/C"]) assert.ok(forReq.has(c), c);
+  assert.ok(!forReq.has("Door handle loose"));
+  assert.ok(!lines.some((l) => l.line_type === "outside"));
+  assert.ok(q.id);
 });

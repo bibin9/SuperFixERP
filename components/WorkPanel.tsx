@@ -1,5 +1,6 @@
 import { AutoAddPick } from "./AutoAddPick";
 import { SaveSwitch } from "./SaveSwitch";
+import { AnswerTally } from "./AnswerTally";
 import { ScanBox } from "@/components/ScanBox";
 import { addBundleAction, removeBundleAction, removeLineAction, saveQuotationAction, sendQuotationAction, staffDecisionAction, issueAction, returnToStoreAction, withdrawLineAction } from "@/app/actions";
 import { serialAction } from "@/app/actions-ops";
@@ -120,8 +121,9 @@ export function WorkLines(p: {
                 <optgroup label="Other"><option value="outside">Outside work (type the description)</option></optgroup>
               </select>
               <AutoAddPick form="new-line-form" /></div>
-              <input form="new-line-form" name="description" placeholder="Description (for outside work)" aria-label="Description" style={{ marginTop: 4 }} />
-              <ScanBox select="pick" label="Scan a part barcode" /></td>
+              {/* Shown only for outside work, and the scanner only when asked for (UAT, 3 Dec: less on the screen). */}
+              <input form="new-line-form" name="description" placeholder="Description of the outside work" aria-label="Description" style={{ marginTop: 4 }} hidden />
+              <details className="scanmore"><summary className="small">Scan a barcode</summary><ScanBox select="pick" label="Scan a part barcode" /></details></td>
             <td><input form="new-line-form" name="for_request" list={`req-${p.owner.id}`} placeholder="Which request it answers" aria-label="For which customer request" style={{ minWidth: 120 }} /></td>
             <td className="num"><input form="new-line-form" name="qty" placeholder="1 or std h" inputMode="decimal" aria-label="Quantity or hours" style={{ width: 70, minWidth: 60 }} /></td>
             {p.canSeePrices && <td className="num"><input form="new-line-form" name="unit_price" placeholder={p.priceEdit ? "list price" : "outside only"} inputMode="decimal" aria-label="Unit price" style={{ width: 90, minWidth: 70 }} /></td>}
@@ -142,12 +144,12 @@ export function WorkLines(p: {
         </div>
       )}
       {p.canEdit && p.open && !!p.m.bundles?.length && (
-        <details className="bundles" open={!isJob}>
+        <details className="bundles">
           <summary><h3 style={{ display: "inline" }}>{isJob ? "Add a whole service package as extra work" : "Or add a whole service in one tap"}</h3></summary>
           <div className="bundle-grid">
             {p.m.bundles.slice(0, 6).map((b) => (
               <form key={b.id} action={addBundleAction} className={`bundle${b.match ? " match" : ""}`}>{hidden}{key()}<input type="hidden" name="bundle_id" value={b.id} />{isJob && p.reports?.length === 1 && <input type="hidden" name="report_id" value={p.reports[0].id} />}
-                <div className="row bh">{b.match ? <span className="pill red">Fits this car</span> : <span className="pill">Bundle</span>}<span className="small muted">{b.labour_lines} labour · {b.part_lines} parts</span></div>
+                <div className="row bh">{b.match ? <span className="pill green">Fits this car</span> : !String(b.for_vehicles ?? "").trim() ? <span className="pill">Any car</span> : <span className="pill amber" title={`Made for: ${b.for_vehicles}`}>Fit not checked</span>}<span className="small muted">{b.labour_lines} labour · {b.part_lines} parts</span></div>
                 <b>{b.name_en}</b>
                 <div className="small muted">{b.lines.map((l: Row) => l.service_name ?? `${D(l.qty).toString()} × ${l.item_name}`).join(", ")}</div>
                 <div className="row bf">{p.canSeePrices ? <b><Money v={b.price} /></b> : <span />}<button className="btn sm">{isJob ? "Add as extra work" : "Add bundle"}</button></div>
@@ -253,11 +255,13 @@ export function QuotationPanel(p: {
               <input type="hidden" name="quotation_id" value={q.id} /><input type="hidden" name="$back" value={p.back} />
               <table><tbody>{p.quotationLines.filter((l) => l.decision === "pending").map((l) => (
                 <tr key={l.id}><td>{l.description}</td><td style={{ whiteSpace: "nowrap" }}>
-                  <label className="inline"><input type="radio" name={`d_${l.id}`} value="approved" defaultChecked /> Approve</label>{"  "}
-                  <label className="inline"><input type="radio" name={`d_${l.id}`} value="declined" /> Decline</label></td></tr>
+                  {/* Nothing chosen to start with (UAT, 3 Dec): each line needs the customer's answer. */}
+                  <label className="inline"><input type="radio" name={`d_${l.id}`} value="approved" required data-amount={String(l.line_total ?? 0)} /> Approve</label>{"  "}
+                  <label className="inline"><input type="radio" name={`d_${l.id}`} value="declined" required data-amount={String(l.line_total ?? 0)} /> Decline</label></td></tr>
               ))}</tbody></table>
               <div className="row"><div className="field"><label>How they answered</label><select name="channel"><option value="in_person">In person</option><option value="phone">Phone</option><option value="email">Email</option><option value="whatsapp_reply">WhatsApp reply</option></select></div>
                 <div className="field"><label>Note (needed for phone or WhatsApp reply)</label><input name="note" /></div><button className="btn green shrink">Record answer</button></div>
+              <AnswerTally />
               <p className="small muted">If the customer approved through the link, there is nothing to do here: the answer appears on its own. If they replied YES in WhatsApp instead, choose WhatsApp reply and paste what they wrote into the note.</p>
             </form>
             </Popup></div>
@@ -288,7 +292,7 @@ export function SaveQuoteForm(p: { enquiryId: string; back: string; discountEdit
   const note = <>{revises ? `${p.q!.doc_no} was already sent, so saving makes the next revision. ` : ""}Check every line above first. A discount above your limit, or a price below the minimum margin, goes to the branch manager before it can be sent.
     {p.isJob ? " Parts for extra work are committed when the customer approves it." : " Parts are committed when the job card is created from the approved quotation."}</>;
   return (
-    <form action={saveQuotationAction} className="savebar" id="save-quote">
+    <form action={saveQuotationAction} className="savebar sticky" id="save-quote">
       <input type="hidden" name="enquiry_id" value={p.enquiryId} /><input type="hidden" name="$back" value={p.back} />
       <div className="row" style={{ alignItems: "flex-end", flexWrap: "wrap" }}>
         {p.discountEdit && <div className="field"><label>Overall discount (AED)</label><input name="doc_discount" placeholder="0.00" inputMode="decimal" /></div>}

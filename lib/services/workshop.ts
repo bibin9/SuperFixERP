@@ -365,20 +365,21 @@ export async function deliver(ctx: Ctx, jobId: string, f: Record<string, unknown
 
 async function boardRows(c: PoolClient, branchId: string) {
   const jobs = (await c.query(
-    `SELECT j.id, j.doc_no, j.status, j.promised_at, j.delay_reason, v.make, v.model, v.registered_in, v.plate_code, v.plate_number, b.code bay_code,
+    `SELECT j.id, j.doc_no, j.status, j.promised_at, j.ready_at, j.delay_reason, v.make, v.model, v.registered_in, v.plate_code, v.plate_number, b.code bay_code,
             (SELECT string_agg(DISTINCT u.full_name, ', ') FROM job_line l LEFT JOIN job_assignment a ON a.job_line_id = l.id
                JOIN app_user u ON u.id = coalesce(a.technician_id, l.technician_id) WHERE l.job_card_id = j.id AND NOT l.removed) technicians,
             EXISTS (SELECT 1 FROM stock_commitment sc JOIN job_line l ON l.id = sc.job_line_id WHERE l.job_card_id = j.id AND sc.status = 'active' AND sc.back_ordered > 0) waiting_parts
        FROM job_card j JOIN vehicle v ON v.id = j.vehicle_id LEFT JOIN bay b ON b.id = j.bay_id
-      WHERE j.branch_id = $1 AND j.status IN ('approved','awaiting_parts','in_progress','quality_check','ready')
+      WHERE j.branch_id = $1 AND j.status IN ('approved','awaiting_parts','in_progress','quality_check','ready','invoiced') AND NOT (j.status = 'invoiced' AND j.delivered_at IS NOT NULL)
       ORDER BY j.promised_at NULLS LAST, j.doc_no`, [branchId])).rows;
   const warn = Number(await getSetting(c, "workshop.job_warning_minutes", branchId, 30));
   const refresh = Number(await getSetting(c, "workshop.board_refresh_seconds", branchId, 30));
   const now = new Date();
   return {
     refresh,
-    jobs: jobs.map((j) => ({ ...j, colour: j.status === "ready" ? "green" : jobColour(j.promised_at, warn, now),
-      minutesLeft: j.promised_at ? Math.round((+new Date(j.promised_at) - +now) / 60000) : null })),
+    jobs: jobs.map((j) => ({ ...j, colour: ["ready", "invoiced"].includes(j.status) ? "green" : jobColour(j.promised_at, warn, now),
+      minutesLeft: j.promised_at ? Math.round((+new Date(j.promised_at) - +now) / 60000) : null,
+      waitingMin: ["ready", "invoiced"].includes(j.status) && j.ready_at ? Math.max(0, Math.round((+now - +new Date(j.ready_at)) / 60000)) : null })),
   };
 }
 

@@ -17,7 +17,8 @@ export default async function Queue({ searchParams }: { searchParams: Promise<Re
       <PageHead title="Store queue" sub="Parts to hand out at this branch. Stock leaves the store only against a job line." />
       <StockTabs at="/stock/queue" />
       <Flash sp={sp} />
-      <div className="card"><h2>Requests from technicians</h2>
+      {!requests.length && !toIssue.length && <div className="card empty-state"><b>No parts waiting to be handed out.</b><p className="muted small">Technicians' part requests and approved parts on job cards appear here. When one arrives, issue it against the job line.</p></div>}
+      {requests.length > 0 && <div className="card"><h2>Requests from technicians</h2>
         <table>
           <thead><tr><th>Job</th><th>Part</th><th className="num">Qty</th><th>Asked by</th><th>Status</th><th>Note</th><th><span className="vh">Actions</span></th></tr></thead>
           <tbody>{requests.map((r) => (
@@ -27,10 +28,10 @@ export default async function Queue({ searchParams }: { searchParams: Promise<Re
               <td>{canIssue && <form action={partRequestCloseAction} className="row"><input type="hidden" name="id" value={r.id} /><input type="hidden" name="$back" value="/stock/queue" />
                 {r.status === "open" && <button name="status" value="issued" className="btn ghost sm shrink">Mark handed out</button>}
                 <button name="status" value="cancelled" className="btn ghost sm shrink">Close</button></form>}</td></tr>
-          ))}{!requests.length && <tr><td colSpan={7} className="muted">No open requests.</td></tr>}</tbody>
+          ))}</tbody>
         </table>
-      </div>
-      <div className="card"><h2>Approved parts not yet issued</h2>
+      </div>}
+      {toIssue.length > 0 && <div className="card"><h2>Approved parts not yet issued</h2>
         <table>
           <thead><tr><th>Job</th><th>Part</th><th className="num">Issued</th><th className="num">Committed</th><th>Issue</th></tr></thead>
           <tbody>{toIssue.map((r) => (
@@ -39,9 +40,9 @@ export default async function Queue({ searchParams }: { searchParams: Promise<Re
               <td className="num">{r.committed ? D(r.committed).toString() : "0"}{D(r.back_ordered ?? 0).gt(0) && <div><span className="pill amber">back-ordered {D(r.back_ordered).toString()}</span></div>}</td>
               <td>{canIssue && <form action={issueAction} className="row"><input type="hidden" name="job_id" value={r.job_id} /><input type="hidden" name="line_id" value={r.job_line_id} /><input type="hidden" name="request_key" value={crypto.randomUUID()} /><input type="hidden" name="$back" value="/stock/queue" />
                 <input name="qty" defaultValue={D(r.qty).minus(r.issued_qty).toString()} style={{ width: 80, minWidth: 60 }} /><button className="btn sm shrink">Issue</button></form>}</td></tr>
-          ))}{!toIssue.length && <tr><td colSpan={5} className="muted">Nothing waiting.</td></tr>}</tbody>
+          ))}</tbody>
         </table>
-      </div>
+      </div>}
     </>
   );
 }

@@ -6,13 +6,17 @@ import { can } from "@/lib/access";
 import { Flash, Link, PageHead, Status, custName, Plate, dt } from "@/components/ui";
 import { ListToolbar } from "@/components/ListToolbar";
 
-const STATUSES = ["", "approved", "awaiting_parts", "in_progress", "quality_check", "ready", "invoiced", "closed", "late"];
+const STATUSES = ["active", "all", "approved", "awaiting_parts", "in_progress", "quality_check", "ready", "invoiced", "closed", "late"];
 const initials = (n?: string | null) => (n ?? "").split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 
 export default async function Jobs({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
   const sp = await searchParams;
-  const [rows, counts] = await Promise.all([listJobs(ctx, sp.status ?? "", sp.q ?? "", offsetOf(sp)), jobCounts(ctx)]);
+  // The work queue opens on the jobs still in the workshop (UAT, 3 Dec); closed jobs stay one tap away under All.
+  const chip = sp.status ?? (sp.q ? "all" : "active");
+  const status = chip === "all" ? "" : chip;
+  const [rows, counts] = await Promise.all([listJobs(ctx, status, sp.q ?? "", offsetOf(sp)), jobCounts(ctx)]);
+  const multi = ctx.allBranches || ctx.branchIds.length > 1;
   const tech = !can(ctx, "jobs", "view");
   const cards = sp.view === "cards";
   return (
@@ -22,8 +26,8 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<Rec
         {can(ctx, "customers", "create") && <Link className="btn" href="/enquiries/new">New enquiry</Link>}
       </PageHead>
       <Flash sp={sp} />
-      <ListToolbar base="/jobs" sp={sp} placeholder="Search job no., customer, mobile, plate or car" shown={rows.length} total={counts[sp.status ?? ""] ?? 0}
-        chips={STATUSES.map((s) => [s, s === "late" ? "Late" : s ? STATUS_LABEL[s] : "All", counts[s] ?? 0])} />
+      <ListToolbar base="/jobs" sp={sp} current={chip} placeholder="Search job no., customer, mobile, plate or car" shown={rows.length} total={counts[status] ?? 0}
+        chips={STATUSES.map((s) => [s, s === "late" ? "Late" : s === "active" ? "In the workshop" : s === "all" ? "All" : STATUS_LABEL[s], counts[s === "all" ? "" : s] ?? 0])} />
       {cards ? (
         <div className="cardgrid">
           {rows.map((j) => (
@@ -41,9 +45,9 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<Rec
       ) : (
         <div className="card">
           <table>
-            <thead><tr><th>Job</th><th>Branch</th><th>Vehicle</th><th>Customer</th><th>Technicians</th><th className="num">Std / actual</th><th className="num">Value</th><th>Status</th><th>Promised</th></tr></thead>
+            <thead><tr><th>Job</th>{multi && <th>Branch</th>}<th>Vehicle</th><th>Customer</th><th>Technicians</th><th className="num">Std / actual</th><th className="num">Value</th><th>Status</th><th>Promised</th></tr></thead>
             <tbody>{rows.map((j) => (
-              <tr key={j.id}><td><Link href={`/jobs/${j.id}`}>{j.doc_no}</Link></td><td>{j.branch_code}</td><td><Plate v={j} /> {j.make} {j.model}</td><td>{custName(j)}</td>
+              <tr key={j.id}><td><Link href={`/jobs/${j.id}`}>{j.doc_no}</Link></td>{multi && <td>{j.branch_code}</td>}<td><Plate v={j} /> {j.make} {j.model}</td><td>{custName(j)}</td>
                 <td className="small">{j.techs ?? <span className="muted">Not assigned</span>}</td>
                 <td className="num small"><Hours std={j.std_h} act={j.actual_h} /></td>
                 <td className="num">{j.value == null ? "" : Number(j.value).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>

@@ -1,5 +1,6 @@
+import { redirect } from "next/navigation";
 import { requireCtx } from "@/lib/session";
-import { dashboard, myDay } from "@/lib/services/home";
+import { dashboard, myDay, procurementCounts } from "@/lib/services/home";
 import { Icon } from "@/components/Icon";
 import { custName } from "@/components/ui";
 import { whatsappAction } from "@/app/actions";
@@ -21,6 +22,12 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
     enquiry: any("customers"), quotation: any("customers") || any("jobs"), jobs: any("jobs") || any("workshop"),
     quick: any("invoices", "create") && any("jobs", "create"),
   };
+  // UAT, 3 Dec: a technician opens straight on My jobs.
+  if (tiles.myJobs && !sp.scope && !sp.view) redirect("/my-jobs");
+  // UAT, 3 Dec: Procurement Home shows the store and buying work, each tile with its count.
+  const storeRole = ["procurement", "purchasing", "stock_keeper"];
+  const store = (storeRole.includes(roleAt(ctx, ctx.currentBranchId)?.roleCode ?? "") || storeRole.includes(roleAt(ctx, null)?.roleCode ?? "")) && (any("stock") || any("purchasing"));
+  if (store && !sp.scope && !sp.view) return <ProcurementHome name={ctx.fullName.split(" ")[0]} n={await procurementCounts(ctx)} stock={any("stock")} buy={any("purchasing")} />;
   if (Object.values(tiles).some(Boolean) && !sp.scope && !sp.view) return <BranchHome name={ctx.fullName.split(" ")[0]} t={tiles} />;
   const scope = ctx.allBranches && sp.scope !== "current" ? "all" : "current";
   const [d, m] = await Promise.all([dashboard(ctx, scope), myDay(ctx, scope)]);
@@ -138,6 +145,23 @@ function BranchHome({ name, t }: { name: string; t: { myJobs: boolean; enquiry: 
         {t.quotation && <Link href="/quotations" className="card qa"><span className="qi blue"><Icon name="doc" /></span><b>Quotation</b><span>Prepare, send and record the answer</span></Link>}
         {t.jobs && <Link href="/jobs" className="card qa"><span className="qi green"><Icon name="job" /></span><b>Job cards</b><span>Cars in the workshop</span></Link>}
         {t.quick && <Link href="/billing/quick" className="card qa"><span className="qi violet"><Icon name="cash" /></span><b>Quick job</b><span>Small job billed on the spot</span></Link>}
+      </div>
+    </>
+  );
+}
+
+function ProcurementHome({ name, n, stock, buy }: { name: string; n: { parts: number; orders: number; receive: number; low: number }; stock: boolean; buy: boolean }) {
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hour12: false, timeZone: "Asia/Dubai" }).format(new Date()));
+  const hello = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const Cnt = ({ v }: { v: number }) => <i className={`np-n ${v ? "red" : ""}`} style={{ marginLeft: 8, fontStyle: "normal" }}>{v}</i>;
+  return (
+    <>
+      <PageHead title={`${hello}, ${name}`} sub="Parts for the workshop, purchase orders and stock at your branch." />
+      <div className="quick home-tiles">
+        {stock && <Link href="/stock/queue" className="card qa"><span className="qi red"><Icon name="job" /></span><b>Parts needed <Cnt v={n.parts} /></b><span>Requests from technicians and approved parts to issue</span></Link>}
+        {buy && <Link href="/purchasing" className="card qa"><span className="qi blue"><Icon name="doc" /></span><b>Purchase orders <Cnt v={n.orders} /></b><span>Open orders: draft, waiting for approval or sent</span></Link>}
+        {buy && <Link href="/purchasing?status=approved" className="card qa"><span className="qi green"><Icon name="car" /></span><b>Receive goods <Cnt v={n.receive} /></b><span>Orders waiting for delivery: record what arrived</span></Link>}
+        {stock && <Link href="/stock/reorder" className="card qa"><span className="qi violet"><Icon name="alert" /></span><b>Low stock <Cnt v={n.low} /></b><span>Parts at or below the reorder level: replenish them</span></Link>}
       </div>
     </>
   );

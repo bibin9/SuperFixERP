@@ -476,7 +476,7 @@ export async function clearPinAction(fd: FormData) {
 
 export async function setPinAction(fd: FormData) {
   const ctx = await requireCtx();
-  await run("/my-jobs", () => tablets.setPin(ctx, String(fd.get("pin") ?? ""), String(fd.get("pin2") ?? "")), "PIN saved. Use it on the bay tablet.");
+  await run("/me/pin", () => tablets.setPin(ctx, String(fd.get("pin") ?? ""), String(fd.get("pin2") ?? "")), "PIN saved. Use it on the bay tablet.");
 }
 
 export async function pinLoginAction(fd: FormData) {

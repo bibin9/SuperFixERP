@@ -1,9 +1,11 @@
 import { requireCtx } from "@/lib/session";
 import { myJobs, minutesText, myExtraReports, EXTRA_STAGE } from "@/lib/services/workshop";
 import { masters } from "@/lib/services/masters";
-import { clockAction } from "@/app/actions-ops";
+import { clockAction, partRequestAction } from "@/app/actions-ops";
+import { Popup } from "@/components/Popup";
 import { Flash, PageHead, Link, Plate, label } from "@/components/ui";
-import { setPinAction, tabletLockAction } from "@/app/actions";
+import { tabletLockAction } from "@/app/actions";
+import { canAnywhere } from "@/lib/access";
 import { IdleLock } from "@/components/IdleLock";
 import { ExtraWorkButton } from "@/components/ExtraWorkButton";
 import { AutoRefresh } from "@/components/AutoRefresh";
@@ -15,20 +17,27 @@ export default async function MyJobs({ searchParams }: { searchParams: Promise<R
   const [jobs, extra] = await Promise.all([myJobs(ctx), myExtraReports(ctx)]);
   const m = await masters(ctx);
   const reasons = m.lookups.filter((l) => l.list === "pause_reason");
+  const canJob = canAnywhere(ctx, "jobs", "view");
   const askSwitch = sp.switch && sp.err && /Switch to this job/.test(sp.err) ? sp.switch : null;
   return (
     <>
-      <PageHead title="My jobs" sub={`${jobs.length} line${jobs.length === 1 ? "" : "s"} assigned to you`}>
+      <PageHead title="My jobs" sub={`Only your work: ${jobs.length} job line${jobs.length === 1 ? "" : "s"} assigned to you`}>
         {ctx.pinOnly && <IdleLock minutes={2} action={tabletLockAction} />}
         <AutoRefresh seconds={30} />
       </PageHead>
       <Flash sp={askSwitch ? { ok: sp.ok } : sp} />
-      {!jobs.length && <p className="muted">No work is assigned to you right now.</p>}
+      {!jobs.length && (
+        <div className="card empty-state">
+          <b>No work is assigned to you right now.</b>
+          <p className="muted small">The foreman assigns jobs from the job card. New work appears here by itself, so you can keep this screen open.</p>
+          {canAnywhere(ctx, "workshop", "view") && <Link className="btn ghost" href="/workshop">View workshop board</Link>}
+        </div>
+      )}
       {/* New work first: assigned to me and not started yet. The page re-reads every 30 seconds, so new work appears by itself. */}
       {[...jobs].sort((a, b) => Number(b.state === "not_started") - Number(a.state === "not_started")).map((j) => (
         <div key={j.line_id} className={`techjob${j.state === "not_started" ? " new" : ""}`}>
           <div className="row"><Plate v={j} />{j.state === "not_started" && <span className="pill blue">New</span>}<span className={`pill ${j.colour}`}>{minutesText(j.minutes)}{j.standard_hours ? ` / ${Number(j.standard_hours)} h` : ""}</span></div>
-          <div className="small">{j.make} {j.model} · <Link href={`/jobs/${j.job_id}`}>{j.doc_no}</Link>{j.bay_code ? ` · bay ${j.bay_code}` : ""}</div>
+          <div className="small">{j.make} {j.model} · {canJob ? <Link href={`/jobs/${j.job_id}`}>{j.doc_no}</Link> : <b>{j.doc_no}</b>}{j.bay_code ? ` · bay ${j.bay_code}` : ""}</div>
           <div style={{ marginTop: 4 }}>{j.description}{j.extra_work && <> <span className="pill violet">Extra work, customer approved</span></>}</div>
           {(j.complaints || j.enquiry_asked) && <div className="small" style={{ whiteSpace: "pre-wrap" }}>{j.enquiry_asked && <><b>Customer asked for:</b> {j.enquiry_asked}. </>}{j.complaints && <><b>Complaints:</b> {j.complaints}</>}</div>}
           <div className="small muted">{j.state === "working" ? "Working" : j.state === "paused" ? `Paused: ${label(j.pauseReason)}` : j.state === "done" ? "Clocked out" : "Not started yet: tap Clock in when you begin"}</div>
@@ -43,7 +52,18 @@ export default async function MyJobs({ searchParams }: { searchParams: Promise<R
             <button className="btn amber big">Pause</button></form>}
           {(j.state === "working" || j.state === "paused") && <form action={clockAction}><input type="hidden" name="line_id" value={j.line_id} /><input type="hidden" name="kind" value="clock_out" /><button className="btn ghost big">Clock out (work finished)</button></form>}
           <ExtraWorkButton id={`extra-${j.line_id}`} jobId={j.job_id} lineId={j.line_id} back="/my-jobs" className="btn ghost big" />
-          <Link className="btn ghost big" href={`/jobs/${j.job_id}#parts`} style={{ textAlign: "center", lineHeight: "54px", padding: 0 }}>Need part</Link>
+          {/* UAT, 3 Dec: the part request opens here; the job card page is not the technician's screen. */}
+          <Popup id={`part-${j.line_id}`} title="Ask the store for a part" label="Need part" className="btn ghost big">
+            <form action={partRequestAction}>
+              <input type="hidden" name="job_id" value={j.job_id} /><input type="hidden" name="$back" value="/my-jobs" />
+              <p className="small muted">For {j.doc_no}. The store gives out a part the customer already approved; a new part goes to the advisor to quote first.</p>
+              <div className="field"><label>Part</label><select name="item_id" defaultValue="" data-add="off"><option value="">Part not in the list (describe it)</option>{m.items.map((i) => <option key={i.id} value={i.id} data-codes={i.codes}>{i.part_no} · {i.description}</option>)}</select></div>
+              <div className="row"><div className="field"><label>Quantity</label><input name="qty" defaultValue="1" inputMode="decimal" /></div>
+                <div className="field"><label>Part needed (if not in the list)</label><input name="description" placeholder="For example: rear wiper blade, 16 inch" /></div></div>
+              <div className="field"><label>Note</label><input name="note" /></div>
+              <button className="btn green big">Send the request</button>
+            </form>
+          </Popup>
         </div>
       ))}
       {extra.length > 0 && (
@@ -52,21 +72,10 @@ export default async function MyJobs({ searchParams }: { searchParams: Promise<R
           <p className="small muted">When the customer approves it, it is added to your jobs above by itself. Carry on with the approved work meanwhile.</p>
           {extra.map((x) => { const [t, tone] = EXTRA_STAGE[x.stage] ?? [x.stage, ""]; return (
             <div key={x.id} className="small" style={{ padding: "6px 0", borderBottom: "1px solid var(--line, #eee)" }}>
-              <b>{x.description}</b> · <Link href={`/jobs/${x.job_id}`}>{x.doc_no}</Link> <span className={`pill ${tone}`}>{t}</span>
+              <b>{x.description}</b> · {canJob ? <Link href={`/jobs/${x.job_id}`}>{x.doc_no}</Link> : <b>{x.doc_no}</b>} <span className={`pill ${tone}`}>{t}</span>
               {x.stage === "not_needed" && x.handled_note && <div className="muted">{x.handled_note}</div>}
             </div>); })}
         </div>
-      )}
-      {!ctx.pinOnly && (
-        <details className="card" style={{ marginTop: 16 }}>
-          <summary><b>Set my tablet PIN</b> <span className="muted small">for the shared bay tablet</span></summary>
-          <form action={setPinAction} className="row" style={{ alignItems: "flex-end", marginTop: 10 }}>
-            <div className="field" style={{ margin: 0 }}><label htmlFor="pin">New PIN (4 digits)</label><input id="pin" name="pin" type="password" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} required autoComplete="new-password" /></div>
-            <div className="field" style={{ margin: 0 }}><label htmlFor="pin2">Type it again</label><input id="pin2" name="pin2" type="password" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} required autoComplete="new-password" /></div>
-            <button className="btn shrink">Save PIN</button>
-          </form>
-          <p className="small muted">Do not use an easy PIN like 1234 or 0000, and do not tell anyone. Five wrong tries lock the account for 15 minutes.</p>
-        </details>
       )}
     </>
   );

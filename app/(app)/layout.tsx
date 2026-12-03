@@ -183,6 +183,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               <a href="/help">User guide</a>
               <a href="/help#flows">Process flows</a>
               {!ctx.pinOnly && <a href="/me">My HR</a>}
+              {!ctx.pinOnly && <a href="/me/pin">Tablet PIN</a>}
               <form action={logoutAction}><button type="submit">Sign out</button></form>
             </div>
           </details>

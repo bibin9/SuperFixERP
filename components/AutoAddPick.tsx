@@ -15,6 +15,8 @@ export function AutoAddPick({ form, select = "pick" }: { form: string; select?: 
     const on = () => {
       const v = sel.value;
       setOutside(v === "outside");
+      const desc = document.querySelector<HTMLInputElement>(`input[name="description"][form="${form}"]`);
+      if (desc) { desc.hidden = v !== "outside"; desc.required = v === "outside"; }
       if (v.startsWith("svc:") || v.startsWith("item:")) f.requestSubmit();
       if (v === "outside") document.querySelector<HTMLInputElement>(`input[name="description"][form="${form}"]`)?.focus();
     };

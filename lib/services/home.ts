@@ -188,3 +188,21 @@ async function branchAlerts(ctx: Ctx): Promise<Alert[]> {
     return out;
   });
 }
+
+/** Procurement Home counts at the current branch (UAT, 3 Dec): parts needed, open orders, goods to receive, low stock. */
+export async function procurementCounts(ctx: Ctx) {
+  const b = ctx.currentBranchId;
+  if (!b) return { parts: 0, orders: 0, receive: 0, low: 0 };
+  return withTx(ctx, async (c) => {
+    const r = (await c.query(
+      `SELECT (SELECT count(*) FROM part_request WHERE branch_id = $1 AND status IN ('open','needs_quote'))
+            + (SELECT count(*) FROM job_line l JOIN job_card j ON j.id = l.job_card_id JOIN item i ON i.id = l.item_id
+                WHERE l.branch_id = $1 AND NOT l.removed AND l.approval_status = 'approved' AND l.issued_qty < l.qty AND i.item_type <> 'service'
+                  AND j.status IN ('approved','awaiting_parts','in_progress','quality_check')) parts,
+              (SELECT count(*) FROM purchase_order WHERE branch_id = $1 AND status IN ('draft','pending_approval','approved','partly_received')) orders,
+              (SELECT count(*) FROM purchase_order WHERE branch_id = $1 AND status IN ('approved','partly_received')) receive,
+              (SELECT count(*) FROM item_branch ib LEFT JOIN stock_balance sb ON sb.item_id = ib.item_id AND sb.branch_id = ib.branch_id
+                WHERE ib.branch_id = $1 AND ib.reorder_level > 0 AND coalesce(sb.on_hand - sb.committed - sb.reserved, 0) <= ib.reorder_level) low`, [b])).rows[0];
+    return { parts: Number(r.parts), orders: Number(r.orders), receive: Number(r.receive), low: Number(r.low) };
+  });
+}

@@ -19,7 +19,7 @@ import { lostEnquiryAction } from "@/app/actions";
 import { quoteStep } from "@/lib/next-step";
 import { D } from "@/lib/money";
 
-const STEPS = ["Draft", "Sent", "Customer answered", "Job card created"];
+const STEPS = ["Draft", "Ready to send", "Sent", "Customer answered", "Job card created"];
 
 /**
  * One quotation (UAT walkthrough, 2 Dec): the customer's request beside the proposed work, the lines edited in
@@ -48,9 +48,11 @@ export default async function QuotationPage({ params, searchParams }: { params: 
   const withWork = SHOW_COMPLAINT_PICKER && open && canQuote ? await complaintsWithWork(ctx) : [];
   const quick = open && canQuote ? { items: await quickSpec(ctx, "items"), services: await quickSpec(ctx, "services") } : { items: null, services: null };
   const requests = requestsOf(e.service_asked, e.complaints);
+  const uncovered = requestsOf(null, e.complaints).filter((r) => !lines.some((l: { removed?: boolean; for_request?: string | null }) => !l.removed && (l.for_request ?? "").toLowerCase() === r.toLowerCase()));
   const approvedLines = lines.filter((l) => l.approval_status === "approved");
   const shown = e.status === "lost" && q.status === "superseded" ? "cancelled" : q.shown as string;
-  const stepAt = shown === "job_card_created" ? 3 : ["approved", "partly_approved", "declined"].includes(shown) ? 2 : shown === "sent" ? 1 : 0;
+  // The same status as the header (UAT, 3 Dec: the header said Ready to send while the steps said Draft).
+  const stepAt = shown === "job_card_created" ? 4 : ["approved", "partly_approved", "declined"].includes(shown) ? 3 : shown === "sent" ? 2 : ["ready_to_send", "pending_internal_approval"].includes(shown) ? 1 : 0;
 
   // Next step for this quotation: build it, send it, wait for the answer, create the job card.
   let title = "", hint = "", action: React.ReactNode = null;
@@ -88,11 +90,13 @@ export default async function QuotationPage({ params, searchParams }: { params: 
         <Status s={shown} />
         <Link className="btn ghost sm" href={`/enquiries/${e.id}`}>Enquiry {e.doc_no}</Link>
         {view.job && <Link className="btn ghost sm" href={`/jobs/${view.job.id}`}>Job card {view.job.doc_no}</Link>}
+        <details className="moreacts"><summary className="btn ghost sm">More actions</summary><div className="moremenu">
         {canSeePrices && view.lines.length > 0 && <Link className="btn ghost sm" href={`/print/quotation/${q.id}`}>Print</Link>}
         {open && !converted && can(ctx, "customers", "edit", b) && <CancelDoc id="cancel-quotation" label="Cancel quotation" title={`Cancel quotation ${q.doc_no}`} action={lostEnquiryAction}
           fields={{ id: e.id, $back: back, $done: "Quotation cancelled" }} reasons={m0.lookups.filter((l: { list: string }) => l.list === "lost_reason")} button="Cancel the quotation"
           confirm="Cancel this quotation? The enquiry is closed with it."
           note={q.sent_at ? `The quotation is withdrawn and enquiry ${e.doc_no} is closed as cancelled. Both stay on record.` : `Nothing was sent to the customer yet, so this simply discards it, with enquiry ${e.doc_no}. Both stay on record as cancelled.`} />}
+        </div></details>
       </PageHead>
       <Flash sp={sp} />
       <ManualMessage ctx={ctx} id={sp.msg} back={`${back}?msg=${sp.msg ?? ""}`} />
@@ -119,6 +123,11 @@ export default async function QuotationPage({ params, searchParams }: { params: 
 
       {view.isLatest ? (
         <>
+          {/* UAT, 3 Dec: a concern with no work on the quotation is shown, never turned into outside work by itself. */}
+          {canQuote && open && uncovered.length > 0 && (
+            <div className="callout warn"><div><b>Customer&apos;s concern with no work yet:</b> {uncovered.join(", ")}.
+              <div className="small">Add the labour, part or outside work for it below and choose it under &quot;For request&quot;, or remove it from the enquiry.</div></div></div>
+          )}
           {canQuote && open && suggested.length > 0 && (
             <form action={addSuggestedAction} className="callout info">
               <input type="hidden" name="enquiry_id" value={e.id} /><input type="hidden" name="$back" value={back} />
