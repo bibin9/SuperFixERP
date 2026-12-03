@@ -164,7 +164,7 @@ export async function getQuotationView(ctx: Ctx, qid: string) {
  */
 export async function updateLinesFromForm(ctx: Ctx, f: Record<string, unknown>) {
   let belowMargin = false;
-  for (const [id, lf] of linesFromForm(f, ["qty", "unit_price", "discount_amount", "for_request", "description"])) {
+  for (const [id, lf] of linesFromForm(f, ["qty", "unit_price", "discount_amount", "for_request", "description", "pick"])) {
     try { belowMargin = (await updateLine(ctx, id, lf)).belowMargin || belowMargin; }
     catch (e) { onLine((await withTx(ctx, async (c) => (await c.query("SELECT line_no FROM job_line WHERE id = $1", [id])).rows[0]))?.line_no, e); }
   }
@@ -178,27 +178,56 @@ export async function updateLine(ctx: Ctx, lineId: string, f: Record<string, unk
     const owner = await lockLineOwner(c, ctx, line);
     if (line.approval_status !== "pending") throw invalid("The customer has answered this line already. Add the change as a new line.");
     if (D(line.issued_qty).gt(0)) throw invalid("Parts were issued on this line. Return them to the store first.");
-    const qty = str(f.qty) ? parseDec(f.qty, "Quantity", { min: "0.001", dp: 3 }) : D(line.qty);
-    let unitPrice = D(line.unit_price);
-    if (str(f.unit_price) && !D(str(f.unit_price)).eq(unitPrice)) {
-      if (fieldLevel(ctx, "selling_price", owner.branchId) !== "edit" && line.line_type !== "outside") throw forbidden("You cannot change the selling price.");
+    // UAT, 3 Dec: any line not answered yet, the ones brought from the enquiry too, can be switched to another
+    // work or part. The new one's name, price, standard hours and VAT come from its master, as when it is added.
+    const cur = line.service_id ? `svc:${line.service_id}` : line.item_id ? `item:${line.item_id}` : "outside";
+    const pick = str(f.pick);
+    let swap: { type: string; serviceId: string | null; itemId: string | null; name: string; price: string; hours: string | null; vat: string } | null = null;
+    if (pick && pick !== cur) {
+      if ((await c.query("SELECT 1 FROM stock_commitment WHERE job_line_id = $1 AND status = 'active'", [lineId])).rowCount) throw invalid("Stock is held for this line. Remove the line and add the new one instead.");
+      if (pick.startsWith("svc:")) {
+        const s = (await c.query("SELECT * FROM service WHERE id = $1 AND active", [pick.slice(4)])).rows[0];
+        if (!s) throw invalid("Service not found.");
+        swap = { type: "labour", serviceId: s.id, itemId: null, name: s.name_en, price: s.labour_rate, hours: s.standard_hours, vat: s.vat_code };
+      } else if (pick.startsWith("item:")) {
+        const i = (await c.query("SELECT * FROM item WHERE id = $1 AND active", [pick.slice(5)])).rows[0];
+        if (!i) throw invalid("Part not found.");
+        swap = { type: line.line_type === "consumable" ? "consumable" : "part", serviceId: null, itemId: i.id, name: `${i.part_no} ${i.description}`, price: i.list_price, hours: null, vat: i.vat_code };
+      } else if (pick === "outside") {
+        swap = { type: "outside", serviceId: null, itemId: null, name: line.description, price: D(line.unit_price).toFixed(2), hours: null, vat: line.vat_code };
+      } else throw invalid("Choose the work or part.");
+      if (swap.price === null || swap.price === undefined) swap.price = D(line.unit_price).toFixed(2);
+    }
+    const lineType: string = swap?.type ?? line.line_type;
+    // The quantity typed wins; a service picked in place of the old line brings its standard hours otherwise.
+    const qtyTyped = str(f.qty) && !D(str(f.qty)).eq(line.qty);
+    const qty = qtyTyped ? parseDec(f.qty, "Quantity", { min: "0.001", dp: 3 }) : swap?.hours ? D(swap.hours) : D(line.qty);
+    let unitPrice = swap ? D(swap.price) : D(line.unit_price);
+    if (str(f.unit_price) && !D(str(f.unit_price)).eq(line.unit_price) && !D(str(f.unit_price)).eq(unitPrice)) {
+      if (fieldLevel(ctx, "selling_price", owner.branchId) !== "edit" && lineType !== "outside") throw forbidden("You cannot change the selling price.");
       unitPrice = parseDec(f.unit_price, "Unit price", { min: 0, dp: 2 });
     }
     const discount = "discount_amount" in f && str(f.discount_amount) !== "" ? parseDec(f.discount_amount, "Discount", { min: 0, dp: 2 }) : D(line.discount_amount);
     if (!discount.eq(line.discount_amount) && fieldLevel(ctx, "discount", owner.branchId) !== "edit") throw forbidden("You cannot give a discount.");
     if (discount.gt(r2(qty.mul(unitPrice)))) throw invalid("Discount cannot be more than the line amount.");
-    const description = line.line_type === "outside" && str(f.description) ? str(f.description).slice(0, 300) : line.description;
+    // UAT, 3 Dec: the description of every line can be changed, not only outside work. A line switched to another
+    // work or part takes the new one's name unless a new description was typed as well.
+    const typed = str(f.description) && str(f.description) !== line.description ? str(f.description).slice(0, 300) : null;
+    const description = typed ?? (swap ? swap.name : line.description);
     const forRequest = "for_request" in f ? optStr(f.for_request)?.slice(0, 200) ?? null : line.for_request;
-    const below = await isBelowMargin(c, owner.branchId, line.item_id, qty.toString(), unitPrice.toFixed(2), discount.toFixed(2));
-    const priced = !qty.eq(line.qty) || !unitPrice.eq(line.unit_price) || !discount.eq(line.discount_amount) || description !== line.description;
+    const itemId = swap ? swap.itemId : line.item_id;
+    const below = await isBelowMargin(c, owner.branchId, itemId, qty.toString(), unitPrice.toFixed(2), discount.toFixed(2));
+    const priced = !qty.eq(line.qty) || !unitPrice.eq(line.unit_price) || !discount.eq(line.discount_amount) || description !== line.description || !!swap;
     // Nothing changed (the lines are sent with every Save quotation): leave the line as it is.
     if (!priced && forRequest === line.for_request) return { cancelled: [] as string[], belowMargin: !!line.below_margin };
     await c.query(
       `UPDATE job_line SET qty = $2, unit_price = $3, discount_amount = $4, description = $5, for_request = $6, below_margin = $7, version = version + 1 WHERE id = $1`,
       [lineId, qty.toFixed(3), unitPrice.toFixed(2), discount.toFixed(2), description, forRequest, below]);
+    if (swap) await c.query("UPDATE job_line SET line_type = $2, service_id = $3, item_id = $4, standard_hours = $5, vat_code = $6 WHERE id = $1",
+      [lineId, swap.type, swap.serviceId, swap.itemId, swap.hours, swap.vat]);
     // A priced change makes an open quotation that lists this line out of date: it is withdrawn so a new one is saved.
     const cancelled = priced ? await withdrawQuotesListing(c, lineId) : [];
-    await audit(c, ctx, "job_line", lineId, "update", { qty: qty.toFixed(3), unit_price: unitPrice.toFixed(2), discount: discount.toFixed(2), for_request: forRequest, quotations_cancelled: cancelled }, owner.branchId);
+    await audit(c, ctx, "job_line", lineId, "update", { qty: qty.toFixed(3), unit_price: unitPrice.toFixed(2), discount: discount.toFixed(2), for_request: forRequest, description, ...(swap ? { switched_to: pick } : {}), quotations_cancelled: cancelled }, owner.branchId);
     return { cancelled, belowMargin: below };
   });
 }

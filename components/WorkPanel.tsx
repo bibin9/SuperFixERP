@@ -56,7 +56,7 @@ export function WorkLines(p: {
   const deferredLc = new Set((p.deferred ?? []).map((x) => x.toLowerCase()));
   const concerns = (p.requests ?? []).filter((r) => !deferredLc.has(r.toLowerCase()));
   const concernPick = (name: string, form: string, value: string | null | undefined, isNew: boolean) => {
-    const v = value ?? (isNew && concerns.length === 1 ? concerns[0] : "");
+    const v = value ?? ""; // UAT, 3 Dec: a new line is not linked for you; the concern is optional.
     const known = !v || concerns.some((c) => c === v);
     return (
       <select form={form} name={name} defaultValue={v} data-add="off" aria-label="For which customer concern" style={{ minWidth: 140, maxWidth: 220 }}>
@@ -66,6 +66,14 @@ export function WorkLines(p: {
       </select>
     );
   };
+  // The work-or-part choices, for the new line and for switching a line not answered yet. A line whose service or
+  // part is no longer active keeps it as its own choice.
+  const pickOptions = (keep?: string) => (<>
+    <optgroup label="Labour and services">{p.m.services.map((s) => <option key={s.id} value={`svc:${s.id}`}>{s.name_en} · {D(s.standard_hours).toString()} h{p.canSeePrices && s.labour_rate ? ` · AED ${s.labour_rate}` : ""}</option>)}</optgroup>
+    <optgroup label="Parts and service items">{p.m.items.map((i) => <option key={i.id} value={`item:${i.id}`} data-codes={i.codes}>{i.part_no} · {i.description}{i.item_type === "service" ? " (service)" : ""}{p.canSeePrices ? ` · AED ${i.list_price}` : ""}{stockText(i)}</option>)}</optgroup>
+    <optgroup label="Other"><option value="outside">Outside work (type the description)</option></optgroup>
+    {keep && keep !== "outside" && !p.m.services.some((s) => `svc:${s.id}` === keep) && !p.m.items.some((i) => `item:${i.id}` === keep) && <option value={keep}>As it is now</option>}
+  </>);
   // Technicians are assigned once the approved parts are issued (UAT, 2 Dec).
   const partsWaiting = isJob && p.lines.some((l) => !l.removed && l.approval_status === "approved" && l.item_id && l.item_type !== "service" && D(l.issued_qty ?? 0).lt(l.qty));
   // Each form gets its own request key, so a double press adds the line (or bundle) only once.
@@ -102,14 +110,22 @@ export function WorkLines(p: {
               const canSerial = isJob && (p.canIssue || p.canEdit) && Number(l.warranty_months) > 0 && D(l.issued_qty ?? 0).gt(0) && (l.serial_nos ? l.serial_nos.split(", ").length : 0) < D(l.issued_qty).toNumber();
               const canWithdraw = isJob && p.canWithdraw && l.approval_status === "approved" && !p.billedIds?.includes(l.id);
               const canRemove = p.canEdit && p.open && l.approval_status === "pending";
-              const editDesc = ed && l.line_type === "outside";
-              if (!(canIssueHere || canReturn || canSerial || canWithdraw || canRemove || editDesc)) return <span>{l.description}</span>;
+              // UAT, 3 Dec: every line the customer has not answered, the ones brought from the enquiry too, is edited
+              // right in the table: its description, and the work or part itself under "Change the work or part".
+              if (ed) {
+                const cur = l.service_id ? `svc:${l.service_id}` : l.item_id ? `item:${l.item_id}` : "outside";
+                return (<>
+                  <input form="save-quote" name={`ln.${l.id}.description`} defaultValue={l.description} required maxLength={300} aria-label={`Description of line ${l.line_no}`} style={{ minWidth: 180 }} />
+                  <details className="scanmore"><summary className="small">Change the work or part</summary>
+                    <select form="save-quote" name={`ln.${l.id}.pick`} defaultValue={cur} data-add="off" aria-label={`Work or part for line ${l.line_no}`}>{pickOptions(cur)}</select>
+                    <div className="small muted">Its name, price and hours are taken from the new choice when you save.</div></details>
+                </>);
+              }
+              if (!(canIssueHere || canReturn || canSerial || canWithdraw || canRemove)) return <span>{l.description}</span>;
               return (
                 <Popup id={`line-${l.id}`} title={`Line ${l.line_no}: ${l.description}`} label={l.description} className="linkbtn">
                   <p className="small muted" style={{ marginTop: 0 }}><Status s={l.approval_status} /> {l.line_type === "outside" ? "outside work" : service ? "service item" : l.line_type}{l.technician_name ? ` · ${l.technician_name}` : ""}{l.item_id && !service && isJob ? ` · issued ${D(l.issued_qty).toString()} of ${D(l.qty).toString()}` : ""}</p>
-                  {editDesc && <div className="field"><label>Description</label><input form="save-quote" name={`ln.${l.id}.description`} defaultValue={l.description} required />
-                    <div className="small muted">Saved with <b>Save quotation</b> under the lines.</div></div>}
-                  {p.sourcing?.lines[l.id] && <p className="flash warn small">Not in stock here: {p.sourcing.lines[l.id].short} short. <a href={`#source-${l.id}`}>{p.sourcing.lines[l.id].status ? "See where the part is" : "Find the part in another branch or order it"}</a></p>}
+                                    {p.sourcing?.lines[l.id] && <p className="flash warn small">Not in stock here: {p.sourcing.lines[l.id].short} short. <a href={`#source-${l.id}`}>{p.sourcing.lines[l.id].status ? "See where the part is" : "Find the part in another branch or order it"}</a></p>}
                   {canIssueHere && <form action={issueAction} className="row" style={{ marginTop: 8, alignItems: "flex-end" }}><input type="hidden" name="job_id" value={p.owner.id} /><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="request_key" value={crypto.randomUUID()} />
                     <div className="field"><label>Issue from the store (qty)</label><input name="qty" defaultValue={D(l.qty).minus(l.issued_qty).toString()} /></div><button className="btn shrink">Issue</button></form>}
                   {canReturn && <form action={returnToStoreAction} className="row" style={{ marginTop: 8, alignItems: "flex-end" }}><input type="hidden" name="job_id" value={p.owner.id} /><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={`${p.back}#lines`} /><input type="hidden" name="request_key" value={crypto.randomUUID()} />
@@ -156,9 +172,7 @@ export function WorkLines(p: {
             <td className="muted">+</td>
             <td><div className="picker"><select form="new-line-form" name="pick" required defaultValue="" aria-label="Work or part">
                 <option value="" disabled>Pick the work or part…</option>
-                <optgroup label="Labour and services">{p.m.services.map((s) => <option key={s.id} value={`svc:${s.id}`}>{s.name_en} · {D(s.standard_hours).toString()} h{p.canSeePrices && s.labour_rate ? ` · AED ${s.labour_rate}` : ""}</option>)}</optgroup>
-                <optgroup label="Parts and service items">{p.m.items.map((i) => <option key={i.id} value={`item:${i.id}`} data-codes={i.codes}>{i.part_no} · {i.description}{i.item_type === "service" ? " (service)" : ""}{p.canSeePrices ? ` · AED ${i.list_price}` : ""}{stockText(i)}</option>)}</optgroup>
-                <optgroup label="Other"><option value="outside">Outside work (type the description)</option></optgroup>
+                {pickOptions()}
               </select>
               <AutoAddPick form="new-line-form" /></div>
               {/* Regression found 3 Dec: a part or service not on the list is added right here and put on the line. */}
