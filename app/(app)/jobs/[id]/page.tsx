@@ -32,6 +32,7 @@ import { SaveSwitch } from "@/components/SaveSwitch";
 import { quickSpec } from "@/lib/services/quick-add";
 import { requestsOf } from "@/lib/services/quote-flow";
 import { technicianGaps, techniciansAt } from "@/lib/services/technicians";
+import { PR_STAGE_SQL, PR_UNDECIDED } from "@/lib/services/workshop";
 import { jobSourcing } from "@/lib/services/part-sourcing";
 
 export default async function JobPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
@@ -69,6 +70,11 @@ export default async function JobPage({ params, searchParams }: { params: Promis
     `SELECT l.id FROM job_line l WHERE l.job_card_id = $1 AND NOT l.removed AND l.approval_status = 'approved' AND l.line_type IN ('labour','outside')
         AND l.technician_id IS NULL AND NOT EXISTS (SELECT 1 FROM job_assignment a WHERE a.job_line_id = l.id) ORDER BY l.line_no`, [id])).rows.map((r) => r.id)) : [];
   const unassigned = unassignedIds.length;
+  // Technicians' part requests nobody has decided on yet (third UAT report, 3 Dec): they must be settled before the car goes.
+  const undecidedParts: { part: string; stage: string }[] = await withTx(ctx, async (c) => (await c.query(
+    `SELECT coalesce(i.part_no || ' · ' || i.description, pr.description) part, ${PR_STAGE_SQL} stage FROM part_request pr LEFT JOIN item i ON i.id = pr.item_id
+      WHERE pr.job_card_id = $1 AND pr.status IN ('open','needs_quote') ORDER BY pr.requested_at`, [id])).rows.filter((r) => PR_UNDECIDED.includes(r.stage)));
+  const partsList = undecidedParts.map((r) => r.part).join(", ");
   // "Found extra work" reports from technicians that nobody has quoted or turned down yet.
   const reports: { id: string; description: string; reported_name: string }[] = await withTx(ctx, async (c) => (await c.query(
     `SELECT x.id, x.description, u.full_name reported_name FROM extra_work_report x LEFT JOIN app_user u ON u.id = x.reported_by
@@ -154,7 +160,16 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         let title = "", hint = "", primary: React.ReactNode = null, primaryTo = "", who = "", at = "";
         const go = (href: string, text: string) => <Link className="btn green" href={href}>{text}</Link>;
         if (job.status === "cancelled") { title = "This job was cancelled"; hint = job.cancel_reason ? `Reason: ${job.cancel_reason}` : ""; }
+        else if (job.status === "closed" && undecidedParts.length) {
+          title = "Decide the part request"; hint = `Paid and handed over, but the technician's request for ${partsList} was never decided. Choose Not required this visit or Follow up separately.`;
+          if (canEdit) primary = go("#part-requests", "Decide the part request"); else who = "The service advisor decides it.";
+        }
         else if (job.status === "closed") { title = "Job finished"; hint = "Paid and handed over. Nothing left to do."; }
+        else if (["ready", "invoiced"].includes(job.status) && !delivered && undecidedParts.length) {
+          // Before the handover: the store would otherwise keep the request after the car has gone.
+          title = "Decide the part request"; hint = `The technician asked for ${partsList} and it was not quoted. Decide it before the car is handed over: Not required this visit, or Follow up separately.`;
+          if (canEdit) primary = go("#part-requests", "Decide the part request"); else who = "The service advisor decides it before the handover.";
+        }
         else if ((job.status === "approved" || job.status === "awaiting_parts") && !job.checked_in_at) {
           // The job card can be made before the car arrives (UAT, 2 Dec); work starts only after check-in.
           title = "Draft: complete the job card when the car arrives";

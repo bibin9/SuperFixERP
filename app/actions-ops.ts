@@ -53,6 +53,15 @@ export async function partRequestCloseAction(fd: FormData) {
   await run(back(fd, "/stock/queue"), () => so.closePartRequest(ctx, String(fd.get("id")), String(fd.get("status")) === "issued" ? "issued" : "cancelled"), "Updated");
 }
 
+/** Outcome of a part request that will not be handed out now (UAT, 3 Dec): not required this visit, or follow up separately. */
+export async function partRequestDecideAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const o = String(fd.get("outcome"));
+  const outcome = o === "follow_up" ? "follow_up" : o === "follow_up_done" ? "follow_up_done" : "not_needed";
+  const msg = outcome === "follow_up" ? "Kept for a follow-up. It is listed under Follow up separately with your name." : outcome === "follow_up_done" ? "Follow-up marked done" : "Marked as not required on this visit";
+  await run(back(fd, "/stock/queue"), () => ws.decidePartRequest(ctx, String(fd.get("id")), outcome, String(fd.get("note") ?? "")), msg);
+}
+
 // ---------- adjustments and counts ----------
 export async function adjustmentAction(fd: FormData) {
   const ctx = await requireCtx();

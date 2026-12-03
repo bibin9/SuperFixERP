@@ -376,3 +376,64 @@ test("workshop board: the wall-screen link works without signing in, only for it
   assert.equal(await ws.publicBoard("0".repeat(24)), null);
   assert.equal(await ws.publicBoard("not-a-token"), null);
 });
+
+test("a part request is settled before the car goes: undecided blocks the handover; outcomes keep history and leave the store queue (third UAT report)", async () => {
+  const j = await jobWith([], true);
+  const ramesh = await ctxFor("ramesh", "YAS"), priya = await ctxFor("priya", "YAS"), khalid = await ctxFor("khalid", "YAS"), anil = await ctxFor("anil", "YAS");
+  await adminQuery("UPDATE job_card SET status = 'in_progress', checked_in_at = now() WHERE id = $1", [j.jobId]);
+  await ws.setAssignments(khalid, j.lines[0].id, [ramesh.userId]);
+  assert.equal(await ws.requestPart(ramesh, j.jobId, { item_id: items["BAT-70AH"], qty: "1" }), "needs_quote");
+  assert.equal(await ws.requestPart(ramesh, j.jobId, { item_id: items["CLT-L"], qty: "1" }), "needs_quote");
+  // The clip is quoted and declined; the battery is never quoted.
+  const clip = await addJobLine(priya, j.jobId, { line_type: "part", item_id: items["CLT-L"], qty: "1" });
+  await adminQuery("UPDATE job_line SET approval_status = 'declined' WHERE id = $1", [clip.id]);
+  await changeStatus(priya, j.jobId, "quality_check");
+  const codes = (await adminQuery("SELECT code FROM lookup_value WHERE list = 'qc_checklist'")).map((r) => r.code);
+  assert.equal(await ws.recordQc(khalid, j.jobId, Object.fromEntries(codes.map((c) => [c, "done"])), {}), true);
+  await recordCreditRelease(await ctxFor("yousef", "YAS"), j.jobId, "Test release");
+  const odoIn = (await adminQuery("SELECT odometer_in FROM job_card WHERE id = $1", [j.jobId]))[0].odometer_in;
+  const chk = Object.fromEntries((await adminQuery("SELECT code FROM lookup_value WHERE list = 'delivery_checklist'")).map((r) => [`chk_${r.code}`, "on"]));
+  const okDelivery = { ...chk, old_parts: "none", received_by_name: "Fatima", odometer_out: String(odoIn + 1) };
+  await assert.rejects(ws.deliver(priya, j.jobId, okDelivery), (e: unknown) => e instanceof AppError && /Decide the technician's part request first: .*BAT-70AH/.test(e.message) && !/CLT-L/.test(e.message));
+  const reqs = await adminQuery("SELECT id, item_id FROM part_request WHERE job_card_id = $1", [j.jobId]);
+  const bat = reqs.find((r) => r.item_id === items["BAT-70AH"])!.id;
+  // A technician cannot choose the outcome; the advisor keeps it for a follow-up.
+  await rejects(ws.decidePartRequest(ramesh, bat, "follow_up"), "forbidden");
+  await ws.decidePartRequest(priya, bat, "follow_up", "Customer will decide next visit");
+  await rejects(ws.decidePartRequest(priya, bat, "follow_up"), "validation");
+  await ws.deliver(priya, j.jobId, okDelivery);
+  const after = Object.fromEntries((await adminQuery("SELECT item_id, status, outcome_note, follow_up_by FROM part_request WHERE job_card_id = $1", [j.jobId])).map((r) => [r.item_id, r]));
+  assert.equal(after[items["CLT-L"]].status, "not_needed"); assert.equal(after[items["CLT-L"]].outcome_note, "Customer declined the part");
+  assert.equal(after[items["BAT-70AH"]].status, "follow_up"); assert.equal(after[items["BAT-70AH"]].follow_up_by, priya.userId);
+  let q = await so.storeQueue(anil);
+  assert.ok(!q.requests.some((r) => r.job_card_id === j.jobId));
+  assert.ok(!q.leftOnClosed.some((r) => r.job_card_id === j.jobId));
+  assert.equal(q.followUps.find((r) => r.job_card_id === j.jobId)!.follow_up_name, priya.fullName);
+  await ws.decidePartRequest(priya, bat, "follow_up_done", "Quoted on the next visit");
+  q = await so.storeQueue(anil);
+  assert.ok(!q.followUps.some((r) => r.job_card_id === j.jobId));
+  // Nothing issued, billed or discarded: no stock moved, the history is kept.
+  assert.equal((await adminQuery("SELECT count(*)::int n FROM stock_move m JOIN job_line l ON l.id = m.job_line_id WHERE l.job_card_id = $1", [j.jobId]))[0].n, 0);
+  assert.equal((await adminQuery("SELECT count(*)::int n FROM part_request WHERE job_card_id = $1", [j.jobId]))[0].n, 2);
+  const hist = (await adminQuery("SELECT action FROM audit_log WHERE entity_id = $1 AND action LIKE 'part_request%' ORDER BY at", [j.jobId])).map((r) => r.action);
+  assert.deepEqual(hist.filter((a) => a !== "needs_quote"), ["part_request_follow_up", "part_request_follow_up_done"]);
+});
+
+test("a request left open on a job handed over before this change is listed apart, counts for nobody, and can still be decided", async () => {
+  const j = await jobWith([], true);
+  const ramesh = await ctxFor("ramesh", "YAS"), anil = await ctxFor("anil", "YAS");
+  await adminQuery("UPDATE job_card SET status = 'in_progress' WHERE id = $1", [j.jobId]);
+  await ws.setAssignments(await ctxFor("khalid", "YAS"), j.lines[0].id, [ramesh.userId]);
+  await ws.requestPart(ramesh, j.jobId, { item_id: items["BAT-70AH"], qty: "1" });
+  const { procurementCounts } = await import("../lib/services/home");
+  const before = (await procurementCounts(anil)).parts;
+  await adminQuery("UPDATE job_card SET status = 'closed', delivered_at = now() WHERE id = $1", [j.jobId]); // as YAS-1488 on UAT
+  const q = await so.storeQueue(anil);
+  assert.ok(!q.requests.some((r) => r.job_card_id === j.jobId));
+  const left = q.leftOnClosed.find((r) => r.job_card_id === j.jobId)!;
+  assert.equal(left.stage, "to_quote");
+  assert.equal((await procurementCounts(anil)).parts, before);
+  await ws.decidePartRequest(anil, left.id, "not_needed", "Car already handed over");
+  assert.ok(!(await so.storeQueue(anil)).leftOnClosed.some((r) => r.job_card_id === j.jobId));
+  assert.equal((await adminQuery("SELECT status, closed_by FROM part_request WHERE id = $1", [left.id]))[0].closed_by, anil.userId);
+});

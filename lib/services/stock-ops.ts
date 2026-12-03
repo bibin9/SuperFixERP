@@ -1,4 +1,4 @@
-import { PR_STAGE_SQL } from "./workshop";
+import { PR_STAGE_SQL, JOB_GONE_SQL } from "./workshop";
 import type { PoolClient } from "pg";
 import Decimal from "decimal.js";
 import { Ctx, assertCan, can, canSee, redact } from "../access";
@@ -408,18 +408,24 @@ export async function storeQueue(ctx: Ctx) {
   const b = here(ctx);
   assertCan(ctx, "stock", "view", b);
   return withTx(ctx, async (c) => {
-    const requests = (await c.query(
-      `SELECT pr.*, ${PR_STAGE_SQL} stage, j.doc_no job_no, i.part_no, coalesce(i.description, pr.description) item_desc, u.full_name requested_name, l.qty line_qty, l.issued_qty
+    // UAT, 3 Dec: a request on a job whose car has already gone is not store work. It is listed apart, for a decision,
+    // and a request kept for a follow-up is listed apart with its owner; neither counts as a part to hand out.
+    const all = (await c.query(
+      `SELECT pr.*, ${PR_STAGE_SQL} stage, j.doc_no job_no, j.status job_status, j.delivered_at, i.part_no, coalesce(i.description, pr.description) item_desc,
+              u.full_name requested_name, fu.full_name follow_up_name, l.qty line_qty, l.issued_qty, ${JOB_GONE_SQL} job_gone
          FROM part_request pr JOIN job_card j ON j.id = pr.job_card_id LEFT JOIN item i ON i.id = pr.item_id
-         LEFT JOIN app_user u ON u.id = pr.requested_by LEFT JOIN job_line l ON l.id = pr.job_line_id
-        WHERE pr.branch_id = $1 AND pr.status IN ('open','needs_quote') ORDER BY pr.requested_at`, [b])).rows;
+         LEFT JOIN app_user u ON u.id = pr.requested_by LEFT JOIN app_user fu ON fu.id = pr.follow_up_by LEFT JOIN job_line l ON l.id = pr.job_line_id
+        WHERE pr.branch_id = $1 AND pr.status IN ('open','needs_quote','follow_up') ORDER BY pr.requested_at`, [b])).rows;
+    const requests = all.filter((r) => r.status !== "follow_up" && !r.job_gone);
+    const leftOnClosed = all.filter((r) => r.status !== "follow_up" && r.job_gone);
+    const followUps = all.filter((r) => r.status === "follow_up");
     const toIssue = (await c.query(
       `SELECT l.id job_line_id, l.description, l.qty, l.issued_qty, sc.qty committed, sc.back_ordered, i.part_no, j.id job_id, j.doc_no job_no, j.status job_status
          FROM job_line l JOIN job_card j ON j.id = l.job_card_id JOIN item i ON i.id = l.item_id
          LEFT JOIN stock_commitment sc ON sc.job_line_id = l.id AND sc.status = 'active'
         WHERE l.branch_id = $1 AND NOT l.removed AND l.approval_status = 'approved' AND l.issued_qty < l.qty AND i.item_type <> 'service'
           AND j.status IN ('approved','awaiting_parts','in_progress','quality_check') ORDER BY j.doc_no, l.line_no`, [b])).rows;
-    return { requests, toIssue };
+    return { requests, toIssue, leftOnClosed, followUps };
   });
 }
 

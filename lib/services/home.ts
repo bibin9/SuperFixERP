@@ -189,14 +189,17 @@ async function branchAlerts(ctx: Ctx): Promise<Alert[]> {
   });
 }
 
-/** Procurement Home counts at the current branch (UAT, 3 Dec): parts needed, open orders, goods to receive, low stock. */
+/**
+ * Procurement Home counts at the current branch (UAT, 3 Dec): parts needed, open orders, goods to receive, low stock.
+ * Parts needed counts only approved parts the store can hand out now: a technician's request still waiting for the
+ * customer, or one left on a job whose car has gone, is not the store's work (third UAT report).
+ */
 export async function procurementCounts(ctx: Ctx) {
   const b = ctx.currentBranchId;
   if (!b) return { parts: 0, orders: 0, receive: 0, low: 0 };
   return withTx(ctx, async (c) => {
     const r = (await c.query(
-      `SELECT (SELECT count(*) FROM part_request WHERE branch_id = $1 AND status IN ('open','needs_quote'))
-            + (SELECT count(*) FROM job_line l JOIN job_card j ON j.id = l.job_card_id JOIN item i ON i.id = l.item_id
+      `SELECT (SELECT count(*) FROM job_line l JOIN job_card j ON j.id = l.job_card_id JOIN item i ON i.id = l.item_id
                 WHERE l.branch_id = $1 AND NOT l.removed AND l.approval_status = 'approved' AND l.issued_qty < l.qty AND i.item_type <> 'service'
                   AND j.status IN ('approved','awaiting_parts','in_progress','quality_check')) parts,
               (SELECT count(*) FROM purchase_order WHERE branch_id = $1 AND status IN ('draft','pending_approval','approved','partly_received')) orders,

@@ -313,9 +313,14 @@ export function SaveQuoteForm(p: { enquiryId: string; back: string; discountEdit
   return (
     <form action={saveQuotationAction} className="savebar sticky" id="save-quote">
       <input type="hidden" name="enquiry_id" value={p.enquiryId} /><input type="hidden" name="$back" value={p.back} />
-      <div className="row" style={{ alignItems: "flex-end", flexWrap: "wrap" }}>
-        {p.discountEdit && <div className="field"><label>Overall discount (AED)</label><input name="doc_discount" placeholder="0.00" inputMode="decimal" /></div>}
-        <div className="field"><label>Valid for (days)</label><input name="valid_days" placeholder="from settings" inputMode="numeric" /></div>
+      {/* Third UAT report, 3 Dec: the bar stays low so it does not cover the lines at 1280 × 720; the rarely changed
+          overall discount and validity open on request, and the buttons wrap on a narrow screen. */}
+      <div className="row savebar-row">
+        <details className="savemore"><summary>{p.discountEdit ? "Overall discount and validity" : "Validity"}</summary>
+          <div className="row" style={{ flexWrap: "wrap", marginTop: 6 }}>
+            {p.discountEdit && <div className="field"><label>Overall discount (AED)</label><input name="doc_discount" placeholder="0.00" inputMode="decimal" /></div>}
+            <div className="field"><label>Valid for (days)</label><input name="valid_days" placeholder="from settings" inputMode="numeric" /></div>
+          </div></details>
         <SaveSwitch form="save-quote" saved={!!p.next && !!p.saved} save={<button className="btn green">{label}</button>} next={p.next} saveNote={note}
           nextNote={p.q ? `${p.q.doc_no} is saved. Change a line above and this button turns back into Save.` : undefined} />
       </div>

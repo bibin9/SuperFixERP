@@ -1,4 +1,5 @@
-import { PR_STAGE } from "@/lib/services/workshop";
+import { PR_STAGE, PR_UNDECIDED } from "@/lib/services/workshop";
+import { PartRequestOutcome } from "@/components/PartRequestOutcome";
 import { ScanBox } from "@/components/ScanBox";
 import type { Ctx } from "@/lib/access";
 import { can } from "@/lib/access";
@@ -29,6 +30,8 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: {
   const active = ACTIVE.includes(job.status);
   // A technician is on the job: chosen on a line (assignment or the line's technician).
   const techOn = w.assignments.length > 0 || lines.some((l) => !l.removed && !!l.technician_id);
+  const canDecide = can(ctx, "jobs", "edit", b) && job.status !== "cancelled";
+  const undecidedN = w.requests.filter((r) => ["open", "needs_quote"].includes(r.status) && PR_UNDECIDED.includes(r.stage)).length;
   const labour = lines.filter((l) => l.line_type === "labour" || l.line_type === "outside").filter((l) => l.approval_status === "approved");
   return (
     <>
@@ -90,10 +93,14 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: {
       </div>}
 
       {/* Part requests and the quality check show only when there is something in them (UAT, 2 Dec: empty boxes). */}
-      {(w.requests.length > 0 || (active && techOn)) && <div className={w.requests.length ? "card" : "popbtns"}>{w.requests.length > 0 && <h2>Part requests</h2>}
-          {w.requests.map((r) => { const st = PR_STAGE[r.stage] ?? PR_STAGE.to_quote; return (
-            <div key={r.id} className="small" style={{ padding: "4px 0" }}><b>{r.part_no ? `${r.part_no} · ${r.item_desc ?? ""}` : r.description}</b> × {Number(r.qty)} · asked by {r.requested_name} <span className="muted">{dt(r.requested_at)}</span>{r.note && <> · {r.note}</>}
-              <div><span className={`pill ${st.tone}`}>Next: {st.advisor}</span>{r.stage === "to_quote" && <> <a href="#new-line">Add it</a></>}</div></div>); })}
+      {(w.requests.length > 0 || (active && techOn)) && <div className={w.requests.length ? "card" : "popbtns"} id="part-requests">{w.requests.length > 0 && <h2>Part requests</h2>}
+          {w.requests.map((r) => { const st = PR_STAGE[r.stage] ?? PR_STAGE.to_quote; const undecided = PR_UNDECIDED.includes(r.stage) && ["open", "needs_quote"].includes(r.status); return (
+            <div key={r.id} className="small" style={{ padding: "6px 0", borderBottom: "1px solid var(--line, #eee)" }}><b>{r.part_no ? `${r.part_no} · ${r.item_desc ?? ""}` : r.description}</b> × {Number(r.qty)} · asked by {r.requested_name} <span className="muted">{dt(r.requested_at)}</span>{r.note && <> · {r.note}</>}
+              <div><span className={`pill ${st.tone}`}>{undecided || r.status === "follow_up" ? "Next: " : ""}{undecided && !active ? "Not quoted. Decide it before the car is handed over" : st.advisor}</span>{r.stage === "to_quote" && active && <> <a href="#new-line">Add it</a></>}
+                {r.status === "follow_up" && <span className="muted"> · owner {r.follow_up_name ?? "-"}, since {dt(r.follow_up_at)}{r.outcome_note ? ` · ${r.outcome_note}` : ""}</span>}
+                {["not_needed", "issued", "cancelled"].includes(r.status) && (r.closed_name || r.outcome_note) && <span className="muted"> · {[r.closed_name, r.closed_at && dt(r.closed_at), r.outcome_note].filter(Boolean).join(" · ")}</span>}</div>
+              {canDecide && ((undecided && (r.stage !== "to_issue" || !active)) || r.status === "follow_up") && <PartRequestOutcome id={r.id} status={r.status} back={`${back}#part-requests`} />}</div>); })}
+          {canDecide && undecidedN > 0 && !active && <p className="small" style={{ color: "var(--late)" }}>Decide {undecidedN === 1 ? "this request" : "these requests"} before the car is handed over, so nothing is left in the store queue.</p>}
           {active && techOn && <div className="popbtns"><Popup id="part-request" title="Ask the store for a part" label="Request a part" className="btn ghost sm">
             <form action={partRequestAction}>
               <input type="hidden" name="job_id" value={job.id} /><input type="hidden" name="$back" value={back} />

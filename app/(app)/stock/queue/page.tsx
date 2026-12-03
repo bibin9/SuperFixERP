@@ -3,7 +3,8 @@ import { requireCtx } from "@/lib/session";
 import { storeQueue } from "@/lib/services/stock-ops";
 import { can } from "@/lib/access";
 import { issueAction } from "@/app/actions";
-import { partRequestCloseAction } from "@/app/actions-ops";
+import { partRequestCloseAction, partRequestDecideAction } from "@/app/actions-ops";
+import { PartRequestOutcome } from "@/components/PartRequestOutcome";
 import { Flash, Link, PageHead, Status, dt } from "@/components/ui";
 import { StockTabs } from "@/components/StockTabs";
 import { D } from "@/lib/money";
@@ -11,14 +12,15 @@ import { D } from "@/lib/money";
 export default async function Queue({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
   const sp = await searchParams;
-  const { requests, toIssue } = await storeQueue(ctx);
+  const { requests, toIssue, leftOnClosed, followUps } = await storeQueue(ctx);
   const canIssue = can(ctx, "stock", "edit", ctx.currentBranchId);
+  const canDecide = canIssue || can(ctx, "jobs", "edit", ctx.currentBranchId);
   return (
     <>
       <PageHead title="Store queue" sub="Parts to hand out at this branch. Stock leaves the store only against a job line." />
       <StockTabs at="/stock/queue" />
       <Flash sp={sp} />
-      {!requests.length && !toIssue.length && <div className="card empty-state"><b>No parts waiting to be handed out.</b><p className="muted small">Technicians' part requests and approved parts on job cards appear here. When one arrives, issue it against the job line.</p></div>}
+      {!requests.length && !toIssue.length && !leftOnClosed.length && !followUps.length && <div className="card empty-state"><b>No parts waiting to be handed out.</b><p className="muted small">Technicians' part requests and approved parts on job cards appear here. When one arrives, issue it against the job line.</p></div>}
       {requests.length > 0 && <div className="card"><h2>Requests from technicians</h2>
         <table>
           <thead><tr><th>Job</th><th>Part</th><th className="num">Qty</th><th>Asked by</th><th>Status</th><th>Note</th><th><span className="vh">Actions</span></th></tr></thead>
@@ -26,9 +28,33 @@ export default async function Queue({ searchParams }: { searchParams: Promise<Re
             <tr key={r.id}><td><Link href={`/jobs/${r.job_card_id}`}>{r.job_no}</Link></td><td>{r.part_no ?? ""}<div className="small muted">{r.item_desc}</div></td>
               <td className="num">{D(r.qty).toString()}</td><td className="small">{r.requested_name}<div className="muted">{dt(r.requested_at)}</div></td>
               <td>{(() => { const st = PR_STAGE[r.stage] ?? PR_STAGE.to_quote; return <span className={`pill ${st.tone}`}>{st.store}</span>; })()}</td><td className="small">{r.note}</td>
-              <td>{canIssue && <form action={partRequestCloseAction} className="row"><input type="hidden" name="id" value={r.id} /><input type="hidden" name="$back" value="/stock/queue" />
-                {r.stage === "to_issue" && <button name="status" value="issued" className="btn ghost sm shrink">Mark handed out</button>}
-                <button name="status" value="cancelled" className="btn ghost sm shrink">Close</button></form>}</td></tr>
+              <td>{canIssue && r.stage === "to_issue" && <form action={partRequestCloseAction} className="row"><input type="hidden" name="id" value={r.id} /><input type="hidden" name="$back" value="/stock/queue" />
+                <button name="status" value="issued" className="btn ghost sm shrink">Mark handed out</button></form>}
+                {canIssue && r.stage === "declined" && <form action={partRequestDecideAction}><input type="hidden" name="id" value={r.id} /><input type="hidden" name="$back" value="/stock/queue" />
+                  <button name="outcome" value="not_needed" className="btn ghost sm shrink">Close: not required</button></form>}
+                {["to_quote", "quoted"].includes(r.stage) && <span className="small muted">With the service advisor</span>}</td></tr>
+          ))}</tbody>
+        </table>
+      </div>}
+      {leftOnClosed.length > 0 && <div className="card"><h2>Left open on jobs already handed over</h2>
+        <p className="small muted">The car has left, so there is nothing to issue. Nothing is billed or taken from stock here: choose what happens to each request. Its history stays on the job card.</p>
+        <table>
+          <thead><tr><th>Job</th><th>Part</th><th className="num">Qty</th><th>Asked by</th><th>Outcome</th></tr></thead>
+          <tbody>{leftOnClosed.map((r) => (
+            <tr key={r.id}><td><Link href={`/jobs/${r.job_card_id}`}>{r.job_no}</Link> <Status s={r.job_status} /></td><td>{r.part_no ?? ""}<div className="small muted">{r.item_desc}</div></td>
+              <td className="num">{D(r.qty).toString()}</td><td className="small">{r.requested_name}<div className="muted">{dt(r.requested_at)}</div></td>
+              <td>{canDecide ? <PartRequestOutcome id={r.id} status={r.status} back="/stock/queue" /> : <span className="small muted">The service advisor decides it.</span>}</td></tr>
+          ))}</tbody>
+        </table>
+      </div>}
+      {followUps.length > 0 && <div className="card"><h2>Follow up separately</h2>
+        <p className="small muted">Kept for a later visit. Nothing to issue now. The owner quotes it to the customer, then marks it done.</p>
+        <table>
+          <thead><tr><th>Job</th><th>Part</th><th className="num">Qty</th><th>Owner</th><th>Next</th></tr></thead>
+          <tbody>{followUps.map((r) => (
+            <tr key={r.id}><td><Link href={`/jobs/${r.job_card_id}`}>{r.job_no}</Link> <Status s={r.job_status} /></td><td>{r.part_no ?? ""}<div className="small muted">{r.item_desc}</div></td>
+              <td className="num">{D(r.qty).toString()}</td><td className="small">{r.follow_up_name}<div className="muted">since {dt(r.follow_up_at)}</div>{r.outcome_note && <div className="muted">{r.outcome_note}</div>}</td>
+              <td>{canDecide ? <PartRequestOutcome id={r.id} status={r.status} back="/stock/queue" /> : <span className="small muted">Quote it to the customer on their next visit</span>}</td></tr>
           ))}</tbody>
         </table>
       </div>}

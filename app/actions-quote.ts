@@ -1,7 +1,8 @@
 "use server";
 import { requireCtx } from "@/lib/session";
 import { obj, run, withQ } from "@/lib/action-run";
-import { createQuotation, updateLine, parsePick, addComplaintWork, deferConcern } from "@/lib/services/quote-flow";
+import { createQuotation, updateLine, parsePick, addComplaintWork, deferConcern, linkLineToConcern } from "@/lib/services/quote-flow";
+import { invalid } from "@/lib/errors";
 import { addJobLine, addEnquiryLine } from "@/lib/services/jobs";
 import { saveQuotation } from "@/lib/services/quotations";
 import { createJobCard } from "@/lib/services/enquiries";
@@ -117,5 +118,18 @@ export async function deferConcernAction(fd: FormData) {
   await run(b, async () => {
     const name = await deferConcern(ctx, String(fd.get("enquiry_id")), String(fd.get("concern") ?? ""), on);
     return withQ(b, "ok", on ? `"${name}" put off to a later visit. It stays on the enquiry` : `"${name}" is back on this visit: add the work for it`);
+  });
+}
+
+/** Third UAT report, 3 Dec: link an existing quoted line to a customer concern that has no work (older unlinked lines). */
+export async function linkConcernAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const b = back(fd);
+  const concern = String(fd.get("concern") ?? "").trim();
+  await run(b, async () => {
+    const lineId = String(fd.get("line_id") ?? "");
+    if (!lineId) throw invalid("Choose the line that does this work.");
+    await linkLineToConcern(ctx, String(fd.get("enquiry_id")), lineId, concern);
+    return withQ(b, "ok", `Linked to "${concern}"`);
   });
 }
