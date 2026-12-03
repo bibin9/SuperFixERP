@@ -26,6 +26,8 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: {
   const b = job.branch_id;
   const lateNoReason = job.status === "quality_check" && !job.delay_reason && !!job.promised_at && new Date(job.promised_at) < new Date();
   const active = ACTIVE.includes(job.status);
+  // A technician is on the job: chosen on a line (assignment or the line's technician).
+  const techOn = w.assignments.length > 0 || lines.some((l) => !l.removed && !!l.technician_id);
   const labour = lines.filter((l) => l.line_type === "labour" || l.line_type === "outside").filter((l) => l.approval_status === "approved");
   return (
     <>
@@ -40,7 +42,8 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: {
             </tr>)}
           </tbody></table></details>}
 
-      {(w.extra.length > 0 || active) && <div className="card" id="extra"><h2>Extra work found</h2>
+      {/* Extra work comes after a technician is on the job (UAT, 3 Dec): reported from their screen, or by the advisor when they call. */}
+      {(w.extra.length > 0 || (active && techOn)) && <div className="card" id="extra"><h2>Extra work found</h2>
         {w.extra.map((x) => (
           <div key={x.id} className="small" style={{ padding: "6px 0", borderBottom: "1px solid var(--line, #eee)" }}>
             <b>{x.description}</b> · {x.reported_name} <span className="muted">{dt(x.reported_at)}</span>{x.line_description && <span className="muted"> · while doing {x.line_description}</span>}
@@ -81,14 +84,14 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: {
           </div>
         ))}
         {!w.extra.length && <p className="muted small">Nothing reported. A technician who finds more work on the car presses Found extra work; the advisor is alerted to quote it.</p>}
-        {active && <div className="popbtns"><ExtraWorkButton id="extra-work" jobId={job.id} back={`${back}#extra`} lines={labour.map((l) => ({ id: l.id, description: l.description }))} /></div>}
+        {active && techOn && <div className="popbtns"><ExtraWorkButton id="extra-work" jobId={job.id} back={`${back}#extra`} lines={labour.map((l) => ({ id: l.id, description: l.description }))} /></div>}
         <p className="small muted">A report adds nothing to the job: the work is done only after it is added under Job lines and the customer approves the revised quotation.</p>
       </div>}
 
       {/* Part requests and the quality check show only when there is something in them (UAT, 2 Dec: empty boxes). */}
-      {(w.requests.length > 0 || active) && <div className={w.requests.length ? "card" : "popbtns"}>{w.requests.length > 0 && <h2>Part requests</h2>}
+      {(w.requests.length > 0 || (active && techOn)) && <div className={w.requests.length ? "card" : "popbtns"}>{w.requests.length > 0 && <h2>Part requests</h2>}
           {w.requests.map((r) => <div key={r.id} className="small">{r.part_no ?? r.description} × {Number(r.qty)} · {r.requested_name} · <Status s={r.status} /> <span className="muted">{dt(r.requested_at)}</span>{r.note && <> · {r.note}</>}</div>)}
-          {active && <div className="popbtns"><Popup id="part-request" title="Ask the store for a part" label="Request a part" className="btn ghost sm">
+          {active && techOn && <div className="popbtns"><Popup id="part-request" title="Ask the store for a part" label="Request a part" className="btn ghost sm">
             <form action={partRequestAction}>
               <input type="hidden" name="job_id" value={job.id} /><input type="hidden" name="$back" value={back} />
               <p className="small muted">For a part the customer already approved on this job. A new part has to be added under Job lines with + Add part and approved by the customer before the store gives it out.</p>
