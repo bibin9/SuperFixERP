@@ -270,7 +270,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
             <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2>{hint && <div className="small muted">{hint}</div>}
               {who && <div className="small" style={{ marginTop: 4 }}><b>Who does this:</b> {who}{floorOnly && <> <Link href="/my-jobs">Open My jobs</Link></>}</div>}</div>
           </div>
-          <div className="card nextstep nextact" id="move">
+          {/* A draft is saved with Save job card inside the check-in just above, so no second button here (UAT, 3 Dec). */}
+          {!(draft && canEdit && !toFind.length) && <div className="card nextstep nextact" id="move">
             <div className="nextrow">
               <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2></div>
                             <div className="shrink">{nextBtn}</div>
@@ -284,7 +285,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                 </form>}
               </details>
             )}
-          </div>
+          </div>}
           </>
         );
       })()}

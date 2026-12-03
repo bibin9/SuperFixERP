@@ -881,3 +881,7 @@ details.who-menu{position:relative}details.who-menu>summary{list-style:none;curs
 .empty-state{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:20px}.empty-state p{margin:0}
 .moremenu.wide{min-width:320px;gap:10px}.moremenu .rp h4{margin:0 0 4px;font-size:13px}.moremenu .rp .row{flex-wrap:wrap}
 .arrived{margin:6px 0 14px}.arrived>summary{cursor:pointer;padding:6px 0}
+/* UAT, 3 Dec: on the job card the next-step button sits right under the car details (check-in), not at the bottom. */
+.main:has(> #checkin) > .nextact{order:1}
+.main:has(> #checkin) > #checkin ~ *{order:2}
+.main:has(> #checkin) > details.history,.main:has(> #checkin) > .after-next{order:95}
