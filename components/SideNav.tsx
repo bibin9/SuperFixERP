@@ -16,7 +16,7 @@ export function SideNav({ groups }: { groups: NavGroup[] }) {
   const path = usePathname();
   const isActive = (h: string) => { const href = h.split("?")[0]; return (href === "/" ? path === "/" : path === href || path.startsWith(href.split("#")[0] + "/") || path === href.split("#")[0]); };
   // The most specific match wins, so /stock/transfers marks Transfer orders, not Stock on hand.
-  const best = groups.flatMap((g) => g.items.filter((i) => isActive(i.href) && !i.href.includes("#")).map((i) => ({ href: i.href, len: i.href.length }))).sort((a, b) => b.len - a.len)[0];
+  const best = groups.flatMap((g) => g.items.filter((i) => !i.href.startsWith("--") && !i.href.includes("?") && isActive(i.href) && !i.href.includes("#")).map((i) => ({ href: i.href, len: i.href.length }))).sort((a, b) => b.len - a.len)[0];
   const here = groups.find((g) => g.items.some((i) => i.href === best?.href))?.key ?? groups[0]?.key;
   const [open, setOpen] = useState<string | null>(here ?? null);
   useEffect(() => { setOpen(here ?? null); }, [here]);
@@ -37,6 +37,8 @@ export function SideNav({ groups }: { groups: NavGroup[] }) {
           </button>
           <div className="navitems" hidden={open !== g.key}>
           {g.items.map((i) => {
+            // A heading inside a section, e.g. "More workshop screens" under the everyday ones (UAT, 3 Dec).
+            if (i.href.startsWith("--")) return <div key={i.href} className="navsub">{i.label}</div>;
             const on = best?.href === i.href;
             return (
               <Link key={i.href} href={i.href} className={on ? "on" : undefined} aria-current={on ? "page" : undefined}>

@@ -1,3 +1,4 @@
+import { GlobalSearch } from "@/components/GlobalSearch";
 import Link from "next/link";
 import { requireCtx } from "@/lib/session";
 import { canAnywhere, roleAt } from "@/lib/access";
@@ -41,34 +42,36 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const can = (s: Parameters<typeof canAnywhere>[1], a: Parameters<typeof canAnywhere>[2] = "view") => canAnywhere(ctx, s, a);
   const seesReports = visibleReports(ctx).length > 0;
   const seesOwner = canOpenReport(ctx, { module: "jobs" });
-  const ownerHome = seesOwner && role?.homeScreen === "dashboard";
   const savedMenu = seesReports ? await menuReports(ctx) : [];
   const unread = seesReports ? await unreadInbox(ctx) : 0;
   // Seven groups (UAT, 2 Dec): the enquiry → quotation → job → invoice flow in one; Help is under the user's name.
   const menu: [string, [string, string, boolean, number?, string?][]][] = [
     ["Workshop", [
-      [ownerHome ? "/?home=1" : "/", "Home", true],
-      ["/owner", "Owner dashboard", seesOwner],
+      ["/", "Home", true],
       ["/my-jobs", "My jobs", role?.roleCode === "technician"],
       ["/enquiries", "Enquiries", can("customers")],
       ["/quotations", "Quotations", can("customers") || can("jobs")],
-      ["/bookings", "Booking calendar", can("customers")],
-      ["/workshop/keys", "Key drop", !!ctx.currentBranchId && can("customers"), keyDrops || undefined],
       ["/jobs", "Job cards", can("jobs") || can("workshop")],
+      ["/billing/quick", "Quick job", can("invoices", "create") && can("jobs", "create")],
+      ["/invoices", "Invoices", can("invoices")],
+      ["/bookings", "Booking calendar", can("customers")],
+      ["/customers", "Customers & vehicles", can("customers")],
+      ["/approvals", "Approvals", can("approvals"), pending],
+      // UAT, 3 Dec: the screens used every day first; the rest under a heading of their own.
+      ["--more", "More workshop screens", true],
+      ["/?view=today", "Today's work", can("customers") || can("jobs")],
+      ["/owner", "Owner dashboard", seesOwner],
+      ["/workshop/keys", "Key drop", !!ctx.currentBranchId && can("customers"), keyDrops || undefined],
       ["/workshop", "Workshop board", can("workshop"), undefined, lateJobs ? `${lateJobs} late` : undefined],
       ["/workshop/time", "Technician time", can("workshop")],
       ["/workshop/tablets", "Bay tablets", !!ctx.currentBranchId && canAnywhere(ctx, "workshop", "edit")],
       ["/workshop/runs", "Pickup & recovery", can("jobs") || can("customers") || can("workshop")],
-      ["/approvals", "Approvals", can("approvals"), pending],
-      ["/invoices", "Invoices", can("invoices")],
       ["/billing/counter-sale", "Counter sale", can("invoices", "create")],
-      ["/billing/quick", "Quick job", can("invoices", "create") && can("jobs", "create")],
       ["/billing/trade", "Trade orders", can("invoices")],
       ["/billing/advances", "Advances", can("invoices")],
       ["/billing/cheques", "Cheques", can("invoices")],
       ["/billing/credit-notes", "Credit notes", can("invoices")],
       ["/billing/cash", "Cash closing", can("invoices")],
-      ["/customers", "Customers & vehicles", can("customers")],
       ["/feedback", "Customer feedback", can("jobs")],
       ["/complaints", "Complaints", can("jobs")],
     ]],
@@ -129,6 +132,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   ];
   const groups: NavGroup[] = menu
     .map(([label, items]) => ({ key: label.toLowerCase().replace(/[^a-z]+/g, "-"), label, items: items.filter((i) => i[2]).map(([href, l, , badge, badgeText]) => ({ href, label: l, badge, badgeText })) }))
+    // A heading with no screens after it is dropped.
+    .map((g) => ({ ...g, items: g.items.filter((it, k, all) => !it.href.startsWith("--") || (k + 1 < all.length && !all[k + 1].href.startsWith("--") && k > 0)) }))
     .filter((g) => g.items.length)
     // A quick-PIN session on a bay tablet shows only My jobs.
     .map((g) => ctx.pinOnly ? { ...g, items: g.items.filter((i) => i.href === "/my-jobs") } : g)
@@ -137,7 +142,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // "Find a feature": every screen in this person's menu, then every guide page they can use.
   const sees = accessChecker(ctx);
   const features: Feature[] = [
-    ...groups.flatMap((g) => g.items.map((i): Feature => ({ k: "Screen", t: i.label, d: g.label, href: i.href, text: `${g.label} ${i.label}` }))),
+    ...groups.flatMap((g) => g.items.filter((i) => !i.href.startsWith("--")).map((i): Feature => ({ k: "Screen", t: i.label, d: g.label, href: i.href, text: `${g.label} ${i.label}` }))),
     ...TOPICS.filter(sees).map((t): Feature => ({ k: "How to", t: t.title, d: t.summary, href: `/help/${t.slug}`, text: `${t.title} ${t.summary} ${t.who} ${t.parts.map((p) => p.h).join(" ")} ${topicText(t).slice(0, 500)}` })),
   ];
   return (
@@ -155,10 +160,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       </aside>
       <div>
         <header className="top">
-          <form className="search" action="/search" role="search">
+          <GlobalSearch placeholder="Search anything: name, mobile, plate, VIN, enquiry, quotation, job card, invoice, part no.">
             <Icon name="search" size={18} className="sicon" />
-            <input type="search" name="q" placeholder="Search plate, mobile, VIN, name, job card, invoice, part no." aria-label="Search" />
-          </form>
+          </GlobalSearch>
           {branches.length > 1 ? (
             <form action={switchBranchAction}>
               <input type="hidden" name="$back" value="/" />
