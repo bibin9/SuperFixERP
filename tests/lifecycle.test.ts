@@ -152,8 +152,11 @@ test("3. quality check fails with a reason, goes back to the technician, then pa
   // The technician sees the failed item on My jobs and can clock in again for the rework.
   const mine = (await ws.myJobs(ramesh)).find((x) => x.line_id === lines[0].id)!;
   assert.ok(mine.qcFailed.some((f: { label: string; note?: string }) => /Brake judder/.test(f.note ?? "")));
+  assert.equal(mine.rework, true, "Codex UAT, 3 Dec: shown as rework required, not as work finished");
   await ws.clock(ramesh, lines[0].id, "clock_in", { confirmSwitch: true });
+  assert.equal((await ws.myJobs(ramesh)).find((x) => x.line_id === lines[0].id)!.rework, false);
   await ws.clock(ramesh, lines[0].id, "clock_out");
+  assert.equal((await ws.myJobs(ramesh)).find((x) => x.line_id === lines[0].id)!.rework, false, "rework finished: the branch checks again");
   await changeStatus(priya, jobId, "quality_check");
   assert.equal(await ws.recordQc(khalid, jobId, await qcAll("done"), {}), true);
   assert.equal(await status(jobId), "ready");

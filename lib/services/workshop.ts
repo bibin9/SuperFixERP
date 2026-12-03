@@ -248,7 +248,7 @@ export async function myJobs(ctx: Ctx) {
     const ev = rows.length ? (await c.query("SELECT * FROM time_event WHERE technician_id = $1 AND job_line_id = ANY($2::uuid[]) ORDER BY at, created_at", [ctx.userId, rows.map((r) => r.line_id)])).rows : [];
     const amber = Number(await getSetting(c, "workshop.amber_pct", ctx.currentBranchId, 85));
     const failed = rows.length ? (await c.query(
-      `SELECT DISTINCT ON (job_card_id) job_card_id, result, items, note FROM qc_check WHERE job_card_id = ANY($1::uuid[]) ORDER BY job_card_id, checked_at DESC`,
+      `SELECT DISTINCT ON (job_card_id) job_card_id, result, items, note, checked_at FROM qc_check WHERE job_card_id = ANY($1::uuid[]) ORDER BY job_card_id, checked_at DESC`,
       [[...new Set(rows.map((r) => r.job_id))]])).rows.filter((q) => q.result === "fail") : [];
     const work = await jobWorkState(c, [...new Set(rows.map((r) => r.job_id as string))]);
     const jobMin: Record<string, number> = {};
@@ -264,7 +264,9 @@ export async function myJobs(ctx: Ctx) {
       const t = clockedMinutes(mine);
       const qc = failed.find((q) => q.job_card_id === r.job_id);
       return { ...r, work: work[r.job_id], state: lineState(last), job_minutes: jobMin[r.job_id], job_std: jobStd[r.job_id], job_colour: lineColour(jobMin[r.job_id], jobStd[r.job_id], amber), pauseReason: last?.kind === "pause" ? last.reason : null, minutes: t.minutes, colour: lineColour(t.minutes, r.standard_hours, amber),
-        qcFailed: qc ? (qc.items as { label: string; result: string; note?: string }[]).filter((i) => i.result === "failed") : [] };
+        qcFailed: qc ? (qc.items as { label: string; result: string; note?: string }[]).filter((i) => i.result === "failed") : [],
+        // Codex UAT, 3 Dec: the quality check failed after this work was finished, so it is rework to start again.
+        rework: !!qc && lineState(last) === "done" && (!last || new Date(last.at) <= new Date(qc.checked_at)) };
     });
   });
 }

@@ -8,7 +8,7 @@ import { optStr, required, optInt, str, optRule } from "../validate";
 import { commitForLine } from "./stock";
 import { summaryOf } from "./quote-flow";
 import { history as approvalHistory } from "./workflow";
-import { ENQUIRY_QUOTABLE, LINE_FIELDS, QLINE_FIELDS, Q_FIELDS, setStatus } from "./jobs";
+import { ENQUIRY_QUOTABLE, LINE_FIELDS, QLINE_FIELDS, Q_FIELDS, renumberLines, setStatus } from "./jobs";
 import { expireQuotations } from "./quotations";
 
 /**
@@ -243,6 +243,8 @@ export async function createJobCardIn(c: import("pg").PoolClient, ctx: Ctx | nul
     // Only the work the customer approved (and work still to quote) goes on the job card; declined work stays
     // on the quotation's history and the car's deferred work.
     await c.query("UPDATE job_line SET job_card_id = $2, version = version + 1 WHERE enquiry_id = $1 AND NOT removed AND approval_status IN ('approved','pending')", [enquiryId, job.id]);
+    // UAT, 3 Dec: the job card numbers its own lines 1, 2, 3 (a declined line 2 left a gap).
+    await renumberLines(c, { enquiry_id: enquiryId, job_card_id: job.id });
     if (quick) await c.query("UPDATE job_card SET checked_in_at = now(), checked_in_by = $2 WHERE id = $1", [job.id, actor]);
     await c.query("UPDATE quotation SET job_card_id = $2 WHERE enquiry_id = $1", [enquiryId, job.id]);
     await c.query("UPDATE deferred_work SET job_card_id = $2 WHERE enquiry_id = $1", [enquiryId, job.id]);

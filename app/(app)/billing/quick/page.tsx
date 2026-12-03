@@ -8,6 +8,7 @@ import { fieldLevel } from "@/lib/access";
 import { quickJobAction } from "@/app/actions-billing";
 import { Flash, Link, PageHead, custName, plate } from "@/components/ui";
 import { QuickAdd } from "@/components/QuickAdd";
+import { QuickCap } from "@/components/QuickCap";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { LiveInit } from "@/components/LiveTotals";
 import { quickSpec } from "@/lib/services/quick-add";
@@ -101,7 +102,7 @@ export default async function QuickJob({ searchParams }: { searchParams: Promise
         <LiveInit scope="quickjob-form" />
         <div className="card nextstep nextact">
           <div className="nextrow">
-            <div><div className="small muted">Quick job</div><h2 style={{ margin: "2px 0" }}>Total AED <span data-sum="total" data-of="quickjob-form">0.00</span></h2></div>
+            <div><div className="small muted">Quick job</div><h2 style={{ margin: "2px 0" }}>Total AED <span data-sum="total" data-of="quickjob-form">0.00</span></h2><QuickCap form="quickjob-form" limit={Number(limit)} /></div>
             <div className="shrink"><ConfirmButton form="quickjob-form" className="btn green" message="Post this quick job? It makes the job card, the invoice and the receipt, and the invoice cannot be edited afterwards.">Post and take payment</ConfirmButton></div>
           </div>
         </div>

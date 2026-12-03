@@ -19,7 +19,7 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
   const mine = await sentByMe(ctx);
   return (
     <>
-      <PageHead title="Approvals" sub="Waiting for you. You never see your own documents here (WF rule 4)." />
+      <PageHead title="Approvals" sub="Waiting for your decision. Documents you raised yourself go to another approver, so they are not listed here." />
       <Flash sp={sp} />
       <div className="card"><h2>Waiting for me</h2>
         {!items.length && <p className="muted">Nothing waiting.</p>}

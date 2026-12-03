@@ -157,6 +157,9 @@ export async function removeOrderLine(ctx: Ctx, id: string, lineId: string) {
     assertCan(ctx, "invoices", "create", o.branch_id);
     if (o.status !== "quote") throw invalid("Lines can be changed only while it is a quotation.");
     await c.query("DELETE FROM sales_order_line WHERE id = $1 AND order_id = $2", [lineId, id]);
+    // The lines left are numbered 1, 2, 3 again (UAT, 3 Dec).
+    await c.query("UPDATE sales_order_line SET line_no = line_no + 100000 WHERE order_id = $1", [id]);
+    await c.query("UPDATE sales_order_line s SET line_no = x.n FROM (SELECT id, row_number() OVER (ORDER BY line_no) n FROM sales_order_line WHERE order_id = $1) x WHERE x.id = s.id", [id]);
     await retotal(c, id);
   });
 }

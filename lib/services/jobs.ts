@@ -353,13 +353,26 @@ export async function withdrawLine(ctx: Ctx, lineId: string, reason: string) {
  * Numbers the live lines 1, 2, 3 again after a line comes off (UAT, 3 Dec: the numbers kept their gaps), on the
  * screen and in print; removed lines are kept, numbered after them. Quotations already made keep their own numbers.
  */
-async function renumberLines(c: PoolClient, line: { enquiry_id: string | null; job_card_id: string | null }) {
-  const [col, id] = line.enquiry_id ? ["enquiry_id", line.enquiry_id] : ["job_card_id", line.job_card_id];
-  if (!id) return;
-  await c.query(`UPDATE job_line SET line_no = line_no + 100000 WHERE ${col} = $1`, [id]);
+/**
+ * Lines are numbered 1, 2, 3 with no gaps (UAT, 3 Dec). On a job card the numbers follow the job's own lines: its
+ * lines come first and the enquiry's lines that are not on the job (declined on the quotation) after them, so the
+ * job card shows 1, 2 after the quotation's line 2 was declined or a line is removed. Removed lines go last.
+ */
+export async function renumberLines(c: PoolClient, line: { enquiry_id: string | null; job_card_id: string | null }) {
+  if (line.job_card_id) {
+    const e = (await c.query("SELECT enquiry_id FROM job_card WHERE id = $1", [line.job_card_id])).rows[0]?.enquiry_id ?? null;
+    const where = "(job_card_id = $1 OR ($2::uuid IS NOT NULL AND enquiry_id = $2::uuid))";
+    await c.query(`UPDATE job_line SET line_no = line_no + 100000 WHERE ${where}`, [line.job_card_id, e]);
+    await c.query(
+      `UPDATE job_line l SET line_no = x.n FROM (SELECT id, row_number() OVER (ORDER BY job_card_id IS DISTINCT FROM $1, removed, line_no) n FROM job_line WHERE ${where}) x
+        WHERE x.id = l.id`, [line.job_card_id, e]);
+    return;
+  }
+  if (!line.enquiry_id) return;
+  await c.query("UPDATE job_line SET line_no = line_no + 100000 WHERE enquiry_id = $1", [line.enquiry_id]);
   await c.query(
-    `UPDATE job_line l SET line_no = x.n FROM (SELECT id, row_number() OVER (ORDER BY removed, line_no) n FROM job_line WHERE ${col} = $1) x
-      WHERE x.id = l.id`, [id]);
+    `UPDATE job_line l SET line_no = x.n FROM (SELECT id, row_number() OVER (ORDER BY removed, line_no) n FROM job_line WHERE enquiry_id = $1) x
+      WHERE x.id = l.id`, [line.enquiry_id]);
 }
 
 export async function removeLine(ctx: Ctx, lineId: string) {

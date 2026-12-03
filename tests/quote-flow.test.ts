@@ -468,3 +468,24 @@ test("UAT, 3 Dec: the quantity typed on a new line is kept, and other lines' typ
   await updateLinesFromForm(priya, { [`ln.${a.id}.qty`]: "4", [`ln.${b.id}.qty`]: "3" });
   assert.equal(Number((await adminQuery("SELECT qty FROM job_line WHERE id = $1", [a.id]))[0].qty), 4);
 });
+
+test("UAT, 3 Dec: a job card numbers its lines 1, 2 when quotation line 2 was declined, and again after a removal", async () => {
+  const { removeLine } = await import("../lib/services/jobs");
+  const { priya, e } = await enquiry();
+  await createQuotation(priya, e.id);
+  const svcs = (await adminQuery("SELECT id FROM service WHERE active ORDER BY name_en LIMIT 3")).map((r) => r.id);
+  for (const s of svcs) await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: s });
+  const q = await saveQuotation(priya, e.id, {});
+  await sendQuotation(priya, q.id);
+  const ls = await qLines(q.id);
+  await recordDecisionsByStaff(priya, q.id, Object.fromEntries(ls.map((l, i) => [l.id, i === 1 ? "declined" : "approved"])), "in_person", null);
+  const job = (await adminQuery("SELECT id FROM job_card WHERE enquiry_id = $1", [e.id]))[0];
+  const nos = async () => (await adminQuery("SELECT line_no FROM job_line WHERE job_card_id = $1 AND NOT removed ORDER BY line_no", [job.id])).map((r) => r.line_no);
+  assert.deepEqual(await nos(), [1, 2]);
+  const a = await addJobLine(priya, job.id, { line_type: "labour", service_id: svcs[1] });
+  assert.deepEqual(await nos(), [1, 2, 3]);
+  const b = await addJobLine(priya, job.id, { line_type: "labour", service_id: svcs[2] });
+  await removeLine(priya, a.id);
+  assert.deepEqual(await nos(), [1, 2, 3]);
+  assert.equal((await adminQuery("SELECT line_no FROM job_line WHERE id = $1", [b.id]))[0].line_no, 3);
+});

@@ -193,7 +193,8 @@ export function WorkLines(p: {
         )}</tbody>
         {p.canSeePrices && p.lines.some((l) => !l.removed) && <tfoot><tr className="livesum"><td colSpan={12} style={{ textAlign: "right" }}>
           {/* UAT, 3 Dec: the totals follow what is typed in the lines, before Save. Declined and deferred work is left out. */}
-          Lines before VAT <b data-sum="taxable">{fmtAED(sumOf(p.lines).taxable)}</b> · VAT <b data-sum="vat">{fmtAED(sumOf(p.lines).vat)}</b> · Total AED <b data-sum="total">{fmtAED(sumOf(p.lines).total)}</b></td></tr></tfoot>}
+          {/* Codex UAT, 3 Dec: this follows the lines as typed; the quotation's saved total is shown in its own card. */}
+          Work above (as typed): before VAT <b data-sum="taxable">{fmtAED(sumOf(p.lines).taxable)}</b> · VAT <b data-sum="vat">{fmtAED(sumOf(p.lines).vat)}</b> · Total AED <b data-sum="total">{fmtAED(sumOf(p.lines).total)}</b></td></tr></tfoot>}
       </table></div>
       {p.save}
       {p.canEdit && p.open && groups.some((x) => x.removable) && (
@@ -285,7 +286,7 @@ export function QuotationPanel(p: {
           <div className="row" style={{ alignItems: "center" }}>
             <div><b>{q.doc_no}</b> <Status s={q.status} /> <span className="muted small">valid until {q.valid_until.split("-").reverse().join("/")}</span>
 </div>
-            {p.canSeePrices && <div className="right">Taxable <Money v={q.taxable_total} /> · VAT <Money v={q.vat_total} /> · <b>Total AED <Money v={q.grand_total} /></b> · approved <Money v={q.approved_total} /></div>}
+            {p.canSeePrices && <div className="right">{q.status === "draft" && D(q.grand_total ?? 0).isZero() ? <span className="muted">Not saved yet: press Save quotation · </span> : <span className="muted">Saved quotation: </span>}Taxable <Money v={q.taxable_total} /> · VAT <Money v={q.vat_total} /> · <b>Total AED <Money v={q.grand_total} /></b> · approved <Money v={q.approved_total} /></div>}
           </div>
           {q.internal_approval_reason && <div className="flash warn" style={{ marginTop: 8 }}>{q.internal_approval_reason}</div>}
           {/* On the job card the work is listed once, in Job lines (UAT, 2 Dec: it showed twice); the quotation shows its totals. */}
