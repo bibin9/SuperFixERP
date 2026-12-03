@@ -1,4 +1,5 @@
 import { NameSelect } from "@/components/CarFields";
+import { KeepAbove } from "@/components/KeepAbove";
 import { PhotoUpload } from "@/components/PhotoUpload";
 import { RecordHistory } from "@/components/RecordHistory";
 import { RunForm, RunsTable } from "@/components/RunsPanel";
@@ -318,10 +319,12 @@ export default async function JobPage({ params, searchParams }: { params: Promis
               {who && <div className="small" style={{ marginTop: 4 }}><b>Who does this:</b> {who}{floorOnly && <> <Link href="/my-jobs">Open My jobs</Link></>}</div>}</div>
           </div>
           {/* A draft is saved with Save job card inside the check-in just above, so no second button here (UAT, 3 Dec). */}
-          {!spotHere && <div className="card nextstep nextact" id="move">
-            <div className="nextrow">
+          {/* UAT, 3 Dec: the next step floats at the bottom of the screen at every stage, so it is the one button to look for.
+              While the job card is still a draft, Save job card in the check-in is that button instead. */}
+          {(!spotHere || stepBtn) && <div className="card nextstep nextact" id="move">
+            <KeepAbove /><div className="nextrow">
               <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2></div>
-                            <div className="shrink">{nextBtn}</div>
+              <div className="shrink">{spotHere ? stepBtn : nextBtn}</div>
             </div>
           </div>}
           </>
@@ -364,9 +367,9 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                 </>}
               </form>
             ) : <CarDamage initial={job.damage_marks ?? []} readOnly />}
-            {/* One action spot right under the signature (UAT, 3 Dec): Save job card while something is changed, otherwise the next step. */}
+            {/* Save job card right under the signature while the check-in is changed; the next step floats at the bottom (UAT, 3 Dec). */}
             {canEdit && !["closed", "cancelled"].includes(job.status) && <div className="row checkin-act" style={{ marginTop: 10 }}>
-              <SaveSwitch form="checkin-form" saved={!draft} save={<button className="btn green" form="checkin-form">Save job card</button>} next={spotHere ? stepBtn : null}
+              <SaveSwitch form="checkin-form" saved={!draft} save={<button className="btn green" form="checkin-form">Save job card</button>} next={null}
                 saveNote={draft ? "Saves the odometer, fuel, vehicle details, damage, photos and signature." : "You changed the check-in: save it."} />
             </div>}
             {job.checkin_signature && <div className="sigshow"><div className="small muted">Signed by <b>{job.checkin_signed_name}</b> · {dt(job.checkin_signed_at)}</div>

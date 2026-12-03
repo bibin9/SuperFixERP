@@ -1,4 +1,5 @@
 import { summaryOf } from "@/lib/services/quote-flow";
+import { KeepAbove } from "@/components/KeepAbove";
 import { RecordHistory } from "@/components/RecordHistory";
 import { docHistory } from "@/lib/services/history";
 import { requireCtx } from "@/lib/session";
@@ -102,7 +103,7 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
           </div>
           {/* The button for the next step is at the bottom of the page (UAT, 2 Dec). */}
           <div className="card nextstep nextact">
-            <div className="nextrow">
+            <KeepAbove /><div className="nextrow">
               <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2></div>
               <div className="shrink">{action}</div>
             </div>

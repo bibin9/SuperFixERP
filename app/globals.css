@@ -910,3 +910,12 @@ html{scroll-padding-bottom:150px}
 /* UAT, 3 Dec: a part shows its stock here and at other branches, so the pick list wraps instead of cutting it off. */
 .ss-opt{white-space:normal;overflow-wrap:anywhere;line-height:1.35}.ss-list{min-width:min(420px,94vw)}
 .techjob .tj-line{padding:6px 0;border-bottom:1px solid var(--line,#eee)}.techjob .tj-line:last-of-type{border-bottom:0}
+.iconbtn{border:1px solid var(--line,#ddd);background:transparent;border-radius:8px;width:32px;height:32px;cursor:pointer;color:var(--late,#b42318);font-size:15px;line-height:1}.iconbtn:hover{background:#fef3f2}
+/* UAT, 3 Dec: the next-step button floats at the bottom of the screen on every step of the job journey (enquiry,
+   quotation, job card), like the Save bar. It sits last on the page, so it never covers the last row; while a Save
+   bar is showing on the page, that bar is the one that floats. */
+.main > .nextact{order:90;position:sticky;bottom:0;z-index:6;margin-bottom:0;padding:10px 14px;border-left-color:var(--green,#16a34a);background:var(--bg2,#f6f8fb);box-shadow:0 -6px 16px rgba(15,23,42,.08)}
+.main:has(> #checkin) > .nextact{order:90}
+.main:has(.savebar.sticky) > .nextact{position:static;box-shadow:none}
+.main > .nextact .nextrow h2{font-size:16px}
+.main > .nextact .nextrow .small.muted{font-size:11px}
