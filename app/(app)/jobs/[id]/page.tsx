@@ -325,7 +325,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
               While the job card is still a draft, Save job card in the check-in is that button instead. */}
           {(!spotHere || stepBtn) && <div className="card nextstep nextact" id="move">
             <KeepAbove /><div className="nextrow">
-              <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2></div>
+              {/* Codex UAT, 3 Dec: the heading is shown once, at the top; the floating bar carries only the button. */}<span className="vh">Next step: {title}</span>
               <div className="shrink">{spotHere ? stepBtn : nextBtn}</div>
             </div>
           </div>}

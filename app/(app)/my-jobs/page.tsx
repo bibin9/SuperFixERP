@@ -54,6 +54,8 @@ export default async function MyJobs({ searchParams }: { searchParams: Promise<R
       {cards.map(({ job: j, lines }) => {
         const st = (s: string) => lines.filter((l) => l.state === s);
         const working = st("working"), paused = st("paused"), fresh = st("not_started"), done = st("done");
+        // Codex UAT, 3 Dec: after a failed quality check the finished work shows as rework, with Start rework.
+        const rework = lines.filter((l) => l.rework);
         // UAT, 3 Dec: one time for the whole job card; lines clocked together are counted once.
         const total = j.job_minutes, std = Math.round(j.job_std * 100) / 100;
         const startLabel = lines.length === 1 ? (paused.length ? "Resume" : "Clock in") : working.length ? `Start the new work too (${fresh.length + paused.length})` : !fresh.length ? `Resume all (${paused.length})` : `Clock in on all (${fresh.length + paused.length})`;
@@ -68,17 +70,20 @@ export default async function MyJobs({ searchParams }: { searchParams: Promise<R
             <div key={l.line_id} className="tj-line">
               <div className="tj-task">{l.description}{l.extra_work && <> <span className="pill violet">Extra work, customer approved</span></>}</div>
               {c.length > 0 && <div className="small"><b>Customer&apos;s concern:</b> {c.join("; ")}</div>}
-              <div className={`small tj-state ${l.state}`}>{l.state === "working" ? "Working" : l.state === "paused" ? `Paused: ${label(l.pauseReason)}` : l.state === "done" ? "Work finished" : "Not started yet"}</div>
+              <div className={`small tj-state ${l.state}`}>{l.state === "working" ? "Working" : l.state === "paused" ? `Paused: ${label(l.pauseReason)}` : l.rework ? "Rework required" : l.state === "done" ? "Work finished" : "Not started yet"}</div>
             </div>); })}
-          {done.length === lines.length && <div className="small"><b>Next:</b> {j.work?.allDone ? "all work on this job is finished. The branch user sends it to the quality check." : `other work on ${j.doc_no} is still open${j.work ? ` (${[...new Set([...j.work.working, ...j.work.paused, ...j.work.waiting])].join(", ")})` : ""}. The job goes to the quality check when that is finished too.`}</div>}
-          {j.qcFailed.length > 0 && <div className="small" style={{ color: "var(--late)" }}>Quality check failed: {j.qcFailed.map((q: { label: string; note?: string }) => `${q.label}${q.note ? ` (${q.note})` : ""}`).join(", ")}</div>}
+          {rework.length > 0 && <div className="flash err small" style={{ margin: "8px 0" }}><b>Rework required.</b> The quality check failed: {j.qcFailed.map((q: { label: string; note?: string }) => `${q.label}${q.note ? ` (${q.note})` : ""}`).join(", ")}. Fix it, then tap Work finished.</div>}
+          {done.length === lines.length && !rework.length && j.qcFailed.length > 0 && <div className="small"><b>Next:</b> rework finished. The branch user checks the car again (quality check).</div>}
+          {done.length === lines.length && !rework.length && !j.qcFailed.length && <div className="small"><b>Next:</b> {j.work?.allDone ? "all work on this job is finished. The branch user sends it to the quality check." : `other work on ${j.doc_no} is still open${j.work ? ` (${[...new Set([...j.work.working, ...j.work.paused, ...j.work.waiting])].join(", ")})` : ""}. The job goes to the quality check when that is finished too.`}</div>}
+          {j.qcFailed.length > 0 && !rework.length && <div className="small" style={{ color: "var(--late)" }}>Earlier quality check failed: {j.qcFailed.map((q: { label: string; note?: string }) => `${q.label}${q.note ? ` (${q.note})` : ""}`).join(", ")}</div>}
           {askSwitch === j.job_id && <div className="flash err">{sp.err}
             {clockForm("clock_in", <button className="btn big">Yes, switch to this job</button>, <input type="hidden" name="confirm" value="1" />)}</div>}
           {(fresh.length > 0 || paused.length > 0) && clockForm("clock_in", <button className="btn green big">{startLabel}</button>)}
           {working.length > 0 && clockForm("pause", <button className="btn amber big">Pause</button>,
             <select name="reason" data-add="list:pause_reason" required defaultValue="" aria-label="Pause reason" style={{ marginTop: 8, minHeight: 48 }}><option value="" disabled>Pause reason</option>{reasons.map((r) => <option key={r.code} value={r.code}>{r.name_en}</option>)}</select>)}
           {(working.length > 0 || paused.length > 0) && clockForm("clock_out", <button className="btn ghost big">Work finished (clock out)</button>)}
-          {done.length === lines.length && clockForm("clock_in", <button className="btn ghost sm">Not finished after all? Clock in again</button>)}
+          {rework.length > 0 && clockForm("clock_in", <button className="btn green big">Start rework</button>)}
+          {done.length === lines.length && !rework.length && clockForm("clock_in", <button className="btn ghost sm">Not finished after all? Clock in again</button>)}
           <ExtraWorkButton id={`extra-${j.job_id}`} jobId={j.job_id} back="/my-jobs" className="btn ghost big" />
           {/* UAT, 3 Dec: the part request opens here; the job card page is not the technician's screen. */}
           <Popup id={`part-${j.job_id}`} title="Ask the store for a part" label="Need part" className="btn ghost big">

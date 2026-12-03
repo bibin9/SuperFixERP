@@ -10,7 +10,7 @@ export default async function Settings({ searchParams }: { searchParams: Promise
   const groups = [...new Set(rows.map((r) => r.grp))];
   return (
     <>
-      <PageHead title="Settings" sub="Every threshold and switch lives here, never in code. Changes are logged with old and new values." />
+      <PageHead title="Settings" sub="Limits, rules and switches for the whole business. Each change is recorded with the old and new value." />
       <Flash sp={sp} />
       <p className="muted">Colours, logo, text size and night mode are on <a href="/admin/style">Look and night mode</a>.</p>
       {groups.map((g) => (

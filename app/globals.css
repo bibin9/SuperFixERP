@@ -599,7 +599,7 @@ th{font-size:11.5px;letter-spacing:.6px}
   .main table:has(tbody :is(input:not([type=hidden]),select,textarea)):not(.keep-grid) td:empty,
   .main table:has(tbody :is(input:not([type=hidden]),select,textarea)):not(.keep-grid) td:has(>input[type=hidden]:only-child){display:none}
   .main table:has(tbody :is(input:not([type=hidden]),select,textarea)):not(.keep-grid) td>*{min-width:0;max-width:100%}
-  .main table:has(tbody :is(input:not([type=hidden]),select,textarea)):not(.keep-grid) td :is(input:not([type=checkbox]):not([type=radio]),select,textarea){width:100%!important}
+  .main table:has(tbody :is(input:not([type=hidden]),select,textarea)):not(.keep-grid) td :is(input:not([type=checkbox]):not([type=radio]),select:not([data-ss="1"]),textarea){width:100%!important}
   .main table:has(tbody :is(input:not([type=hidden]),select,textarea)):not(.keep-grid) td input[type=checkbox]{justify-self:start}
   /* top bar: branch picker and buttons share one line */
   .top>select,.top .branchpick select{min-width:0;max-width:46vw}
@@ -931,3 +931,19 @@ html{scroll-padding-bottom:150px}
 .quickjob:not(:has(tr.qmore)) .qmorebtn,.quickjob:has(.qmorelines:checked) .qmorebtn{display:none}
 .quickjob .picker{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.quickjob .picker>select{flex:1 1 240px}
 .quickjob details.quickmore{margin-top:10px}.quickjob details.quickmore>summary{cursor:pointer;color:var(--blue,#2563eb)}
+/* Codex UAT, 3 Dec: on a phone the Quick job page was 559 px wide (a hidden search-box select was stretched to full
+   width, above), and the extra lines and the discount column showed although folded. */
+@media (max-width:640px){
+  .main .quickjob table tr.qmore{display:none!important}
+  .main .quickjob:has(.qmorelines:checked) table tr.qmore{display:block!important}
+  .main .quickjob table td.qd{display:none!important}
+  .main .quickjob:has(.qdisc:checked) table td.qd{display:grid!important}
+  .main .quickjob table tbody td:first-child{grid-template-columns:minmax(0,1fr)!important}
+  .main .quickjob table tbody td:first-child::before{content:none!important}
+  .main .quickjob table tfoot td{display:block!important;text-align:right!important}
+  .main .quickjob table tfoot td::before{content:none!important}
+}
+/* Codex UAT, 3 Dec: the floating Save / next-step bar covered the line being typed in. A field reached with Tab or a
+   tap is scrolled to sit above the bar, and the bar's note is folded away on short screens. */
+html:has(.savebar.sticky),html:has(.main > .nextact){scroll-padding-bottom:150px}
+@media (max-height:800px){.savebar.sticky .savenote{display:none}}
