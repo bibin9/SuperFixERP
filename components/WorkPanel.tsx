@@ -8,7 +8,8 @@ import { serialAction } from "@/app/actions-ops";
 import { addPickedLineAction, requestPartFromBranchAction, orderPartAction } from "@/app/actions-quote";
 import type { LineSourcing } from "@/lib/services/part-sourcing";
 import { Link, Money, Status } from "./ui";
-import { D } from "@/lib/money";
+import { D, fmtAED } from "@/lib/money";
+import { QuickAdd } from "./QuickAdd";
 import { Popup } from "./Popup";
 import { ConfirmButton } from "./ConfirmButton";
 import type { QuickSpec } from "@/lib/services/quick-add";
@@ -21,6 +22,19 @@ type Masters = { services: Row[]; items: Row[]; technicians: Row[]; bundles?: Ro
  * Work lines and the quotation, shared by the enquiry (before the job card) and the job card
  * (extra work). The owner decides where new lines go; the enquiry id keys the quotation.
  */
+/** VAT rate of a line's tax code: standard rated (and reverse charge) 5%, the rest 0%. */
+const vatRate = (code: string | null | undefined) => (["SR", "RC"].includes(code ?? "SR") ? "0.05" : "0");
+/** Totals of the lines the customer may still pay for (not removed, declined, deferred or withdrawn). */
+function sumOf(lines: Row[]) {
+  let taxable = D(0), vat = D(0);
+  for (const l of lines) {
+    if (l.removed || ["declined", "deferred", "withdrawn"].includes(l.approval_status) || !("unit_price" in l)) continue;
+    const net = D(D(l.qty).mul(l.unit_price ?? 0).minus(l.discount_amount ?? 0).toFixed(2));
+    taxable = taxable.plus(net); vat = vat.plus(D(net.mul(vatRate(l.vat_code)).toFixed(2)));
+  }
+  return { taxable: taxable.toFixed(2), vat: vat.toFixed(2), total: taxable.plus(vat).toFixed(2) };
+}
+
 export function WorkLines(p: {
   owner: { kind: "enquiry" | "job"; id: string }; back: string; lines: Row[]; m: Masters; canEdit: boolean; canSeePrices: boolean;
   canIssue?: boolean; canWithdraw?: boolean; billedIds?: string[]; discountEdit: boolean; priceEdit: boolean; open: boolean; quick?: { items?: QuickSpec | null; services?: QuickSpec | null };
@@ -70,14 +84,16 @@ export function WorkLines(p: {
           place, and the empty row at the bottom adds work: pick the work or part first, then qty and price. */}
       {/* UAT retest, 3 Dec: on a quotation, discount and stock details stay folded until asked for. */}
       {!isJob && <label className="small ldtoggle"><input type="checkbox" className="showld" defaultChecked={p.lines.some((l) => !l.removed && D(l.discount_amount ?? 0).gt(0))} /> Show discount and stock details</label>}
-      <div className={`tablewrap${isJob ? " ldall" : ""}`}><table className="linetable">
+      <div className={`tablewrap${isJob ? " ldall" : ""}`} data-live-scope=""><table className="linetable">
         <thead><tr><th>#</th><th>Work or part</th><th>For customer concern</th><th className="num">Qty / hrs</th>{p.canSeePrices && <th className="num">Unit price</th>}{p.canSeePrices && <th className="num ld">Discount</th>}{p.canSeePrices && <th className="num">Line total</th>}<th>Customer</th><th className="ld">Parts</th>{isJob && <th>Technician</th>}<th><span className="vh">Actions</span></th></tr></thead>
         <tbody>{p.lines.map((l) => {
           // Editable in place: not answered by the customer yet, nothing issued, and the page is open for changes.
           const ed = p.canEdit && p.open && l.approval_status === "pending" && !D(l.issued_qty ?? 0).gt(0);
           const service = l.item_type === "service";
+          const live = p.canSeePrices && "unit_price" in l;
           return (
-          <tr key={l.id}>
+          <tr key={l.id} {...(live ? { "data-live": "", "data-qty": String(l.qty), "data-price": String(l.unit_price ?? 0), "data-disc": String(l.discount_amount ?? 0), "data-rate": vatRate(l.vat_code) } : {})}
+            {...(l.removed || ["declined", "deferred", "withdrawn"].includes(l.approval_status) ? { "data-skip": "" } : {})}>
             <td>{l.line_no}</td>
             <td>{(() => {
               // Click the line to see what can be done with it (UAT, 2 Dec: too many buttons on the job card).
@@ -113,10 +129,10 @@ export function WorkLines(p: {
               {l.extra_work && <span className="pill violet">Extra work{l.approval_status === "pending" ? ": waiting for the customer" : l.approval_status === "approved" ? ": customer approved" : ""}</span>}
               {l.below_margin && <span className="pill red">Needs manager approval: price below allowed level</span>}</td>
             <td className="small">{ed ? concernPick(`ln.${l.id}.for_request`, "save-quote", l.for_request ?? "", false) : (l.for_request ?? <span className="muted">Not linked</span>)}</td>
-            <td className="num">{ed ? <input form="save-quote" name={`ln.${l.id}.qty`} defaultValue={D(l.qty).toString()} inputMode="decimal" aria-label="Quantity or hours" style={{ width: 70, minWidth: 60 }} /> : D(l.qty).toString()}</td>
-            {p.canSeePrices && <td className="num">{ed && (p.priceEdit || l.line_type === "outside") && "unit_price" in l ? <input form="save-quote" name={`ln.${l.id}.unit_price`} defaultValue={D(l.unit_price).toFixed(2)} inputMode="decimal" aria-label="Unit price" style={{ width: 90, minWidth: 70 }} /> : <Money v={l.unit_price} />}</td>}
-            {p.canSeePrices && <td className="num ld">{ed && p.discountEdit && "discount_amount" in l ? <input form="save-quote" name={`ln.${l.id}.discount_amount`} defaultValue={D(l.discount_amount).toFixed(2)} inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /> : "discount_amount" in l ? <Money v={l.discount_amount} /> : "—"}</td>}
-            {p.canSeePrices && <td className="num">{"unit_price" in l ? <Money v={D(l.qty).mul(l.unit_price ?? 0).minus(l.discount_amount ?? 0).toFixed(2)} /> : "—"}</td>}
+            <td className="num">{ed ? <input form="save-quote" data-f="qty" name={`ln.${l.id}.qty`} defaultValue={D(l.qty).toString()} inputMode="decimal" aria-label="Quantity or hours" style={{ width: 70, minWidth: 60 }} /> : D(l.qty).toString()}</td>
+            {p.canSeePrices && <td className="num">{ed && (p.priceEdit || l.line_type === "outside") && "unit_price" in l ? <input form="save-quote" data-f="price" name={`ln.${l.id}.unit_price`} defaultValue={D(l.unit_price).toFixed(2)} inputMode="decimal" aria-label="Unit price" style={{ width: 90, minWidth: 70 }} /> : <Money v={l.unit_price} />}</td>}
+            {p.canSeePrices && <td className="num ld">{ed && p.discountEdit && "discount_amount" in l ? <input form="save-quote" data-f="disc" name={`ln.${l.id}.discount_amount`} defaultValue={D(l.discount_amount).toFixed(2)} inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /> : "discount_amount" in l ? <Money v={l.discount_amount} /> : "—"}</td>}
+            {p.canSeePrices && <td className="num">{"unit_price" in l ? <span className="num" data-lt="">{fmtAED(D(l.qty).mul(l.unit_price ?? 0).minus(l.discount_amount ?? 0).toFixed(2))}</span> : "—"}</td>}
             <td><Status s={l.approval_status} /></td>
             <td className="small ld">{service ? <span className="muted">service, not from the store</span> : l.item_id && l.approval_status !== "deferred" ? (isJob ? <>
               {l.committed_qty !== null && l.committed_qty !== undefined && <div>committed {D(l.committed_qty).toString()}{D(l.back_ordered ?? 0).gt(0) && !p.sourcing?.lines[l.id] && <span className="pill amber"> back-ordered {D(l.back_ordered).toString()}</span>}</div>}
@@ -145,6 +161,10 @@ export function WorkLines(p: {
                 <optgroup label="Other"><option value="outside">Outside work (type the description)</option></optgroup>
               </select>
               <AutoAddPick form="new-line-form" /></div>
+              {/* Regression found 3 Dec: a part or service not on the list is added right here and put on the line. */}
+              {(p.quick?.services || p.quick?.items) && <div style={{ display: "flex", gap: 6, marginTop: 4, flexWrap: "wrap" }}>
+                {p.quick?.services && <QuickAdd spec={p.quick.services} target="pick" prefix="svc:" label="+ New service" />}
+                {p.quick?.items && <QuickAdd spec={p.quick.items} target="pick" prefix="item:" label="+ New part" />}</div>}
               {/* Shown only for outside work, and the scanner only when asked for (UAT, 3 Dec: less on the screen). */}
               <input form="new-line-form" name="description" placeholder="Description of the outside work" aria-label="Description" style={{ marginTop: 4 }} hidden />
               <details className="scanmore"><summary className="small">Scan a barcode</summary><ScanBox select="pick" label="Scan a part barcode" /></details></td>
@@ -157,6 +177,9 @@ export function WorkLines(p: {
             <td><form id="new-line-form" action={addPickedLineAction}>{hidden}{key()}</form></td>
           </tr>
         )}</tbody>
+        {p.canSeePrices && p.lines.some((l) => !l.removed) && <tfoot><tr className="livesum"><td colSpan={12} style={{ textAlign: "right" }}>
+          {/* UAT, 3 Dec: the totals follow what is typed in the lines, before Save. Declined and deferred work is left out. */}
+          Lines before VAT <b data-sum="taxable">{fmtAED(sumOf(p.lines).taxable)}</b> · VAT <b data-sum="vat">{fmtAED(sumOf(p.lines).vat)}</b> · Total AED <b data-sum="total">{fmtAED(sumOf(p.lines).total)}</b></td></tr></tfoot>}
       </table></div>
       {p.save}
       {p.canEdit && p.open && groups.some((x) => x.removable) && (

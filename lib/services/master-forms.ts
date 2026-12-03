@@ -36,7 +36,7 @@ export const MASTERS: MDef[] = [
   { key: "services", title: "Services and labour rates", group: "Front office", table: "service", pk: ["id"], autoId: true, hasActive: true, order: "code",
     note: "Labour operations with standard time and labour rate. A job line copies these when it is added; later changes do not alter open work.",
     fields: [
-      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9-]{2,20}$", hint: "Capitals, digits and dashes" },
+      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9\\-]{2,20}$", hint: "Capitals, digits and dashes" },
       { name: "name_en", label: "Name (English)", type: "text", required: true }, { name: "name_ar", label: "Name (Arabic)", type: "text" },
       { name: "category", label: "Category", type: "select", lookup: "service_category", required: true },
       { name: "standard_hours", label: "Standard hours", type: "number", dp: 4, min: 0, required: true },
@@ -91,7 +91,7 @@ export const MASTERS: MDef[] = [
   { key: "suppliers", title: "Suppliers", group: "Stock", table: "supplier", pk: ["id"], autoId: true, hasActive: true, order: "code",
     note: "Suppliers for purchase orders and bills. A supplier with a TRN can be charged VAT; a supplier without one cannot.",
     fields: [
-      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9-]{2,20}$", hint: "Capitals, digits and dashes" },
+      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9\\-]{2,20}$", hint: "Capitals, digits and dashes" },
       { name: "name_en", label: "Name (English)", type: "text", required: true }, { name: "name_ar", label: "Name (Arabic)", type: "text" },
       { name: "trn", label: "TRN", type: "text", rule: "trn", hint: "15 digits starting 100" },
       { name: "trade_licence", label: "Trade licence", type: "text" },
@@ -222,14 +222,14 @@ export const MASTERS: MDef[] = [
   { key: "departments", title: "Departments", group: "HR and payroll", module: "hr", table: "department", pk: ["id"], autoId: true, hasActive: true, order: "code",
     note: "Departments for the employee file, the org chart and payroll reports.",
     fields: [
-      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9-]{2,20}$", hint: "Capital letters, digits or -, 2 to 20" },
+      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9\\-]{2,20}$", hint: "Capital letters, digits or -, 2 to 20" },
       { name: "name_en", label: "Name", type: "text", required: true }, { name: "name_ar", label: "Name (Arabic)", type: "text" },
       { name: "head_employee_id", label: "Head of department", type: "select", sql: "SELECT id::text, emp_no || ' · ' || first_name || ' ' || last_name FROM employee WHERE status = 'active' ORDER BY first_name" },
     ] },
   { key: "designations", title: "Designations", group: "HR and payroll", module: "hr", table: "designation", pk: ["id"], autoId: true, hasActive: true, order: "code",
     note: "Job titles printed on letters and the WPS file. Login role: the login each employee with this job title gets automatically (Admin is never given automatically).",
     fields: [
-      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9-]{2,20}$", hint: "Capital letters, digits or -, 2 to 20" },
+      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9\\-]{2,20}$", hint: "Capital letters, digits or -, 2 to 20" },
       { name: "name_en", label: "Name", type: "text", required: true }, { name: "name_ar", label: "Name (Arabic)", type: "text" },
       { name: "login_role", label: "Login role", type: "select", required: true,
         values: [["technician", "Technician"], ["branch_user", "Branch user"], ["procurement", "Procurement (head office)"], ["none", "No login"]] },
@@ -237,14 +237,14 @@ export const MASTERS: MDef[] = [
   { key: "wps-agents", title: "WPS agents (banks and exchange houses)", group: "HR and payroll", module: "hr", table: "wps_agent", pk: ["id"], autoId: true, hasActive: true, order: "code",
     note: "The bank or exchange house that pays each employee. One salary file (SIF) is made per agent.",
     fields: [
-      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9-]{2,20}$", hint: "Capital letters, digits or -, 2 to 20" },
+      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9\\-]{2,20}$", hint: "Capital letters, digits or -, 2 to 20" },
       { name: "name", label: "Name", type: "text", required: true },
       { name: "routing_code", label: "Routing code", type: "text", required: true, pattern: "^[0-9]{9}$", hint: "9 digits, from the bank" },
     ] },
   { key: "shifts", title: "Shifts", group: "HR and payroll", module: "hr", table: "shift", pk: ["id"], autoId: true, hasActive: true, order: "code",
     note: "Working hours used by the roster and attendance (late and early marks after the grace minutes).",
     fields: [
-      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9-]{1,20}$", hint: "Capital letters, digits or -" },
+      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9\\-]{1,20}$", hint: "Capital letters, digits or -" },
       { name: "name", label: "Name", type: "text", required: true },
       { name: "start_time", label: "Starts", type: "time", required: true }, { name: "end_time", label: "Ends", type: "time", required: true },
       { name: "break_minutes", label: "Break (minutes)", type: "number", required: true, dp: 0, min: 0, max: 240 },

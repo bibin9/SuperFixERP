@@ -28,6 +28,7 @@ import { ScrollTopAfterSave } from "@/components/ScrollTopAfterSave";
 import { quickKinds } from "@/lib/services/quick-add";
 import { Suspense } from "react";
 import { KeepPlace } from "@/components/KeepPlace";
+import { LiveTotals } from "@/components/LiveTotals";
 import { cookies } from "next/headers";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { getStyle, modeFrom } from "@/lib/services/style";
@@ -191,7 +192,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </header>
         <main className="main">{children}</main>
         {/* Labels the phone card lists before first paint, so nothing shifts when the page hydrates. */}
-        <script dangerouslySetInnerHTML={{ __html: PHONE_TABLES_INLINE }} /><PhoneTables /><ListPager user={ctx.userId} defaultSize={pageSize} /><RecentSearch user={ctx.userId} /><AutoLabels /><AddNewEverywhere kinds={quickKinds(ctx)} /><SearchSelects /><FileSizeGuard /><Suspense fallback={null}><FormErrors /><ScrollTopAfterSave /><KeepPlace /></Suspense><FieldRules />
+        <script dangerouslySetInnerHTML={{ __html: PHONE_TABLES_INLINE }} /><PhoneTables /><ListPager user={ctx.userId} defaultSize={pageSize} /><RecentSearch user={ctx.userId} /><AutoLabels /><AddNewEverywhere kinds={quickKinds(ctx)} /><SearchSelects /><FileSizeGuard /><Suspense fallback={null}><FormErrors /><ScrollTopAfterSave /><KeepPlace /></Suspense><LiveTotals /><FieldRules />
       </div>
     </div>
   );

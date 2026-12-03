@@ -19,7 +19,7 @@ export async function masters(ctx: Ctx) {
          FROM item i WHERE i.active ORDER BY i.part_no`, [ctx.currentBranchId ?? null])).rows,
     branches: (await c.query("SELECT id, code, name_en FROM branch WHERE active ORDER BY code")).rows,
     suppliers: (await c.query("SELECT id, code, name_en FROM supplier WHERE active ORDER BY name_en")).rows,
-    taxCodes: (await c.query("SELECT code, name FROM tax_code WHERE active ORDER BY code")).rows,
+    taxCodes: (await c.query("SELECT code, name, rate FROM tax_code WHERE active ORDER BY code")).rows,
     bays: ctx.currentBranchId ? (await c.query("SELECT id, code FROM bay WHERE branch_id = $1 AND active ORDER BY code", [ctx.currentBranchId])).rows : [],
     paymentMethods: (await c.query("SELECT code, name, needs_reference FROM payment_method WHERE active ORDER BY sort, name")).rows,
     lookups: (await c.query("SELECT list, code, name_en FROM lookup_value WHERE active ORDER BY list, sort")).rows,

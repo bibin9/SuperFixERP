@@ -12,7 +12,7 @@ import { ConfirmButton } from "@/components/ConfirmButton";
 import { Popup } from "@/components/Popup";
 import { Flash, Link, Money, PageHead, Status, dt, label } from "@/components/ui";
 import { PurchTabs } from "@/components/PurchTabs";
-import { D } from "@/lib/money";
+import { D, fmtAED } from "@/lib/money";
 
 export default async function PoPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
@@ -33,17 +33,17 @@ export default async function PoPage({ params, searchParams }: { params: Promise
       <div className="card">
         {/* Lines are changed in the table itself (UAT, 2 Dec): edit qty, price, discount or tax in place, and add a line in the
             empty row at the bottom: pick the item first. */}
-        <div className="tablewrap"><table className="linetable">
+        <div className="tablewrap" data-live-scope=""><table className="linetable">
           <thead><tr><th>#</th><th>Item</th><th>For job</th><th className="num">Qty</th><th className="num">Received</th>{cost && <th className="num">Unit price</th>}{cost && <th className="num">Discount</th>}<th>Tax</th>{cost && <th className="num">Net</th>}{cost && <th className="num">VAT</th>}<th><span className="vh">Actions</span></th></tr></thead>
           <tbody>{lines.map((l) => {
             const ed = editable && !D(l.received_qty).gt(0);
             return (
-            <tr key={l.id}><td>{l.line_no}</td><td>{l.description}</td><td>{l.job_id ? <Link href={`/jobs/${l.job_id}`}>{l.job_no}</Link> : "—"}</td>
-              <td className="num">{ed ? <input form="po-lines" name={`ln.${l.id}.qty`} defaultValue={D(l.qty).toString()} inputMode="decimal" aria-label="Quantity" style={{ width: 80, minWidth: 60 }} /> : D(l.qty).toString()}</td><td className="num">{D(l.received_qty).toString()}</td>
-              {cost && <td className="num">{ed ? <input form="po-lines" name={`ln.${l.id}.unit_price`} defaultValue={D(l.unit_price).toFixed(2)} inputMode="decimal" aria-label="Unit price" style={{ width: 100, minWidth: 70 }} /> : <Money v={l.unit_price} />}</td>}
-              {cost && <td className="num">{ed ? <input form="po-lines" name={`ln.${l.id}.discount`} defaultValue={D(l.discount ?? 0).toFixed(2)} inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /> : <Money v={l.discount} />}</td>}
-              <td>{ed ? <select form="po-lines" name={`ln.${l.id}.vat_code`} data-search="off" defaultValue={l.vat_code} aria-label="Tax">{m.taxCodes.map((t) => <option key={t.code} value={t.code}>{t.code}</option>)}</select> : l.vat_code}</td>
-              {cost && <td className="num"><Money v={l.net_amount} /></td>}{cost && <td className="num"><Money v={l.vat_amount} /></td>}
+            <tr key={l.id} {...(cost ? { "data-live": "", "data-qty": String(l.qty), "data-price": String(l.unit_price), "data-disc": String(l.discount ?? 0), "data-rate": String(m.taxCodes.find((t) => t.code === l.vat_code)?.rate ?? 0) } : {})}><td>{l.line_no}</td><td>{l.description}</td><td>{l.job_id ? <Link href={`/jobs/${l.job_id}`}>{l.job_no}</Link> : "—"}</td>
+              <td className="num">{ed ? <input form="po-lines" data-f="qty" name={`ln.${l.id}.qty`} defaultValue={D(l.qty).toString()} inputMode="decimal" aria-label="Quantity" style={{ width: 80, minWidth: 60 }} /> : D(l.qty).toString()}</td><td className="num">{D(l.received_qty).toString()}</td>
+              {cost && <td className="num">{ed ? <input form="po-lines" data-f="price" name={`ln.${l.id}.unit_price`} defaultValue={D(l.unit_price).toFixed(2)} inputMode="decimal" aria-label="Unit price" style={{ width: 100, minWidth: 70 }} /> : <Money v={l.unit_price} />}</td>}
+              {cost && <td className="num">{ed ? <input form="po-lines" data-f="disc" name={`ln.${l.id}.discount`} defaultValue={D(l.discount ?? 0).toFixed(2)} inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /> : <Money v={l.discount} />}</td>}
+              <td>{ed ? <select form="po-lines" data-f="vat" name={`ln.${l.id}.vat_code`} data-search="off" defaultValue={l.vat_code} aria-label="Tax">{m.taxCodes.map((t) => <option key={t.code} value={t.code} data-rate={String(t.rate ?? 0)}>{t.code}</option>)}</select> : l.vat_code}</td>
+              {cost && <td className="num"><span className="num" data-lt="">{fmtAED(l.net_amount)}</span></td>}{cost && <td className="num"><span className="num" data-lvat="">{fmtAED(l.vat_amount)}</span></td>}
               <td style={{ whiteSpace: "nowrap" }}>{ed && <form action={poLineAction} data-keep-place style={{ display: "inline" }}><input type="hidden" name="po_id" value={id} /><button name="remove" value={l.id} className="btn ghost sm" formNoValidate>Remove</button></form>}</td></tr>
             );
           })}{!lines.length && !editable && <tr><td colSpan={11} className="muted">No lines yet.</td></tr>}
@@ -61,7 +61,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
               <td><form id="po-new-line" action={poLineAction}><input type="hidden" name="po_id" value={id} /><button className="btn green sm">Add</button></form></td>
             </tr>
           )}</tbody>
-          {cost && lines.length > 0 && <tfoot><tr><td colSpan={8}>Total</td><td className="num"><Money v={po.net_total} /></td><td className="num"><Money v={po.vat_total} /></td><td className="num"><Money v={po.grand_total} /></td></tr></tfoot>}
+          {cost && lines.length > 0 && <tfoot><tr><td colSpan={8}>Total</td><td className="num"><b data-sum="taxable">{fmtAED(po.net_total)}</b></td><td className="num"><b data-sum="vat">{fmtAED(po.vat_total)}</b></td><td className="num"><b data-sum="total">{fmtAED(po.grand_total)}</b></td></tr></tfoot>}
         </table></div>
         {/* One Save for the lines (UAT, 2 Dec): edits in the table are saved here, or with Submit for approval. */}
         <form action={poLineAction} id="po-lines" hidden><input type="hidden" name="po_id" value={id} /><input type="hidden" name="save" value="1" /></form>
