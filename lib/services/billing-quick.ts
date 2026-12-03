@@ -140,6 +140,8 @@ export async function reviseAtBilling(ctx: Ctx, jobId: string, edits: Record<str
       reprice.add(l.job_line_id);
       changes.push({ line: l.description, qty: { old: D(l.qty).toString(), new: qty.toString() }, price: { old: l.unit_price, new: price.toFixed(2) }, discount: { old: curDisc.toFixed(2), new: disc.toFixed(2) } });
     }
+    // Line check, 3 Dec: a type chosen without its work or part was dropped without a word.
+    if (add && str(add.line_type) && !hasLine(add)) throw invalid(str(add.line_type) === "outside" ? "Type what the outside work is for the new line." : `Choose the ${str(add.line_type) === "labour" ? "service" : "part"} for the new line, or set it back to + Add a line.`);
     if (hasLine(add)) {
       const r = await addLineIn(c, ctx, { kind: "job", id: jobId }, add as Record<string, unknown>, true);
       reprice.add(r.id);

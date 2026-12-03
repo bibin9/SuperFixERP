@@ -921,3 +921,6 @@ html{scroll-padding-bottom:150px}
 .main:has(.savebar.sticky) > .nextact{position:static;box-shadow:none}
 .main > .nextact .nextrow h2{font-size:16px}
 .main > .nextact .nextrow .small.muted{font-size:11px}
+/* Invoice: add a line shows only the picker for the type chosen (line check, 3 Dec). */
+.addline .al-svc,.addline .al-item,.addline .al-desc{display:none;margin-top:6px}
+.addline:has(option[value=labour]:checked) .al-svc,.addline:has(option[value=part]:checked) .al-item,.addline:has(option[value=consumable]:checked) .al-item,.addline:has(option[value=outside]:checked) .al-desc{display:block}

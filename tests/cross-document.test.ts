@@ -121,6 +121,12 @@ test("editing lines on the invoice form does not approve extra work that is stil
   await recordDecisionsByStaff(priya, x.qid, Object.fromEntries((await qLines(x.qid)).filter((l) => l.decision === "pending").map((l) => [l.id, "approved"])), "phone", "Yes, do it");
   const r = await reviseAtBilling(priya, jobId, { [first.id]: { qty: "2" } });
   assert.equal(r.changed, 1);
+  // A new line with its type chosen but no part picked says so instead of being dropped.
+  await rejects(reviseAtBilling(priya, jobId, {}, { line_type: "part", qty: "2" }), "validation");
+  const svc = (await one("SELECT id FROM service WHERE active ORDER BY name_en LIMIT 1")).id;
+  const before = Number((await one("SELECT count(*) n FROM job_line WHERE job_card_id = $1 AND NOT removed", [jobId])).n);
+  await reviseAtBilling(priya, jobId, {}, { line_type: "labour", service_id: svc, qty: "1" });
+  assert.equal(Number((await one("SELECT count(*) n FROM job_line WHERE job_card_id = $1 AND NOT removed", [jobId])).n), before + 1);
 });
 
 test("cancelling a job closes its open part requests and extra-work reports; a closed request cannot be re-closed", async () => {
