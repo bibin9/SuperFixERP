@@ -7,7 +7,7 @@ import { requireCtx } from "@/lib/session";
 import { getPo } from "@/lib/services/purchasing";
 import { masters } from "@/lib/services/masters";
 import { can } from "@/lib/access";
-import { poLineAction, poStepAction } from "@/app/actions-ops";
+import { poLineAction, poStepAction, poSaveOrderAction } from "@/app/actions-ops";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Popup } from "@/components/Popup";
 import { Flash, Link, Money, PageHead, Status, dt, label } from "@/components/ui";
@@ -18,7 +18,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
   const ctx = await requireCtx();
   const { id } = await params;
   const sp = await searchParams;
-  const [{ po, lines, grns, grnLines, returns, returnReasons, approvals }, m] = await Promise.all([getPo(ctx, id), masters(ctx)]);
+  const [{ po, lines, grns, grnLines, returns, returnReasons, approvals, needsApproval }, m] = await Promise.all([getPo(ctx, id), masters(ctx)]);
   const qi = await quickSpec(ctx, "items");
   const b = po.branch_id;
   const cost = "grand_total" in po;
@@ -29,7 +29,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
       <PageHead title={`Purchase order ${po.doc_no}`} sub={`${po.supplier_name} · ${po.branch_code}${po.terms ? ` · ${po.terms}` : ""}`}><Status s={po.status} /></PageHead>
       <PurchTabs at="/purchasing" />
       <Flash sp={sp} />
-      {po.status === "approved" && editable && <div className="flash warn">Approved. Changing a line sends the order back for approval.</div>}
+      {po.status === "approved" && editable && needsApproval && <div className="flash warn">Approved. Changing a line sends the order back for approval.</div>}
       <div className="card">
         {/* Lines are changed in the table itself (UAT, 2 Dec): edit qty, price, discount or tax in place, and add a line in the
             empty row at the bottom: pick the item first. */}
@@ -44,7 +44,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
               {cost && <td className="num">{ed ? <input form="po-lines" name={`ln.${l.id}.discount`} defaultValue={D(l.discount ?? 0).toFixed(2)} inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /> : <Money v={l.discount} />}</td>}
               <td>{ed ? <select form="po-lines" name={`ln.${l.id}.vat_code`} data-search="off" defaultValue={l.vat_code} aria-label="Tax">{m.taxCodes.map((t) => <option key={t.code} value={t.code}>{t.code}</option>)}</select> : l.vat_code}</td>
               {cost && <td className="num"><Money v={l.net_amount} /></td>}{cost && <td className="num"><Money v={l.vat_amount} /></td>}
-              <td style={{ whiteSpace: "nowrap" }}>{ed && <form action={poLineAction} style={{ display: "inline" }}><input type="hidden" name="po_id" value={id} /><button name="remove" value={l.id} className="btn ghost sm" formNoValidate>Remove</button></form>}</td></tr>
+              <td style={{ whiteSpace: "nowrap" }}>{ed && <form action={poLineAction} data-keep-place style={{ display: "inline" }}><input type="hidden" name="po_id" value={id} /><button name="remove" value={l.id} className="btn ghost sm" formNoValidate>Remove</button></form>}</td></tr>
             );
           })}{!lines.length && !editable && <tr><td colSpan={11} className="muted">No lines yet.</td></tr>}
           {editable && (
@@ -66,8 +66,10 @@ export default async function PoPage({ params, searchParams }: { params: Promise
         {/* One Save for the lines (UAT, 2 Dec): edits in the table are saved here, or with Submit for approval. */}
         <form action={poLineAction} id="po-lines" hidden><input type="hidden" name="po_id" value={id} /><input type="hidden" name="save" value="1" /></form>
         <div className="row" style={{ marginTop: 12 }}>
-          {editable && lines.some((l) => !D(l.received_qty).gt(0)) && <div className="shrink"><button form="po-lines" className="btn">Save changes</button></div>}
-          {["draft", "rejected"].includes(po.status) && lines.length > 0 && can(ctx, "purchasing", "create", b) && <div className="shrink"><button form="po-lines" formAction={poStepAction} name="step" value="submit" className="btn">Submit for approval</button></div>}
+          {/* UAT, 3 Dec: one Save. With no approval (the default), it makes the order ready to send and receive. */}
+          {["draft", "rejected"].includes(po.status) && lines.length > 0 && can(ctx, "purchasing", "create", b)
+            ? <div className="shrink"><button form="po-lines" formAction={poSaveOrderAction} className="btn green">{needsApproval ? "Save and send for approval" : "Save order"}</button></div>
+            : editable && lines.some((l) => !D(l.received_qty).gt(0)) && <div className="shrink"><button form="po-lines" className="btn green">Save changes</button></div>}
           {["received", "partly_received"].includes(po.status) && (can(ctx, "purchasing", "edit", b) || can(ctx, "accounting", "create", b)) &&
             <Link className="btn shrink" href={`/purchasing/bills/new?supplier_id=${po.supplier_id}&po=${encodeURIComponent(po.doc_no)}`}>Enter the supplier&apos;s bill</Link>}
           {!["received", "cancelled", "partly_received"].includes(po.status) && can(ctx, "purchasing", "cancel", b) && <form action={poStepAction} className="shrink"><input type="hidden" name="po_id" value={id} /><ConfirmButton name="step" value="cancel" className="btn ghost red-text" message="Cancel this purchase order?">Cancel order</ConfirmButton></form>}

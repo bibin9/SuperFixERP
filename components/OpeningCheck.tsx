@@ -29,7 +29,7 @@ export function OpeningCheck({ action }: { action: (fd: FormData) => Promise<voi
       </div>
       <p className="small muted">Trade receivables and payables must equal the open bills behind them, branch by branch. Each branch must balance; put any difference on 3900 opening balance equity. Customers are matched by customer number and suppliers by code.</p>
       <div className="row"><button className="btn ghost shrink" disabled={pending}>{pending ? "Checking…" : "Check the files"}</button>
-        {plan && !plan.errors.length && <button className="btn green shrink" formAction={action} name="do" value="load">Load opening balances</button>}</div>
+        {plan && !plan.errors.length && <button className="btn green shrink" formAction={action}>Load opening balances</button>}</div>
       {state && !state.ok && <div className="flash err">{state.error}</div>}
       {plan && (
         <div style={{ marginTop: 12 }}>

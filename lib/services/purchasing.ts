@@ -47,6 +47,11 @@ export async function newPo(c: PoolClient, ctx: Ctx, b: string, supplierId: stri
   return { id: po.id as string, docNo };
 }
 
+/** UAT, 3 Dec: purchase orders need no approval unless the setting purchasing.po_approval is switched on. */
+export async function poNeedsApproval(c: PoolClient, branchId: string) {
+  return ["on", "true", "1", true].includes(await getSetting(c, "purchasing.po_approval", branchId, "off") as string | boolean);
+}
+
 async function lockPoForEdit(c: PoolClient, ctx: Ctx, poId: string) {
   const po = (await c.query("SELECT * FROM purchase_order WHERE id = $1 FOR UPDATE", [poId])).rows[0];
   if (!po) throw notFound("Purchase order");
@@ -56,8 +61,8 @@ async function lockPoForEdit(c: PoolClient, ctx: Ctx, poId: string) {
   if (po.status === "approved") {
     const rec = await c.query("SELECT 1 FROM po_line WHERE po_id = $1 AND received_qty > 0", [poId]);
     if (rec.rowCount) throw invalid("Goods have been received on this order; it can no longer be changed.");
-    // WF-08: changing an approved order sends it back for approval.
-    await c.query("UPDATE purchase_order SET status = 'draft', approved_at = NULL WHERE id = $1", [poId]);
+    // WF-08: changing an approved order sends it back for approval, when purchase orders need approval at all.
+    if (await poNeedsApproval(c, po.branch_id)) await c.query("UPDATE purchase_order SET status = 'draft', approved_at = NULL WHERE id = $1", [poId]);
   }
   return po;
 }
@@ -138,6 +143,9 @@ export async function removePoLine(ctx: Ctx, lineId: string) {
     await lockPoForEdit(c, ctx, l.po_id);
     if (l.job_line_id) await c.query("UPDATE stock_commitment SET source_type = NULL, source_ref = NULL WHERE job_line_id = $1 AND status = 'active' AND source_type = 'po'", [l.job_line_id]);
     await c.query("DELETE FROM po_line WHERE id = $1", [lineId]);
+    // The lines left are numbered 1, 2, 3 again (UAT, 3 Dec).
+    await c.query("UPDATE po_line SET line_no = line_no + 100000 WHERE po_id = $1", [l.po_id]);
+    await c.query("UPDATE po_line p SET line_no = x.n FROM (SELECT id, row_number() OVER (ORDER BY line_no) n FROM po_line WHERE po_id = $1) x WHERE x.id = p.id", [l.po_id]);
     await recalcPo(c, l.po_id);
   });
 }
@@ -155,6 +163,13 @@ export async function submitPoIn(c: PoolClient, ctx: Ctx, poId: string) {
     if (!["draft", "rejected"].includes(po.status)) throw invalid("Only a draft order can be submitted.");
     const n = (await c.query("SELECT count(*) n FROM po_line WHERE po_id = $1", [poId])).rows[0].n;
     if (!Number(n)) throw invalid("Add at least one line.");
+    // UAT, 3 Dec: "approval is not required". Unless the setting purchasing.po_approval is switched on, saving the
+    // order makes it ready to send and receive at once; the approval workflow runs only when it is on.
+    if (!(await poNeedsApproval(c, po.branch_id))) {
+      await c.query("UPDATE purchase_order SET status = 'approved', approved_at = now(), version = version + 1 WHERE id = $1", [poId]);
+      await audit(c, ctx, "purchase_order", poId, "confirmed", { total: po.grand_total }, po.branch_id);
+      return "approved";
+    }
     const r = await submitForApproval(c, ctx, { docType: "purchase_order", docId: poId, docRef: po.doc_no, branchId: po.branch_id, amount: po.grand_total, summary: { supplier: po.supplier_id },
       supplierId: po.supplier_id, itemCategories: await categoriesOf(c, (await c.query("SELECT item_id FROM po_line WHERE po_id = $1", [poId])).rows.map((r) => r.item_id)) });
     await c.query("UPDATE purchase_order SET status = $2, approved_at = CASE WHEN $2 = 'approved' THEN now() END, version = version + 1 WHERE id = $1",
@@ -253,7 +268,7 @@ export async function getPo(ctx: Ctx, id: string) {
     const approvals = (await c.query(
       `SELECT a.*, u.full_name, t.step_name FROM approval_action a JOIN approval_request r ON r.id = a.request_id LEFT JOIN app_user u ON u.id = a.user_id
          LEFT JOIN approval_task t ON t.id = a.task_id WHERE r.doc_type = 'purchase_order' AND r.doc_id = $1 ORDER BY a.at`, [id])).rows;
-    return { po: redact(ctx, [po], PO_COST, () => po.branch_id)[0], lines: redact(ctx, lines, LINE_COST, () => po.branch_id), grns, grnLines, returns, returnReasons, approvals };
+    return { po: redact(ctx, [po], PO_COST, () => po.branch_id)[0], lines: redact(ctx, lines, LINE_COST, () => po.branch_id), grns, grnLines, returns, returnReasons, approvals, needsApproval: await poNeedsApproval(c, po.branch_id) };
   });
 }
 

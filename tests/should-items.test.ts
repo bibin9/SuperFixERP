@@ -85,6 +85,9 @@ test("OT-05: a supplier warranty claim goes open → sent → credited / replace
 });
 
 test("WF-07: a waiting approval is flagged after its reminder time and offered to the escalation role after its escalation time", async () => {
+  // Purchase orders need no approval by default (UAT, 3 Dec); this test covers the approval workflow, so it is switched on.
+  await adminQuery("DELETE FROM setting WHERE key = 'purchasing.po_approval'");
+  await adminQuery("INSERT INTO setting (key, value, grp, description) VALUES ('purchasing.po_approval', '\"on\"', 'Purchasing', 'Purchase orders need approval')");
   const { inbox, act } = await import("../lib/services/workflow");
   const { alertsFor } = await import("../lib/services/home");
   const anil = await ctxFor("anil", "YAS");

@@ -107,6 +107,9 @@ test("PU-04: received parts go back to the supplier before billing; stock, order
 });
 
 test("WF-03: a step can apply only to one supplier, customer or item category", async () => {
+  // Purchase orders need no approval by default (UAT, 3 Dec); this test covers the approval workflow, so it is switched on.
+  await adminQuery("DELETE FROM setting WHERE key = 'purchasing.po_approval'");
+  await adminQuery("INSERT INTO setting (key, value, grp, description) VALUES ('purchasing.po_approval', '\"on\"', 'Purchasing', 'Purchase orders need approval')");
   const { saveStepLimits } = await import("../lib/services/admin");
   const admin = await ctxFor("admin", "YAS");
   const anil = await ctxFor("anil", "YAS");

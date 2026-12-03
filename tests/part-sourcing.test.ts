@@ -82,6 +82,9 @@ test("out of stock here, free at another branch: the job card shows it and asks 
 });
 
 test("no branch has it: a small order is placed by the branch, a large one goes to head office first", async () => {
+  // Purchase orders need no approval by default (UAT, 3 Dec); this test covers the approval workflow, so it is switched on.
+  await adminQuery("DELETE FROM setting WHERE key = 'purchasing.po_approval'");
+  await adminQuery("INSERT INTO setting (key, value, grp, description) VALUES ('purchasing.po_approval', '\"on\"', 'Purchasing', 'Purchase orders need approval')");
   const yousef = await ctxFor("yousef", "YAS");
   const small = await jobWithPart("SRC-PO1", {});
   assert.deepEqual((await jobSourcing(yousef, small.job.id)).lines[small.part].elsewhere, []);
