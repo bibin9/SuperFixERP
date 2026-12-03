@@ -6,7 +6,7 @@ import { useEffect } from "react";
  * A row marked data-live keeps its qty, price and discount in data-qty / data-price / data-disc (and the VAT rate in
  * data-rate); an input with data-f="qty" | "price" | "disc" overrides that value while it is typed. The row's
  * [data-lt] (before VAT), [data-lvat] and [data-ltot] cells, and the [data-sum] cells of its [data-live-scope]
- * (taxable, vat, total), follow as the user types. The server still works out the saved figures on Save.
+ * (taxable, vat, total), follow as the user types. An input[data-f="tdisc"] in the scope is a discount on the whole total. The server still works out the saved figures on Save.
  */
 const num = (s: unknown) => { const n = parseFloat(String(s ?? "").replace(/,/g, "")); return Number.isFinite(n) ? n : 0; };
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -40,6 +40,9 @@ export function recalc(scope: HTMLElement) {
     if (tr.dataset.skip !== undefined || (tick && !tick.checked)) return;
     taxable += f.net; vat += f.vat;
   });
+  // UAT, 3 Dec: a discount on the whole total (invoice) comes off the taxable amount; the VAT follows it.
+  const td = Math.min(num(scope.querySelector<HTMLInputElement>('input[data-f="tdisc"]')?.value), r2(taxable));
+  if (td > 0 && taxable > 0) { vat = vat * (taxable - td) / taxable; taxable -= td; }
   const sums: Record<string, number> = { taxable: r2(taxable), vat: r2(vat), total: r2(taxable + vat) };
   const outside = scope.id ? [...document.querySelectorAll<HTMLElement>(`[data-sum][data-of="${scope.id}"]`)] : [];
   [...scope.querySelectorAll<HTMLElement>("[data-sum]"), ...outside].forEach((c) => { const v = sums[c.dataset.sum ?? ""]; if (v !== undefined) c.textContent = fmt(v); });

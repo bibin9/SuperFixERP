@@ -26,6 +26,13 @@ function invoiceEdits(fd: FormData) {
     const m = /^(qty|price|disc)\.([0-9a-f-]{36})$/.exec(k);
     if (m) (edits[m[2]] ??= {})[m[1] as keyof bq.LineEdit] = String(v);
   }
+  // UAT, 3 Dec: a discount on the whole total is shared over the lines being billed, in proportion to their amounts.
+  const total = String(fd.get("total_discount") ?? "").trim();
+  if (total && Number(total) !== 0) {
+    const ids = fd.getAll("line_id").map(String);
+    const share = bq.spreadDiscount(ids.map((id) => ({ id, qty: edits[id]?.qty ?? "0", price: edits[id]?.price ?? "0", disc: edits[id]?.disc ?? "0" })), total);
+    for (const [id, d] of Object.entries(share)) (edits[id] ??= {}).disc = d;
+  }
   const g = (n: string) => String(fd.get(`new_${n}`) ?? "");
   const add: bq.NewLine = { line_type: g("line_type"), service_id: g("service_id"), item_id: g("item_id"), description: g("description"), qty: g("qty"), unit_price: g("unit_price"), discount_amount: g("discount_amount") };
   return { edits, add };

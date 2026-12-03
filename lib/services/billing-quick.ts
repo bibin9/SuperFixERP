@@ -96,6 +96,30 @@ async function issueForSale(c: PoolClient, ctx: Ctx, lineIds: string[]) {
 }
 
 export type LineEdit = { qty?: unknown; price?: unknown; disc?: unknown };
+
+/**
+ * UAT, 3 Dec: a discount on the whole invoice total, shared over the lines being billed in proportion to each line's
+ * amount after its own discount (the last line takes the rounding). Returns each line's new discount.
+ */
+export function spreadDiscount(lines: { id: string; qty: unknown; price: unknown; disc: unknown }[], total: unknown): Record<string, string> {
+  const amount = parseDec(total, "Discount on the total", { min: 0, dp: 2 });
+  const rows = lines.map((l) => {
+    const disc = str(l.disc) ? D(str(l.disc)) : D(0);
+    return { id: l.id, disc, net: r2(D(str(l.qty) || 0).mul(str(l.price) || 0)).minus(disc) };
+  }).filter((l) => l.net.gt(0));
+  const base = rows.reduce((s, l) => s.plus(l.net), D(0));
+  if (amount.isZero()) return {};
+  if (!rows.length) throw invalid("Tick the lines to bill before giving a discount on the total.");
+  if (amount.gt(base)) throw invalid(`The discount on the total is more than the lines being billed (AED ${base.toFixed(2)}).`);
+  const out: Record<string, string> = {};
+  let left = amount;
+  rows.forEach((l, i) => {
+    const share = i === rows.length - 1 ? left : r2(amount.mul(l.net).div(base));
+    left = left.minus(share);
+    out[l.id] = l.disc.plus(share).toFixed(2);
+  });
+  return out;
+}
 export type NewLine = { line_type?: unknown; service_id?: unknown; item_id?: unknown; description?: unknown; qty?: unknown; unit_price?: unknown; discount_amount?: unknown };
 
 const hasLine = (n?: NewLine | null) => !!n && !!(str(n.service_id) || str(n.item_id) || (str(n.line_type) === "outside" && str(n.description)));
