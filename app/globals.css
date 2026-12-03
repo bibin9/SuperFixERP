@@ -924,3 +924,10 @@ html{scroll-padding-bottom:150px}
 /* Invoice: add a line shows only the picker for the type chosen (line check, 3 Dec). */
 .addline .al-svc,.addline .al-item,.addline .al-desc{display:none;margin-top:6px}
 .addline:has(option[value=labour]:checked) .al-svc,.addline:has(option[value=part]:checked) .al-item,.addline:has(option[value=consumable]:checked) .al-item,.addline:has(option[value=outside]:checked) .al-desc{display:block}
+/* Simple Quick job (UAT, 3 Dec): three lines to start, more on request; the discount column only when asked for. */
+.quickjob tr.qmore{display:none}.quickjob:has(.qmorelines:checked) tr.qmore{display:table-row}
+.quickjob .qd{display:none}.quickjob:has(.qdisc:checked) .qd{display:table-cell}
+.quickjob .qmorebtn{display:inline-flex;gap:6px;align-items:center;cursor:pointer;color:var(--blue,#2563eb);margin-top:6px}
+.quickjob:not(:has(tr.qmore)) .qmorebtn,.quickjob:has(.qmorelines:checked) .qmorebtn{display:none}
+.quickjob .picker{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.quickjob .picker>select{flex:1 1 240px}
+.quickjob details.quickmore{margin-top:10px}.quickjob details.quickmore>summary{cursor:pointer;color:var(--blue,#2563eb)}

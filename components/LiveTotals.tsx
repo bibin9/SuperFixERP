@@ -15,6 +15,11 @@ const fmt = (n: number) => n.toLocaleString("en-AE", { minimumFractionDigits: 2,
 function rowFigures(tr: HTMLElement) {
   const get = (f: "qty" | "price" | "disc") => {
     const i = tr.querySelector<HTMLInputElement>(`[data-f="${f}"]`) ?? (tr.dataset.lineId ? document.querySelector<HTMLInputElement>(`[data-f="${f}"][data-line="${tr.dataset.lineId}"]`) : null);
+    if (i && i.value.trim() !== "") return num(i.value);
+    // Quick job: an empty qty or price takes the picked service's or part's own (standard hours or 1, list price).
+    const o = tr.querySelector<HTMLSelectElement>('select[data-f="pick"]')?.selectedOptions[0];
+    if (o?.value && f !== "disc") return f === "qty" ? num(o.dataset.qty ?? 1) || 1 : num(o.dataset.price);
+    if (i && f === "qty" && tr.querySelector('[data-f="typed"]')) return (tr.querySelector<HTMLInputElement>('[data-f="typed"]')!.value.trim() ? 1 : 0);
     return i ? num(i.value) : num(tr.dataset[f]);
   };
   const net = r2(get("qty") * get("price") - get("disc"));
@@ -24,7 +29,7 @@ function rowFigures(tr: HTMLElement) {
   return { net, vat, tot: r2(net + vat) };
 }
 
-function recalc(scope: HTMLElement) {
+export function recalc(scope: HTMLElement) {
   let taxable = 0, vat = 0;
   scope.querySelectorAll<HTMLElement>("tr[data-live]").forEach((tr) => {
     const f = rowFigures(tr);
@@ -36,7 +41,8 @@ function recalc(scope: HTMLElement) {
     taxable += f.net; vat += f.vat;
   });
   const sums: Record<string, number> = { taxable: r2(taxable), vat: r2(vat), total: r2(taxable + vat) };
-  scope.querySelectorAll<HTMLElement>("[data-sum]").forEach((c) => { const v = sums[c.dataset.sum ?? ""]; if (v !== undefined) c.textContent = fmt(v); });
+  const outside = scope.id ? [...document.querySelectorAll<HTMLElement>(`[data-sum][data-of="${scope.id}"]`)] : [];
+  [...scope.querySelectorAll<HTMLElement>("[data-sum]"), ...outside].forEach((c) => { const v = sums[c.dataset.sum ?? ""]; if (v !== undefined) c.textContent = fmt(v); });
 }
 
 export function LiveTotals() {
@@ -51,5 +57,11 @@ export function LiveTotals() {
     document.addEventListener("change", on, true);
     return () => { document.removeEventListener("input", on, true); document.removeEventListener("change", on, true); };
   }, []);
+  return null;
+}
+
+/** Works the totals out once when the page opens (a form brought back after an error already has lines). */
+export function LiveInit({ scope }: { scope: string }) {
+  useEffect(() => { const el = document.getElementById(scope); if (el) recalc(el); }, [scope]);
   return null;
 }

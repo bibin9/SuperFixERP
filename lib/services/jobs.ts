@@ -253,7 +253,7 @@ export async function addLineIn(c: PoolClient, ctx: Ctx, owner: Owner, f: Record
     }
     // A bundle line may carry the price set on the bundle by the administrator.
     if (bundle && f.bundle_price !== null && f.bundle_price !== undefined && str(f.bundle_price)) unitPrice = D(str(f.bundle_price)).toFixed(2);
-    if (unitPrice === null) throw invalid("Enter the price for outside work.");
+    if (unitPrice === null) throw invalid(`Enter the price for "${description ?? "the typed line"}".`);
     const q = parseDec(qty, "Quantity", { min: "0.001", dp: 3 });
     if (q.lte(0)) throw invalid("Quantity must be more than zero.");
     const discount = str(f.discount_amount) ? parseDec(f.discount_amount, "Discount", { min: 0, dp: 2 }) : D(0);

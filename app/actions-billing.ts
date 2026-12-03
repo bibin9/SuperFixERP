@@ -55,8 +55,12 @@ export async function quickJobAction(fd: FormData) {
     const lines: bq.NewLine[] = [];
     for (let i = 0; i < 30; i++) {
       const g = (n: string) => String(fd.get(`l${i}_${n}`) ?? "");
-      if (!g("line_type")) continue;
-      lines.push({ line_type: g("line_type"), service_id: g("service_id"), item_id: g("item_id"), description: g("description"), qty: g("qty"), unit_price: g("unit_price"), discount_amount: g("discount_amount") });
+      // Simple Quick job (UAT, 3 Dec): one search per line (svc:… or item:…), or the work or part just typed with its price.
+      const pickV = g("pick"), typed = g("description").trim();
+      if (pickV.startsWith("svc:")) lines.push({ line_type: "labour", service_id: pickV.slice(4), item_id: "", description: "", qty: g("qty"), unit_price: g("unit_price"), discount_amount: g("discount_amount") });
+      else if (pickV.startsWith("item:")) lines.push({ line_type: "part", service_id: "", item_id: pickV.slice(5), description: "", qty: g("qty"), unit_price: g("unit_price"), discount_amount: g("discount_amount") });
+      else if (typed) lines.push({ line_type: "outside", service_id: "", item_id: "", description: typed, qty: g("qty"), unit_price: g("unit_price"), discount_amount: g("discount_amount") });
+      else if (g("line_type")) lines.push({ line_type: g("line_type"), service_id: g("service_id"), item_id: g("item_id"), description: g("description"), qty: g("qty"), unit_price: g("unit_price"), discount_amount: g("discount_amount") });
     }
     const r = await bq.postQuickInvoice(ctx, {
       customer_id: f.customer_id, vehicle_id: f.vehicle_id, odometer_in: f.odometer_in, notes: f.notes, lines,
