@@ -13,10 +13,11 @@ import { ExtraWorkButton } from "@/components/ExtraWorkButton";
 import { AutoRefresh } from "@/components/AutoRefresh";
 
 /** The customer's concerns for a task, without repeating the task itself or each other (older records repeat them). */
-function concernsFor(j: { description?: string | null; for_request?: string | null; enquiry_asked?: string | null; complaints?: string | null }) {
+function concernsFor(j: { description?: string | null; for_request?: string | null; enquiry_asked?: string | null; complaints?: string | null; deferred_concerns?: string[] | null }) {
   const task = (j.description ?? "").toLowerCase();
   const all = j.for_request ? [j.for_request] : requestsOf(j.enquiry_asked, j.complaints);
-  const seen = new Set<string>();
+  // A concern put off to a later visit is not today's work (UAT line check, 3 Dec).
+  const seen = new Set<string>((j.deferred_concerns ?? []).map((c) => c.toLowerCase().trim()));
   return all.filter((c) => { const k = c.toLowerCase().trim(); if (!k || seen.has(k) || task.includes(k)) return false; seen.add(k); return true; });
 }
 

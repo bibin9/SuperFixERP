@@ -314,7 +314,7 @@ export function SaveQuoteForm(p: { enquiryId: string; back: string; discountEdit
   // itself; there is no separate "Save new revision" button. Once saved, the same spot shows the next step.
   const label = p.isJob && p.q && p.q.status !== "draft" ? "Save and quote the extra work" : "Save quotation";
   const revises = !!p.q && p.q.status !== "draft";
-  const note = <>{revises ? `${p.q!.doc_no} was already sent, so saving makes the next revision. ` : ""}Check every line above first. A discount above your limit, or a price below the minimum margin, goes to the branch manager before it can be sent.
+  const note = <>{revises ? `${p.q!.doc_no} ${["ready_to_send", "pending_internal_approval"].includes(p.q!.status) ? "is already saved" : "was already sent"}, so saving makes the next revision. ` : ""}Check every line above first. A discount above your limit, or a price below the minimum margin, goes to the branch manager before it can be sent.
     {p.isJob ? " Parts for extra work are committed when the customer approves it." : " Parts are committed when the job card is created from the approved quotation."}</>;
   return (
     <form action={saveQuotationAction} className="savebar sticky" id="save-quote">

@@ -393,6 +393,9 @@ test("removing a line numbers the rest 1, 2, 3; a purchase order needs no approv
   assert.equal((await live())[0].id, before[1].id);
   const hist = await adminQuery("SELECT changes FROM audit_log WHERE entity = 'job_line' AND entity_id = $1 AND action = 'remove'", [before[0].id]);
   assert.equal(hist[0].changes.line_no, 1, "the history keeps which line was removed");
+  // UAT line check, 3 Dec: a line added after a removal is numbered right after the last live line (3, not 4).
+  await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: svcs[0] });
+  assert.deepEqual((await live()).map((l) => l.line_no), [1, 2, 3]);
 
   const pu = await import("../lib/services/purchasing");
   const anil = await ctxFor("anil", "YAS");

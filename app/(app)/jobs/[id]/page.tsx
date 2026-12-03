@@ -111,8 +111,10 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const runEdit = canEditRuns(ctx, job.branch_id);
   const runsClosed = ["invoiced", "closed", "cancelled"].includes(job.status);
   const runDrivers = runEdit && !runsClosed ? (await runOptions(ctx, job.branch_id)).drivers : [];
-  // Extra work on a running job: its Send / Record answer buttons sit in the Save spot under the lines (UAT, 2 Dec).
-  const extraStep = ["in_progress", "quality_check", "ready"].includes(job.status)
+  // Extra work on a checked-in job: its Send / Record answer buttons sit in the Save spot under the lines (UAT, 2 Dec).
+  // Line check, 3 Dec: work added after check-in but before the parts were issued had no Send or Record answer at all.
+  const extraOpen = ["in_progress", "quality_check", "ready"].includes(job.status) || (!!job.checked_in_at && ["approved", "awaiting_parts"].includes(job.status));
+  const extraStep = extraOpen
     ? quoteStep({ q: quotations[0], quoteLines: quotationLines, pending: lines.filter((l) => !l.removed && l.approval_status === "pending") as { id: string; description: string }[], approvals, canEdit, canApprove: canAnywhere(ctx, "approvals", "view"), isJob: true, canSave: open })
     : null;
   // The next-step button also sits in the one action spot under the signature (UAT, 3 Dec: "it should be here").
@@ -171,7 +173,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         // Someone who only works on the floor (technician): their buttons are on My jobs, not here.
         const floorOnly = !canEdit && !canAssignTech;
         const pendingLines = lines.filter((l) => !l.removed && l.approval_status === "pending") as { id: string; description: string }[];
-        const qstep = ["in_progress", "quality_check", "ready"].includes(job.status)
+        const qstep = extraOpen
           ? quoteStep({ q: quotations[0], quoteLines: quotationLines, pending: pendingLines, approvals, canEdit, canApprove: canAnywhere(ctx, "approvals", "view"), isJob: true, canSave: open })
           : null;
         let title = "", hint = "", primary: React.ReactNode = null, primaryTo = "", who = "", at = "";

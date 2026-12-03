@@ -260,7 +260,7 @@ export async function addLineIn(c: PoolClient, ctx: Ctx, owner: Owner, f: Record
     if (discount.gt(0) && fieldLevel(ctx, "discount", o.branchId) !== "edit") throw forbidden("You cannot give a discount.");
     if (discount.gt(r2(q.mul(unitPrice)))) throw invalid("Discount cannot be more than the line amount.");
     const below = await isBelowMargin(c, o.branchId, itemId, q.toString(), unitPrice, discount.toFixed(2));
-    const no = (await c.query("SELECT coalesce(max(line_no),0)+1 n FROM job_line WHERE enquiry_id = $1", [o.enquiryId])).rows[0].n;
+    const no = (await c.query(`SELECT coalesce(max(line_no),0)+1 n FROM job_line WHERE ${o.enquiryId ? "enquiry_id" : "job_card_id"} = $1`, [o.enquiryId ?? o.jobId])).rows[0].n;
     const r = await c.query(
       `INSERT INTO job_line (enquiry_id, job_card_id, branch_id, line_no, line_type, service_id, item_id, description, qty, standard_hours, unit_price, discount_amount, vat_code,
                              technician_id, extra_work, below_margin, created_by, bundle_id, bundle_group, for_request)
@@ -268,6 +268,8 @@ export async function addLineIn(c: PoolClient, ctx: Ctx, owner: Owner, f: Record
       [o.enquiryId, o.jobId, o.branchId, no, type, serviceId, itemId, description, q.toFixed(3), stdHours, unitPrice, discount.toFixed(2), vatCode,
         o.jobId ? optStr(f.technician_id) : null, o.extra, below, ctx.userId, bundle?.id ?? null, bundle?.group ?? null, optStr(f.for_request)?.slice(0, 200) ?? null],
     );
+    // Taken-off lines keep their row but sit after the live ones, so the new line is numbered right after the last live line.
+    await renumberLines(c, { enquiry_id: o.enquiryId, job_card_id: o.jobId });
     await audit(c, ctx, "job_line", r.rows[0].id, "create", { ref: o.ref, description, qty: q.toFixed(3), unit_price: unitPrice, discount: discount.toFixed(2), below_margin: below, extra_work: o.extra }, o.branchId);
     return { id: r.rows[0].id as string, belowMargin: below };
   }
