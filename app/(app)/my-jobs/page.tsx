@@ -1,6 +1,6 @@
 import { requireCtx } from "@/lib/session";
 import { myJobs, minutesText, myExtraReports, EXTRA_STAGE, myPartRequests, PR_STAGE } from "@/lib/services/workshop";
-import { masters } from "@/lib/services/masters";
+import { masters, stockText } from "@/lib/services/masters";
 import { clockAction, partRequestAction } from "@/app/actions-ops";
 import { Popup } from "@/components/Popup";
 import { Flash, PageHead, Link, Plate, label } from "@/components/ui";
@@ -69,7 +69,7 @@ export default async function MyJobs({ searchParams }: { searchParams: Promise<R
             <form action={partRequestAction}>
               <input type="hidden" name="job_id" value={j.job_id} /><input type="hidden" name="$back" value="/my-jobs" />
               <p className="small muted">For {j.doc_no}. The store gives out a part the customer already approved; a new part goes to the advisor to quote first.</p>
-              <div className="field"><label>Part</label><select name="item_id" defaultValue="" data-add="off"><option value="">Part not in the list (describe it)</option>{m.items.map((i) => <option key={i.id} value={i.id} data-codes={i.codes}>{i.part_no} · {i.description}</option>)}</select></div>
+              <div className="field"><label>Part</label><select name="item_id" defaultValue="" data-add="off"><option value="">Part not in the list (describe it)</option>{m.items.map((i) => <option key={i.id} value={i.id} data-codes={i.codes}>{i.part_no} · {i.description}{stockText(i)}</option>)}</select></div>
               <div className="row"><div className="field"><label>Quantity</label><input name="qty" defaultValue="1" inputMode="decimal" /></div>
                 <div className="field"><label>Part needed (if not in the list)</label><input name="description" placeholder="For example: rear wiper blade, 16 inch" /></div></div>
               <div className="field"><label>Note</label><input name="note" /></div>

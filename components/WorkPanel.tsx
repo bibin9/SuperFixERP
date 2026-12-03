@@ -1,3 +1,4 @@
+import { stockText } from "@/lib/services/masters";
 import { AutoAddPick } from "./AutoAddPick";
 import { SaveSwitch } from "./SaveSwitch";
 import { AnswerTally } from "./AnswerTally";
@@ -135,7 +136,7 @@ export function WorkLines(p: {
             <td><div className="picker"><select form="new-line-form" name="pick" required defaultValue="" aria-label="Work or part">
                 <option value="" disabled>Pick the work or part…</option>
                 <optgroup label="Labour and services">{p.m.services.map((s) => <option key={s.id} value={`svc:${s.id}`}>{s.name_en} · {D(s.standard_hours).toString()} h{p.canSeePrices && s.labour_rate ? ` · AED ${s.labour_rate}` : ""}</option>)}</optgroup>
-                <optgroup label="Parts and service items">{p.m.items.map((i) => <option key={i.id} value={`item:${i.id}`} data-codes={i.codes}>{i.part_no} · {i.description}{i.item_type === "service" ? " (service)" : ""}{p.canSeePrices ? ` · AED ${i.list_price}` : ""}</option>)}</optgroup>
+                <optgroup label="Parts and service items">{p.m.items.map((i) => <option key={i.id} value={`item:${i.id}`} data-codes={i.codes}>{i.part_no} · {i.description}{i.item_type === "service" ? " (service)" : ""}{p.canSeePrices ? ` · AED ${i.list_price}` : ""}{stockText(i)}</option>)}</optgroup>
                 <optgroup label="Other"><option value="outside">Outside work (type the description)</option></optgroup>
               </select>
               <AutoAddPick form="new-line-form" /></div>

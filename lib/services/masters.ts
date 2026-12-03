@@ -9,7 +9,14 @@ export async function masters(ctx: Ctx) {
     titles: (await c.query("SELECT code, name_en FROM customer_title WHERE active ORDER BY name_en")).rows,
     plates: (await c.query("SELECT code, name, code_label, code_values FROM plate_template WHERE active ORDER BY country_code <> 'AE', name")).rows,
     services: (await c.query("SELECT id, code, name_en, standard_hours, labour_rate, is_quick FROM service WHERE active ORDER BY name_en")).rows,
-    items: (await c.query("SELECT id, part_no, description, list_price, category, item_type, search_codes codes FROM item WHERE active ORDER BY part_no")).rows,
+    // UAT, 3 Dec ("which branch has these parts?"): free stock here and at the other branches, shown when picking a part.
+    items: (await c.query(
+      `SELECT i.id, i.part_no, i.description, i.list_price, i.category, i.item_type, i.search_codes codes,
+              CASE WHEN i.item_type = 'service' THEN NULL ELSE coalesce((SELECT (sb.on_hand - sb.committed - sb.reserved)::float FROM stock_balance sb WHERE sb.item_id = i.id AND sb.branch_id = $1), 0) END free_here,
+              (SELECT string_agg(b.code || ' ' || trim(to_char(sb.on_hand - sb.committed - sb.reserved, 'FM999999990.###')), ', ' ORDER BY b.code)
+                 FROM stock_balance sb JOIN branch b ON b.id = sb.branch_id
+                WHERE sb.item_id = i.id AND sb.branch_id IS DISTINCT FROM $1 AND b.active AND sb.on_hand - sb.committed - sb.reserved > 0 AND i.item_type <> 'service') free_other
+         FROM item i WHERE i.active ORDER BY i.part_no`, [ctx.currentBranchId ?? null])).rows,
     branches: (await c.query("SELECT id, code, name_en FROM branch WHERE active ORDER BY code")).rows,
     suppliers: (await c.query("SELECT id, code, name_en FROM supplier WHERE active ORDER BY name_en")).rows,
     taxCodes: (await c.query("SELECT code, name FROM tax_code WHERE active ORDER BY code")).rows,
@@ -30,4 +37,11 @@ export async function carLists(c: { query: (q: string) => Promise<{ rows: any[] 
     insurers: (await c.query("SELECT name FROM insurance_company WHERE active ORDER BY name")).rows.map((r) => r.name as string),
     paymentTerms: (await c.query("SELECT name, days FROM payment_term WHERE active ORDER BY days")).rows as { name: string; days: number }[],
   };
+}
+
+/** "In stock 5 · QUS 3" for a part in a pick list; nothing for a service item (UAT, 3 Dec). */
+export function stockText(i: { item_type?: string; free_here?: number | null; free_other?: string | null }) {
+  if (i.item_type === "service" || i.free_here == null) return "";
+  const here = Number(i.free_here) > 0 ? `in stock ${Number(i.free_here)}` : "not in stock here";
+  return ` · ${here}${i.free_other ? ` · other branches: ${i.free_other}` : ""}`;
 }
