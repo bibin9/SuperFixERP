@@ -98,6 +98,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const extraStep = ["in_progress", "quality_check", "ready"].includes(job.status)
     ? quoteStep({ q: quotations[0], quoteLines: quotationLines, pending: lines.filter((l) => !l.removed && l.approval_status === "pending") as { id: string; description: string }[], approvals, canEdit, canApprove: canAnywhere(ctx, "approvals", "view"), isJob: true, canSave: open })
     : null;
+  // The next-step button also sits in the one action spot under the signature (UAT, 3 Dec: "it should be here").
+  let stepBtn: React.ReactNode = null;
   return (
     <>
       <PageHead title={`Job card ${job.doc_no}`} sub={`${plate(job)} · ${job.make} ${job.model} ${job.model_year ?? ""} · ${custName(job)} · ${job.mobile} · ${job.branch_name}`}>
@@ -262,6 +264,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                     <button name="to" value={primaryTo} className="btn green shrink">{STATUS_LABEL[primaryTo] === "In progress" ? "Start work" : "Send to quality check"}</button>
                   </form>
                 ) : primary}</>;
+        stepBtn = draft && !toFind.length ? null : nextBtn;
         return (
           <>
           {/* The stages and what comes next stay at the top; the button for it is at the bottom of the page (UAT, 2 Dec). */}
@@ -324,13 +327,13 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                   <p className="small muted">Take them now; they are saved with the job card. More can be added later on the right.</p>
                   <div className="row">{["Front", "Rear", "Left side", "Right side"].map((l) => <div key={l} className="field"><label>{l}</label><input type="file" name={`photo_${l.replace(/ /g, "_")}`} accept="image/jpeg,image/png,image/webp,image/heic" capture="environment" /></div>)}</div>
                 </>}
-                {/* Save right under the check-in (UAT, 3 Dec): shown on a draft, and again whenever the check-in is changed. */}
-                <div className="row" style={{ marginTop: 10 }}>
-                  <SaveSwitch form="checkin-form" saved={!draft} save={<button className="btn green">Save job card</button>} next={null}
-                    saveNote={draft ? "Saves the odometer, fuel, vehicle details, damage, photos and signature." : "You changed the check-in: save it."} />
-                </div>
               </form>
             ) : <CarDamage initial={job.damage_marks ?? []} readOnly />}
+            {/* One action spot right under the signature (UAT, 3 Dec): Save job card while something is changed, otherwise the next step. */}
+            {canEdit && !["closed", "cancelled"].includes(job.status) && <div className="row checkin-act" style={{ marginTop: 10 }}>
+              <SaveSwitch form="checkin-form" saved={!draft} save={<button className="btn green" form="checkin-form">Save job card</button>} next={stepBtn}
+                saveNote={draft ? "Saves the odometer, fuel, vehicle details, damage, photos and signature." : "You changed the check-in: save it."} />
+            </div>}
             {job.checkin_signature && <div className="sigshow"><div className="small muted">Signed by <b>{job.checkin_signed_name}</b> · {dt(job.checkin_signed_at)}</div>
               {/* eslint-disable-next-line @next/next/no-img-element */}<img src={job.checkin_signature} alt={`Signature of ${job.checkin_signed_name ?? "the customer"}`} /></div>}
           </div>
