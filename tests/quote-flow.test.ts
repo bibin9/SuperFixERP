@@ -200,6 +200,64 @@ test("extra work: only the extra item goes to the customer, and once approved it
   assert.ok((await ws.myJobs(ramesh)).some((j) => j.line_id === extraLine && j.extra_work));
 });
 
+test("the technician clocks the whole job card in one tap; approved extra work notifies the technician and the branch user, and resumes at once", async () => {
+  const { alertsFor } = await import("../lib/services/home");
+  const { priya, e } = await enquiry();
+  await createQuotation(priya, e.id);
+  const svcs = (await adminQuery("SELECT id FROM service WHERE active ORDER BY name_en LIMIT 3")).map((r) => r.id);
+  await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: svcs[0] });
+  await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: svcs[1] });
+  const q = await saveQuotation(priya, e.id, {});
+  const ls = await qLines(q.id);
+  await recordDecisionsByStaff(priya, q.id, Object.fromEntries(ls.map((l) => [l.id, "approved"])), "in_person", null);
+  const job = (await adminQuery("SELECT converted_job_id id FROM enquiry WHERE id = $1", [e.id]))[0];
+  await saveCheckin(priya, job.id, { odometer_in: "160000" });
+  const tech = await id("app_user", "username = $1", ["ramesh"]);
+  for (const l of ls) await assignTechnician(priya, l.job_line_id, tech);
+  const ramesh = await ctxFor("ramesh", "YAS");
+  const mine = async () => (await ws.myJobs(ramesh)).filter((j) => j.job_id === job.id);
+
+  // One tap: every line of this job starts (after confirming the switch from the earlier test's job); a second tap is refused.
+  await fails(ws.clockJob(ramesh, job.id, "clock_in"), /Switch to this job/);
+  assert.equal((await ws.clockJob(ramesh, job.id, "clock_in", { confirmSwitch: true })).lines, 2);
+  assert.ok((await mine()).every((j) => j.state === "working"));
+  assert.equal((await adminQuery("SELECT status FROM job_card WHERE id = $1", [job.id]))[0].status, "in_progress");
+  await fails(ws.clockJob(ramesh, job.id, "clock_in"), /already clocked in/);
+  await fails(ws.clockJob(ramesh, job.id, "pause"), /pause reason/i);
+  assert.equal((await ws.clockJob(ramesh, job.id, "pause", { reason: "parts" })).lines, 2);
+  assert.ok((await mine()).every((j) => j.state === "paused"));
+
+  // Found extra work goes against the job card, not a line; the customer approves it.
+  const reportId = await ws.reportExtraWork(ramesh, job.id, { description: "Wiper blades split" });
+  await addJobLine(priya, job.id, parsePick({ pick: `svc:${svcs[2]}`, report_id: reportId }));
+  const rq = await saveQuotation(priya, e.id, {});
+  const rls = await adminQuery("SELECT id FROM quotation_line WHERE quotation_id = $1 AND decision = 'pending'", [rq.id]);
+  await recordDecisionsByStaff(priya, rq.id, Object.fromEntries(rls.map((x) => [x.id, "approved"])), "phone", "Yes on the phone");
+  const extraLine = (await adminQuery("SELECT quoted_line_id FROM extra_work_report WHERE id = $1", [reportId]))[0].quoted_line_id;
+
+  // Both are told, on the bell.
+  const docNo = (await adminQuery("SELECT doc_no FROM job_card WHERE id = $1", [job.id]))[0].doc_no;
+  const techAlert = (await alertsFor(ramesh)).find((a) => a.group === "Customer approved extra work" && a.text.startsWith(docNo));
+  assert.equal(techAlert?.href, "/my-jobs");
+  const branchAlert = (await alertsFor(priya)).find((a) => a.group === "Customer approved extra work" && a.href === `/jobs/${job.id}#workshop`);
+  assert.match(branchAlert!.sub!, /Ramesh/i);
+
+  // One tap resumes the paused work and starts the new work.
+  assert.equal((await ws.clockJob(ramesh, job.id, "clock_in")).lines, 3);
+  const after = await mine();
+  assert.equal(after.length, 3);
+  assert.ok(after.every((j) => j.state === "working"));
+  assert.ok(after.some((j) => j.line_id === extraLine && j.extra_work));
+  assert.ok(!(await alertsFor(ramesh)).some((a) => a.group === "Customer approved extra work" && a.href === "/my-jobs" && a.text.startsWith(docNo)));
+  assert.ok(!(await alertsFor(priya)).some((a) => a.group === "Customer approved extra work" && a.href === `/jobs/${job.id}#workshop`));
+
+  // Work finished for the whole job in one tap; the job can go to the quality check.
+  assert.equal((await ws.clockJob(ramesh, job.id, "clock_out")).lines, 3);
+  assert.ok((await ws.boardWorkState(ramesh, job.id)).allDone);
+  await changeStatus(priya, job.id, "quality_check");
+  await fails(ws.clockJob(ramesh, job.id, "clock_in"), /clocking is closed/);
+});
+
 test("extra work the advisor adds without a report goes, once approved, to the technician already on the job", async () => {
   const { priya, e } = await enquiry();
   await createQuotation(priya, e.id);
@@ -208,7 +266,7 @@ test("extra work the advisor adds without a report goes, once approved, to the t
   const ls = await qLines(q.id);
   await recordDecisionsByStaff(priya, q.id, { [ls[0].id]: "approved" }, "in_person", null);
   const job = (await adminQuery("SELECT converted_job_id id FROM enquiry WHERE id = $1", [e.id]))[0];
-  await saveCheckin(priya, job.id, { odometer_in: "140000" });
+  await saveCheckin(priya, job.id, { odometer_in: "170000" });
   const tech = await id("app_user", "username = $1", ["ramesh"]);
   await assignTechnician(priya, ls[0].job_line_id, tech);
   const svc2 = (await adminQuery("SELECT id FROM service WHERE active AND id <> $1 ORDER BY name_en LIMIT 1", [service]))[0].id;

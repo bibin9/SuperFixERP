@@ -196,6 +196,13 @@ export async function clockAction(fd: FormData) {
     await ws.clock(ctx, String(fd.get("line_id")), kind, { reason: String(fd.get("reason") ?? ""), confirmSwitch: fd.get("confirm") === "1", device: "web" });
   }, { clock_in: "Clocked in", resume: "Resumed", pause: "Paused", clock_out: "Work finished and clocked out" }[kind]);
 }
+export async function clockJobAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const kind = String(fd.get("kind")) as "clock_in" | "pause" | "clock_out";
+  await run(back(fd, "/my-jobs"), async () => {
+    await ws.clockJob(ctx, String(fd.get("job_id")), kind, { reason: String(fd.get("reason") ?? ""), confirmSwitch: fd.get("confirm") === "1", device: "web" });
+  }, { clock_in: "Clocked in on the job", pause: "Paused", clock_out: "Work finished and clocked out" }[kind]);
+}
 export async function correctClockAction(fd: FormData) {
   const ctx = await requireCtx();
   const at = String(fd.get("at"));
