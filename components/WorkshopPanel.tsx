@@ -37,6 +37,13 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, canAddUsers }: {
   return (
     <>
       {/* Technicians are picked in the Job lines table (UAT, 2 Dec); the clock events stay here. */}
+      {/* UAT, 3 Dec: one time for the whole job, per technician; lines clocked together are counted once. */}
+      {w.byTech.length > 0 && <div className="card" id="jobtime"><h2>Time on this job</h2>
+        <div className="row" style={{ alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <span className={`pill ${lineColour(w.totalMinutes, w.stdHours, w.amber)}`}>{minutesText(w.totalMinutes)}</span><span className="muted small">of {w.stdHours ? `${w.stdHours} h standard` : "no standard time"}</span>
+          {w.byTech.length > 1 && <span className="small">{w.byTech.map((t) => `${t.name} ${minutesText(t.minutes)}`).join(" · ")}</span>}
+          {w.byTech.length === 1 && <span className="small">{w.byTech[0].name}</span>}
+        </div></div>}
       {w.events.length > 0 && <details className="card" id="workshop"><summary><h2>Clock events <span className="small muted">({w.events.length})</span></h2></summary>
           <table><thead><tr><th>Technician</th><th>Event</th><th>Time</th><th>Reason</th>{w.canSupervise && <th>Correct</th>}</tr></thead><tbody>
             {w.events.map((e) => <tr key={e.id}><td>{e.technician_name}</td><td>{KIND[e.kind] ?? e.kind}</td>
@@ -195,7 +202,6 @@ export async function jobTechCells({ ctx, job, lines, m, back, canAddUsers }: { 
   const out: Record<string, React.ReactNode> = {};
   for (const l of lines.filter((x) => (x.line_type === "labour" || x.line_type === "outside") && x.approval_status === "approved")) {
     const t = w.byLine[l.id];
-    const mins = t?.minutes ?? 0;
     const mine = assigned(l.id);
     const has = mine.length > 0 || !!l.technician_id;
     out[l.id] = (
@@ -204,7 +210,7 @@ export async function jobTechCells({ ctx, job, lines, m, back, canAddUsers }: { 
           ? <>{t.techs[a.technician_id].state && <Status s={t.techs[a.technician_id].state} />}</>
           : <span className="pill grey">Not clocked in yet</span>}</div>)
           : l.technician_name ? <div>{l.technician_name}</div> : null}
-        {(has || mins > 0) && <div><span className={`pill ${lineColour(mins, l.standard_hours, w.amber)}`}>{minutesText(mins)}</span> <span className="muted">/ {l.standard_hours ? `${Number(l.standard_hours)} h` : "—"}</span></div>}
+        {has && l.standard_hours && <div className="muted">std {Number(l.standard_hours)} h</div>}
         {canAssign && (!saved && !has
           ? <span className="muted">After the job card is saved</span>
           : partsMissing.length > 0 && !has

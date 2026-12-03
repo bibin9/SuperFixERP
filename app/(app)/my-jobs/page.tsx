@@ -53,21 +53,21 @@ export default async function MyJobs({ searchParams }: { searchParams: Promise<R
       {cards.map(({ job: j, lines }) => {
         const st = (s: string) => lines.filter((l) => l.state === s);
         const working = st("working"), paused = st("paused"), fresh = st("not_started"), done = st("done");
-        const total = lines.reduce((a, l) => a + l.minutes, 0);
-        const std = lines.reduce((a, l) => a + Number(l.standard_hours ?? 0), 0);
+        // UAT, 3 Dec: one time for the whole job card; lines clocked together are counted once.
+        const total = j.job_minutes, std = Math.round(j.job_std * 100) / 100;
         const startLabel = lines.length === 1 ? (paused.length ? "Resume" : "Clock in") : working.length ? `Start the new work too (${fresh.length + paused.length})` : !fresh.length ? `Resume all (${paused.length})` : `Clock in on all (${fresh.length + paused.length})`;
         const clockForm = (kind: string, children: ReactNode, extra?: ReactNode) => (
           <form action={clockJobAction}><input type="hidden" name="job_id" value={j.job_id} /><input type="hidden" name="kind" value={kind} />
             <input type="hidden" name="$back" value={kind === "clock_in" ? `/my-jobs?switch=${j.job_id}` : "/my-jobs"} />{extra}{children}</form>);
         return (
         <div key={j.job_id} className={`techjob${fresh.length ? " new" : ""}`}>
-          <div className="row"><Plate v={j} />{fresh.length > 0 && <span className="pill blue">{fresh.length === lines.length ? "New" : `${fresh.length} new`}</span>}<span className={`pill ${lines.some((l) => l.colour === "red") ? "red" : lines.some((l) => l.colour === "amber") ? "amber" : lines.some((l) => l.colour === "green") ? "green" : ""}`}>{minutesText(total)}{std ? ` / ${std} h` : ""}</span></div>
+          <div className="row"><Plate v={j} />{fresh.length > 0 && <span className="pill blue">{fresh.length === lines.length ? "New" : `${fresh.length} new`}</span>}<span className={`pill ${j.job_colour}`}>{minutesText(total)}{std ? ` / ${std} h` : ""}</span></div>
           <div className="small">{j.make} {j.model} · {canJob ? <Link href={`/jobs/${j.job_id}`}>{j.doc_no}</Link> : <b>{j.doc_no}</b>}{j.bay_code ? ` · bay ${j.bay_code}` : ""}</div>
           {lines.map((l) => { const c = concernsFor(l); return (
             <div key={l.line_id} className="tj-line">
               <div className="tj-task">{l.description}{l.extra_work && <> <span className="pill violet">Extra work, customer approved</span></>}</div>
               {c.length > 0 && <div className="small"><b>Customer&apos;s concern:</b> {c.join("; ")}</div>}
-              <div className={`small tj-state ${l.state}`}>{l.state === "working" ? "Working" : l.state === "paused" ? `Paused: ${label(l.pauseReason)}` : l.state === "done" ? "Work finished" : "Not started yet"}{l.minutes > 0 ? ` · ${minutesText(l.minutes)}` : ""}</div>
+              <div className={`small tj-state ${l.state}`}>{l.state === "working" ? "Working" : l.state === "paused" ? `Paused: ${label(l.pauseReason)}` : l.state === "done" ? "Work finished" : "Not started yet"}</div>
             </div>); })}
           {done.length === lines.length && <div className="small"><b>Next:</b> {j.work?.allDone ? "all work on this job is finished. The branch user sends it to the quality check." : `other work on ${j.doc_no} is still open${j.work ? ` (${[...new Set([...j.work.working, ...j.work.paused, ...j.work.waiting])].join(", ")})` : ""}. The job goes to the quality check when that is finished too.`}</div>}
           {j.qcFailed.length > 0 && <div className="small" style={{ color: "var(--late)" }}>Quality check failed: {j.qcFailed.map((q: { label: string; note?: string }) => `${q.label}${q.note ? ` (${q.note})` : ""}`).join(", ")}</div>}

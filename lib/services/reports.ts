@@ -3,7 +3,7 @@ import { Ctx, Screen, can, canSee } from "../access";
 import { withTx } from "../db";
 import { forbidden, invalid, notFound } from "../errors";
 import { getSetting } from "./settings";
-import { clockedMinutes } from "./workshop";
+import { techMinutes, splitLineMinutes } from "./workshop";
 import { attendanceDays } from "./hr-time";
 
 /**
@@ -185,6 +185,16 @@ const REPORTS: ReportDef[] = [
     columns: [{ key: "technician", label: "Technician" }, { key: "reason", label: "Reason", type: "status" }, { key: "hours", label: "Hours", type: "hours", total: true }],
     compute: (c, f) => techTime(c, f, "idle"),
     chart: { x: "reason", y: "hours", type: "pie" },
+  },
+  {
+    code: "work_avg_time", area: "Technicians", name: "Average time per work type",
+    desc: "How long each kind of work usually takes, from the work finished in the period. When a technician clocks several lines at once, the time is shared between them by their standard hours.",
+    module: "workshop", dates: "range", people: ["technician"],
+    columns: [{ key: "work", label: "Work" }, int("times", "Times done"), { key: "avg_h", label: "Average hours", type: "hours" },
+      { key: "standard_h", label: "Standard hours", type: "hours" }, { key: "vs_standard_pct", label: "Against standard %", type: "pct" },
+      { key: "min_h", label: "Quickest", type: "hours" }, { key: "max_h", label: "Longest", type: "hours" }],
+    compute: (c, f) => workAverageTime(c, f),
+    chart: { x: "work", y: "avg_h", type: "bar" },
   },
   // ---------------- Sales
   {
@@ -619,11 +629,15 @@ async function techTime(c: PoolClient, f: Filters, mode: "efficiency" | "idle"):
   for (const [k, es] of lines) {
     const tid = k.split(":")[0];
     const t = per.get(tid) ?? { technician: es[0].full_name, branch: es[0].branch, lines: 0, std: 0, min: 0, days: new Set<string>(), pauses: {} as Record<string, number> };
-    const cm = clockedMinutes(es);
-    t.lines += 1; t.min += cm.minutes; t.std += Number(es[0].standard_hours ?? 0) / (techsOnLine.get(es[0].job_line_id)?.size || 1);
+    t.lines += 1; t.std += Number(es[0].standard_hours ?? 0) / (techsOnLine.get(es[0].job_line_id)?.size || 1);
     for (const e of es) t.days.add(String(e.d));
-    for (const [r, m] of Object.entries(cm.pauses)) t.pauses[r] = (t.pauses[r] ?? 0) + m;
     per.set(tid, t);
+  }
+  // UAT, 3 Dec: a tap clocks every line of the job card, so each technician's time is taken over all their lines
+  // together, with overlapping spans counted once (worked hours and pauses are never multiplied by the lines).
+  for (const [tid, t] of per) {
+    const tm = techMinutes(ev.filter((e) => e.technician_id === tid));
+    t.min = tm.minutes; t.pauses = tm.pauses;
   }
   const h = (m: number) => Math.round((m / 60) * 100) / 100;
   if (mode === "idle") {
@@ -636,6 +650,43 @@ async function techTime(c: PoolClient, f: Filters, mode: "efficiency" | "idle"):
     return { technician: t.technician, branch: t.branch, lines: t.lines, standard_h: std, actual_h: actual, efficiency_pct: actual ? Math.round((std / actual) * 1000) / 10 : null,
       available_h: avail, productivity_pct: avail ? Math.round((actual / avail) * 1000) / 10 : null, idle_h: h(Object.values(t.pauses).reduce((s, m) => s + m, 0)) };
   }).sort((a, b) => a.technician.localeCompare(b.technician));
+}
+
+/**
+ * Average time per work type (UAT, 3 Dec): lines whose work was finished in the period. Each technician's time is split
+ * across the lines they clocked together, by standard hours, so the averages are not inflated by job-card clocking.
+ */
+async function workAverageTime(c: PoolClient, f: Filters): Promise<Row[]> {
+  const p = new P();
+  const done = (await c.query(
+    `SELECT l.id, l.job_card_id, coalesce(s.name_en, l.description) work, l.standard_hours
+       FROM job_line l LEFT JOIN service s ON s.id = l.service_id
+      WHERE NOT l.removed AND l.line_type IN ('labour','outside') AND EXISTS (
+        SELECT 1 FROM time_event te WHERE te.job_line_id = l.id AND te.kind = 'clock_out'
+          AND ${where(f, p, { date: "te.at::date", branch: "te.branch_id", technician: "te.technician_id = $T" })})`, p.v)).rows;
+  if (!done.length) return [];
+  const ev = (await c.query(
+    `SELECT e.technician_id, e.job_card_id, e.job_line_id, e.kind, e.at, l.standard_hours FROM time_event e JOIN job_line l ON l.id = e.job_line_id
+      WHERE e.job_card_id = ANY($1::uuid[]) ORDER BY e.at, e.created_at`, [[...new Set(done.map((d) => d.job_card_id))]])).rows;
+  const perLine: Record<string, number> = {};
+  const groups = new Map<string, typeof ev>();
+  for (const e of ev) { const k = `${e.technician_id}:${e.job_card_id}`; groups.set(k, [...(groups.get(k) ?? []), e]); }
+  for (const list of groups.values()) {
+    const std = Object.fromEntries(list.map((e) => [e.job_line_id, e.standard_hours]));
+    for (const [id, m] of Object.entries(splitLineMinutes(list, std))) perLine[id] = (perLine[id] ?? 0) + m;
+  }
+  const by = new Map<string, { n: number; h: number[]; std: number[] }>();
+  for (const d of done) {
+    const g = by.get(d.work) ?? { n: 0, h: [], std: [] };
+    g.n += 1; g.h.push((perLine[d.id] ?? 0) / 60); if (Number(d.standard_hours) > 0) g.std.push(Number(d.standard_hours));
+    by.set(d.work, g);
+  }
+  const r2h = (x: number) => Math.round(x * 100) / 100;
+  return [...by.entries()].map(([work, g]) => {
+    const avg = g.h.reduce((a, b) => a + b, 0) / g.n, std = g.std.length ? g.std.reduce((a, b) => a + b, 0) / g.std.length : null;
+    return { work, times: g.n, avg_h: r2h(avg), standard_h: std === null ? null : r2h(std), vs_standard_pct: std ? Math.round((avg / std) * 1000) / 10 : null,
+      min_h: r2h(Math.min(...g.h)), max_h: r2h(Math.max(...g.h)) };
+  }).sort((a, b) => b.times - a.times || a.work.localeCompare(b.work));
 }
 
 // ---------------------------------------------------------------- access and the runner

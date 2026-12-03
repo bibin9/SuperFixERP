@@ -1,5 +1,6 @@
 import { Ctx, canSee } from "../access";
 import { withTx } from "../db";
+import { workedHoursSql } from "./worked-sql";
 import { forbidden } from "../errors";
 import { getSetting } from "./settings";
 import { canOpenReport, reportBranches } from "./reports";
@@ -153,8 +154,7 @@ export async function ownerBranchDetails(ctx: Ctx, range: Range, branchSel?: str
          (SELECT coalesce(sum(taxable_total), 0) FROM sales_invoice i WHERE i.branch_id = b.id AND i.doc_date BETWEEN $2 AND $3) sales,
          (SELECT count(*) FROM sales_invoice i WHERE i.branch_id = b.id AND i.doc_date BETWEEN $2 AND $3)::int invoices,
          (SELECT count(*) FROM job_card j WHERE j.branch_id = b.id AND (j.created_at AT TIME ZONE 'Asia/Dubai')::date BETWEEN $2 AND $3)::int cars_in,
-         (SELECT coalesce(sum(extract(epoch FROM coalesce(x.nx, now()) - x.at)), 0) / 3600 FROM (SELECT e.kind, e.at, lead(e.at) OVER (PARTITION BY e.technician_id, e.job_line_id ORDER BY e.at) nx
-            FROM time_event e WHERE e.branch_id = b.id AND (e.at AT TIME ZONE 'Asia/Dubai')::date BETWEEN $2 AND $3) x WHERE x.kind IN ('clock_in','resume')) worked_h,
+         ${workedHoursSql("e.branch_id = b.id AND (e.at AT TIME ZONE 'Asia/Dubai')::date BETWEEN $2 AND $3")} worked_h,
          (SELECT count(DISTINCT i.customer_id) FROM sales_invoice i WHERE i.branch_id = b.id AND i.doc_date BETWEEN $2 AND $3)::int active_customers,
          (SELECT count(DISTINCT i.customer_id) FROM sales_invoice i WHERE i.branch_id = b.id AND i.doc_date BETWEEN $2 AND $3
             AND NOT EXISTS (SELECT 1 FROM sales_invoice p WHERE p.customer_id = i.customer_id AND p.doc_date < $2))::int new_customers,
