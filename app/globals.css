@@ -900,6 +900,8 @@ html{scroll-padding-bottom:140px}
 .savebar-row .savemore>summary{cursor:pointer;color:var(--blue,#2563eb);font-size:13px;padding:4px 0}
 .savebar-row .savebtns{flex:0 1 auto;display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-left:auto;max-width:100%}
 .savebar-row .savebtns .btn{white-space:nowrap;text-align:center}
+/* Line check, 3 Dec: two step buttons side by side kept their full width (the second one overflowed its box). */
+@media (min-width:901px){.savebar-row .savebtns .row>.btn{flex:0 0 auto}}
 .savebar.sticky .savenote{font-size:12px;line-height:1.35}
 html{scroll-padding-bottom:150px}
 @media (max-width:900px){.savebar-row .savebtns{width:100%;justify-content:stretch}.savebar-row .savebtns>*{flex:1 1 auto}.savebar-row .savebtns .btn{white-space:normal}}
