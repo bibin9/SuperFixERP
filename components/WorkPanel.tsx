@@ -128,7 +128,7 @@ export function WorkLines(p: {
             <td style={{ whiteSpace: "nowrap" }}>
               {/* UAT, 3 Dec: a line added by mistake comes off with one tap, while the customer has not approved it. */}
               {p.canEdit && p.open && l.approval_status === "pending" && !D(l.issued_qty ?? 0).gt(0) && (
-                <form action={removeLineAction} style={{ margin: 0 }}><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={`${p.back}#lines`} />
+                <form action={removeLineAction} data-keep-place style={{ margin: 0 }}><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={`${p.back}#lines`} />
                   <ConfirmButton className="iconbtn" message={`Remove line ${l.line_no}: ${l.description}?`}><span aria-hidden>✕</span><span className="vh">Remove line {l.line_no}</span></ConfirmButton></form>)}
               </td>
           </tr>

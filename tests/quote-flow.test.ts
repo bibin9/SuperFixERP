@@ -379,3 +379,35 @@ test("an older line with no concern can be linked to it later; the saved and sen
   await recordDecisionsByStaff(priya, qt.id, Object.fromEntries(ql.map((x) => [x.id, "approved"])), "in_person", null);
   await fails(linkLineToConcern(priya, e.id, l.id, "Wiper streaks"), /answered/);
 });
+
+test("removing a line numbers the rest 1, 2, 3; a purchase order needs no approval and its lines renumber too", async () => {
+  const { removeLine } = await import("../lib/services/jobs");
+  const { priya, e } = await enquiry();
+  await createQuotation(priya, e.id);
+  const svcs = (await adminQuery("SELECT id FROM service WHERE active ORDER BY name_en LIMIT 3")).map((r) => r.id);
+  for (const s of svcs) await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: s });
+  const live = async () => (await adminQuery("SELECT id, line_no FROM job_line WHERE enquiry_id = $1 AND NOT removed ORDER BY line_no", [e.id]));
+  const before = await live();
+  await removeLine(priya, before[0].id);
+  assert.deepEqual((await live()).map((l) => l.line_no), [1, 2]);
+  assert.equal((await live())[0].id, before[1].id);
+  const hist = await adminQuery("SELECT changes FROM audit_log WHERE entity = 'job_line' AND entity_id = $1 AND action = 'remove'", [before[0].id]);
+  assert.equal(hist[0].changes.line_no, 1, "the history keeps which line was removed");
+
+  const pu = await import("../lib/services/purchasing");
+  const anil = await ctxFor("anil", "YAS");
+  const sup = (await adminQuery("SELECT id FROM supplier WHERE active LIMIT 1"))[0].id;
+  const items = (await adminQuery("SELECT id FROM item WHERE active AND item_type <> 'service' ORDER BY part_no LIMIT 3")).map((r) => r.id);
+  const po = await pu.createPo(anil, { supplier_id: sup });
+  for (const it of items) await pu.addPoLine(anil, po.id, { item_id: it, qty: "40", unit_price: "500" });
+  const pl = await adminQuery("SELECT id FROM po_line WHERE po_id = $1 ORDER BY line_no", [po.id]);
+  await pu.removePoLine(anil, pl[0].id);
+  assert.deepEqual((await adminQuery("SELECT line_no FROM po_line WHERE po_id = $1 ORDER BY line_no", [po.id])).map((r) => r.line_no), [1, 2]);
+  // AED 40,000+ and still no approval: Save order makes it ready to receive.
+  assert.equal(await pu.submitPo(anil, po.id), "approved");
+  assert.equal((await adminQuery("SELECT status FROM purchase_order WHERE id = $1", [po.id]))[0].status, "approved");
+  // Changing it afterwards keeps it ready.
+  const l2 = (await adminQuery("SELECT id FROM po_line WHERE po_id = $1 ORDER BY line_no LIMIT 1", [po.id]))[0].id;
+  await pu.updatePoLines(anil, po.id, { [`ln.${l2}.qty`]: "41" });
+  assert.equal((await adminQuery("SELECT status FROM purchase_order WHERE id = $1", [po.id]))[0].status, "approved");
+});

@@ -23,7 +23,7 @@ export default async function Pos({ searchParams }: { searchParams: Promise<Reco
   const none = !rows.length && !sp.status && !sp.page;
   return (
     <>
-      <PageHead title="Purchase orders" sub="Orders go for approval by amount (approval workflows). An approved order is locked; changing it sends it back for approval." />
+      <PageHead title="Purchase orders" sub="Pick the supplier, add the lines and press Save order: the order is ready to send and to receive." />
       <PurchTabs at="/purchasing" />
       <Flash sp={sp} />
       {none && <div className="card empty-state"><b>No purchase orders yet.</b><p className="muted small">A purchase order asks a supplier for parts. Start one below, or from Low stock, where each part has a Replenish button.</p><Link className="btn ghost sm" href="/stock/reorder">Open Low stock</Link></div>}

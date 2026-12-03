@@ -159,6 +159,9 @@ test("count: blind for the counter; differences become an adjustment for approva
 });
 
 test("purchase order: approval by amount; GRN at weighted average cost; matched bill posts, a mismatch waits for the accountant (PU-02, PU-04, PU-05)", async () => {
+  // Purchase orders need no approval by default (UAT, 3 Dec); this test covers the approval workflow, so it is switched on.
+  await adminQuery("DELETE FROM setting WHERE key = 'purchasing.po_approval'");
+  await adminQuery("INSERT INTO setting (key, value, grp, description) VALUES ('purchasing.po_approval', '\"on\"', 'Purchasing', 'Purchase orders need approval')");
   const anil = await ctxFor("anil", "YAS");
   const supplier = await id("supplier", "code = $1", ["AGMC"]);
   // AED 5,000 or less needs no approval (BRD 7.10 example bands).

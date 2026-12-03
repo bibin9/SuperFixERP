@@ -347,6 +347,19 @@ export async function withdrawLine(ctx: Ctx, lineId: string, reason: string) {
   });
 }
 
+/**
+ * Numbers the live lines 1, 2, 3 again after a line comes off (UAT, 3 Dec: the numbers kept their gaps), on the
+ * screen and in print; removed lines are kept, numbered after them. Quotations already made keep their own numbers.
+ */
+async function renumberLines(c: PoolClient, line: { enquiry_id: string | null; job_card_id: string | null }) {
+  const [col, id] = line.enquiry_id ? ["enquiry_id", line.enquiry_id] : ["job_card_id", line.job_card_id];
+  if (!id) return;
+  await c.query(`UPDATE job_line SET line_no = line_no + 100000 WHERE ${col} = $1`, [id]);
+  await c.query(
+    `UPDATE job_line l SET line_no = x.n FROM (SELECT id, row_number() OVER (ORDER BY removed, line_no) n FROM job_line WHERE ${col} = $1) x
+      WHERE x.id = l.id`, [id]);
+}
+
 export async function removeLine(ctx: Ctx, lineId: string) {
   return withTx(ctx, async (c) => {
     const l = await c.query("SELECT * FROM job_line WHERE id = $1 FOR UPDATE", [lineId]);
@@ -359,7 +372,8 @@ export async function removeLine(ctx: Ctx, lineId: string) {
     await c.query("UPDATE job_line SET removed = true, version = version + 1 WHERE id = $1", [lineId]);
     await releaseCommitment(c, lineId);
     const cancelled = await supersedeQuotesWith(c, [lineId]);
-    await audit(c, ctx, "job_line", lineId, "remove", { ref: o.ref, description: line.description, qty: line.qty, quotations_cancelled: cancelled }, o.branchId);
+    await renumberLines(c, line);
+    await audit(c, ctx, "job_line", lineId, "remove", { ref: o.ref, line_no: line.line_no, description: line.description, qty: line.qty, quotations_cancelled: cancelled }, o.branchId);
     return { cancelled };
   });
 }
@@ -404,6 +418,7 @@ export async function removeBundleGroup(ctx: Ctx, group: string) {
       await audit(c, ctx, "job_line", l.id, "remove", { ref: o.ref, bundle_group: group }, o.branchId);
     }
     const cancelled = await supersedeQuotesWith(c, lines.map((l) => l.id));
+    await renumberLines(c, first);
     return { count: lines.length, cancelled };
   });
 }
