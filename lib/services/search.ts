@@ -15,7 +15,7 @@ export async function globalSearch(ctx: Ctx, raw: string) {
     const out: { type: string; label: string; sub: string; href: string }[] = [];
     if (canAnywhere(ctx, "customers", "view")) {
       for (const r of (await c.query(
-        `SELECT * FROM customer WHERE active AND (first_name ILIKE $1 OR last_name ILIKE $1 OR company_name ILIKE $1 OR customer_no ILIKE $1 OR ($2 <> '' AND length($2) >= 6 AND mobile LIKE '%'||$2||'%'))
+        `SELECT * FROM customer WHERE active AND (first_name ILIKE $1 OR last_name ILIKE $1 OR company_name ILIKE $1 OR customer_no ILIKE $1 OR ($2 <> '' AND length($2) >= 4 AND mobile LIKE '%'||$2||'%'))
           ORDER BY (customer_no ILIKE $3) DESC, created_at DESC LIMIT 8`, [`%${q}%`, digits, q])).rows)
         out.push({ type: "Customer", label: displayName(r), sub: `${r.customer_no} · ${r.mobile}`, href: `/customers/${r.id}` });
       for (const r of (await c.query(
@@ -23,10 +23,32 @@ export async function globalSearch(ctx: Ctx, raw: string) {
           LIMIT 8`, [`%${q}%`, q.replace(/\s/g, "")])).rows)
         out.push({ type: "Vehicle", label: `${r.registered_in} ${r.plate_code ?? ""} ${r.plate_number}`, sub: `${r.make} ${r.model} ${r.model_year ?? ""} · VIN ${r.vin ?? "n/a"}`, href: `/vehicles/${r.id}` });
     }
-    for (const r of (await c.query("SELECT id, doc_no, status FROM job_card WHERE doc_no ILIKE $1 LIMIT 8", [`%${q}%`])).rows)
-      out.push({ type: "Job card", label: r.doc_no, sub: r.status, href: `/jobs/${r.id}` });
+    // Documents are found by their number, the customer's name or mobile, or the car's plate (UAT, 3 Dec: one search for everything).
+    const who = `concat_ws(' ', c.first_name, c.last_name, c.company_name, v.registered_in, v.plate_code, v.plate_number, v.plate_number, v.make, v.model)`;
+    const mob = `($2 <> '' AND length($2) >= 4 AND c.mobile LIKE '%'||$2||'%')`;
+    const plateQ = q.replace(/\s/g, "");
+    if (canAnywhere(ctx, "customers", "view") || canAnywhere(ctx, "jobs", "view")) {
+      for (const r of (await c.query(
+        `SELECT e.id, e.doc_no, e.status, e.service_asked, c.customer_type, c.title, c.first_name, c.last_name, c.company_name, e.contact_name, v.plate_code, v.plate_number
+           FROM enquiry e LEFT JOIN customer c ON c.id = e.customer_id LEFT JOIN vehicle v ON v.id = e.vehicle_id
+          WHERE e.doc_no NOT LIKE 'LEGACY-%' AND (e.doc_no ILIKE $1 OR e.contact_name ILIKE $1 OR ${who} ILIKE $1 OR replace(coalesce(v.plate_number,''),' ','') ILIKE $3 OR ${mob} OR ($2 <> '' AND length($2) >= 4 AND e.contact_mobile LIKE '%'||$2||'%'))
+          ORDER BY e.created_at DESC LIMIT 8`, [`%${q}%`, digits, `%${plateQ}%`])).rows)
+        out.push({ type: "Enquiry", label: r.doc_no, sub: [r.first_name || r.company_name ? displayName(r) : r.contact_name, r.plate_number && `${r.plate_code ?? ""} ${r.plate_number}`.trim(), r.service_asked, r.status].filter(Boolean).join(" · "), href: `/enquiries/${r.id}` });
+      for (const r of (await c.query(
+        `SELECT DISTINCT ON (q.enquiry_id) q.id, q.doc_no, q.status, c.customer_type, c.title, c.first_name, c.last_name, c.company_name, v.plate_code, v.plate_number
+           FROM quotation q JOIN enquiry e ON e.id = q.enquiry_id LEFT JOIN customer c ON c.id = e.customer_id LEFT JOIN vehicle v ON v.id = e.vehicle_id
+          WHERE q.doc_no ILIKE $1 OR ${who} ILIKE $1 OR replace(coalesce(v.plate_number,''),' ','') ILIKE $3 OR ${mob}
+          ORDER BY q.enquiry_id, q.revision DESC LIMIT 8`, [`%${q}%`, digits, `%${plateQ}%`])).rows)
+        out.push({ type: "Quotation", label: r.doc_no, sub: [displayName(r), r.plate_number && `${r.plate_code ?? ""} ${r.plate_number}`.trim(), r.status].filter(Boolean).join(" · "), href: `/quotations/${r.id}` });
+    }
+    for (const r of (await c.query(
+      `SELECT j.id, j.doc_no, j.status, c.customer_type, c.title, c.first_name, c.last_name, c.company_name, v.plate_code, v.plate_number, v.make, v.model
+         FROM job_card j JOIN customer c ON c.id = j.customer_id JOIN vehicle v ON v.id = j.vehicle_id
+        WHERE j.doc_no ILIKE $1 OR ${who} ILIKE $1 OR replace(v.plate_number,' ','') ILIKE $3 OR ${mob}
+        ORDER BY j.created_at DESC LIMIT 8`, [`%${q}%`, digits, `%${plateQ}%`])).rows)
+      out.push({ type: "Job card", label: r.doc_no, sub: [displayName(r), `${r.plate_code ?? ""} ${r.plate_number}`.trim(), `${r.make} ${r.model}`, r.status.replace(/_/g, " ")].join(" · "), href: `/jobs/${r.id}` });
     if (canAnywhere(ctx, "invoices", "view"))
-      for (const r of (await c.query("SELECT id, doc_no, bill_to_name FROM sales_invoice WHERE doc_no ILIKE $1 LIMIT 8", [`%${q}%`])).rows)
+      for (const r of (await c.query("SELECT id, doc_no, bill_to_name FROM sales_invoice WHERE doc_no ILIKE $1 OR bill_to_name ILIKE $1 ORDER BY doc_date DESC, doc_no DESC LIMIT 8", [`%${q}%`])).rows)
         out.push({ type: "Invoice", label: r.doc_no, sub: r.bill_to_name, href: `/invoices/${r.id}` });
     if (canAnywhere(ctx, "stock", "view") || canAnywhere(ctx, "jobs", "view"))
       for (const r of (await c.query(`SELECT id, part_no, description, oem_part_no, (upper(btrim(barcode)) = upper($2)) by_barcode FROM item WHERE active
@@ -37,6 +59,14 @@ export async function globalSearch(ctx: Ctx, raw: string) {
       for (const r of (await c.query(`SELECT ps.serial_no, ps.warranty_until, ps.warranty_until >= current_date ok, i.part_no, j.id job_id, j.doc_no FROM part_serial ps
           JOIN item i ON i.id = ps.item_id LEFT JOIN job_card j ON j.id = ps.job_card_id WHERE upper(ps.serial_no) LIKE upper($1) || '%' LIMIT 8`, [q])).rows)
         out.push({ type: "Serial", label: r.serial_no, sub: `${r.part_no} · ${r.doc_no ?? ""} · ${r.warranty_until ? (r.ok ? `under warranty to ${new Date(r.warranty_until).toISOString().slice(0, 10)}` : "warranty ended") : "no warranty"}`, href: `/stock/tyres?serial=${encodeURIComponent(r.serial_no)}` });
+    if (canAnywhere(ctx, "purchasing", "view")) {
+      for (const r of (await c.query("SELECT p.id, p.doc_no, p.status, s.name_en FROM purchase_order p JOIN supplier s ON s.id = p.supplier_id WHERE p.doc_no ILIKE $1 OR s.name_en ILIKE $1 ORDER BY p.created_at DESC LIMIT 8", [`%${q}%`])).rows)
+        out.push({ type: "Purchase order", label: r.doc_no, sub: `${r.name_en} · ${r.status}`, href: `/purchasing/${r.id}` });
+    }
+    if (canAnywhere(ctx, "hr", "view"))
+      for (const r of (await c.query(
+        `SELECT id, emp_no, first_name, last_name, mobile FROM employee WHERE emp_no ILIKE $1 OR concat_ws(' ', first_name, last_name) ILIKE $1 OR ($2 <> '' AND length($2) >= 4 AND mobile LIKE '%'||$2||'%') ORDER BY first_name LIMIT 8`, [`%${q}%`, digits])).rows)
+        out.push({ type: "Employee", label: `${r.first_name} ${r.last_name ?? ""}`.trim(), sub: [r.emp_no, r.mobile].filter(Boolean).join(" · "), href: `/hr/employees/${r.id}` });
     return out;
   });
 }
