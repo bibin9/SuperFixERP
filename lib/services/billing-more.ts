@@ -1,3 +1,4 @@
+import { blockSql, toChunk } from "../paging";
 import crypto from "node:crypto";
 import type { PoolClient } from "pg";
 import { Ctx, assertCan, can, roleAt } from "../access";
@@ -7,11 +8,11 @@ import { audit } from "./audit";
 import { nextDocNo } from "./numbering";
 import { postJournal, type PostLine } from "./ledger";
 import { getSetting } from "./settings";
-import { registerHandler, submitForApproval } from "./workflow";
+import { registerHandler, submitForApproval, categoriesOf } from "./workflow";
 import { stockIn, stockOut, today } from "./stock";
 import { D, Decimal, parseDec, r2 } from "../money";
 import { optStr, str } from "../validate";
-import { assertBuyerEinvoiceDetails, billToName, invoiceKindFor, maybeCloseJob, receiptTx, type PayIn } from "./billing";
+import { assertBuyerEinvoiceDetails, billToName, invoiceKindFor, jobsOfInvoice, maybeCloseJob, receiptTx, type PayIn } from "./billing";
 import { claimRequest, finishRequest, lockJobFirst } from "./requests";
 import { lockSeries } from "./numbering";
 import { setStatus } from "./jobs";
@@ -79,7 +80,8 @@ export async function createCreditNote(ctx: Ctx, invoiceId: string, f: { reason:
         [cn.id, inv.branch_id, p.l.id, p.qty.toFixed(3), p.taxable.toFixed(2), p.vat.toFixed(2), p.taxable.plus(p.vat).toFixed(2), p.action]);
     }
     await audit(c, ctx, "credit_note", cn.id, "requested", { invoice: inv.doc_no, total: total.toFixed(2), reason }, inv.branch_id);
-    const r = await submitForApproval(c, ctx, { docType: "credit_note", docId: cn.id, docRef: `Credit for ${inv.doc_no}`, branchId: inv.branch_id, amount: total.toFixed(2), summary: { invoice: inv.doc_no, reason } });
+    const r = await submitForApproval(c, ctx, { docType: "credit_note", docId: cn.id, docRef: `Credit for ${inv.doc_no}`, branchId: inv.branch_id, amount: total.toFixed(2), summary: { invoice: inv.doc_no, reason },
+      customerId: inv.customer_id, itemCategories: await categoriesOf(c, (await c.query("SELECT il.item_id FROM credit_note_line cl JOIN sales_invoice_line il ON il.id = cl.invoice_line_id WHERE cl.credit_note_id = $1", [cn.id])).rows.map((r) => r.item_id)) });
     if (r.status === "approved") await postCreditNote(c, ctx, cn.id);
     return { id: cn.id as string, status: r.status === "approved" ? "posted" : "pending_approval" };
   });
@@ -92,7 +94,9 @@ export async function createCreditNote(ctx: Ctx, invoiceId: string, f: { reason:
  */
 async function postCreditNote(c: PoolClient, ctx: Ctx, id: string) {
   // Same lock order as invoicing and payments: job card, then invoice, then number series (CONC-02).
-  await lockJobFirst(c, (await c.query("SELECT i.job_card_id FROM credit_note n JOIN sales_invoice i ON i.id = n.invoice_id WHERE n.id = $1", [id])).rows[0]?.job_card_id);
+  const head = (await c.query("SELECT i.id, i.job_card_id FROM credit_note n JOIN sales_invoice i ON i.id = n.invoice_id WHERE n.id = $1", [id])).rows[0];
+  const invJobs = head ? await jobsOfInvoice(c, head) : [];
+  for (const j of invJobs) await lockJobFirst(c, j);
   const cn = (await c.query("SELECT * FROM credit_note WHERE id = $1 FOR UPDATE", [id])).rows[0];
   if (!cn || cn.status !== "pending_approval") return;
   await lockSeries(c, cn.branch_id, ["credit_note", "journal"]);
@@ -136,7 +140,7 @@ async function postCreditNote(c: PoolClient, ctx: Ctx, id: string) {
   }
   await c.query("UPDATE credit_note SET status = 'posted', doc_no = $2, doc_date = $3, journal_id = $4, posted_at = now() WHERE id = $1", [id, docNo, date, jr?.id ?? null]);
   await audit(c, ctx, "credit_note", id, "posted", { doc_no: docNo, total: total.toFixed(2), to_customer_account: toAdvance.toFixed(2) }, cn.branch_id);
-  if (inv.job_card_id) await maybeCloseJob(c, ctx, inv.job_card_id);
+  for (const j of invJobs) await maybeCloseJob(c, ctx, j);
 }
 
 registerHandler("credit_note", {
@@ -146,24 +150,24 @@ registerHandler("credit_note", {
   },
 });
 
-export async function listCreditNotes(ctx: Ctx) {
+export async function listCreditNotes(ctx: Ctx, offset = 0) {
   assertCan(ctx, "invoices", "view");
-  return withTx(ctx, async (c) => (await c.query(
+  return toChunk(await withTx(ctx, async (c) => (await c.query(
     `SELECT cn.*, i.doc_no invoice_no, i.bill_to_name, b.code branch_code, lv.name_en reason_name FROM credit_note cn JOIN sales_invoice i ON i.id = cn.invoice_id
-       JOIN branch b ON b.id = cn.branch_id LEFT JOIN lookup_value lv ON lv.list = 'credit_note_reason' AND lv.code = cn.reason ORDER BY cn.created_at DESC LIMIT 300`)).rows);
+       JOIN branch b ON b.id = cn.branch_id LEFT JOIN lookup_value lv ON lv.list = 'credit_note_reason' AND lv.code = cn.reason ORDER BY cn.created_at DESC ${blockSql(offset)}`)).rows), offset);
 }
 
 export async function getCreditNote(ctx: Ctx, id: string) {
   return withTx(ctx, async (c) => {
     const cn = (await c.query(
       `SELECT cn.*, i.doc_no invoice_no, i.doc_date invoice_date, i.bill_to_name, i.customer_trn, i.invoice_kind, b.code branch_code, b.name_en branch_name, b.address branch_address,
-              co.legal_name_en, co.trn company_trn, lv.name_en reason_name, u.full_name created_by_name
+              co.legal_name_en, co.trn company_trn, lv.name_en reason_name, lv.name_ar reason_name_ar, u.full_name created_by_name
          FROM credit_note cn JOIN sales_invoice i ON i.id = cn.invoice_id JOIN branch b ON b.id = cn.branch_id CROSS JOIN LATERAL (SELECT * FROM company LIMIT 1) co
          LEFT JOIN lookup_value lv ON lv.list = 'credit_note_reason' AND lv.code = cn.reason LEFT JOIN app_user u ON u.id = cn.created_by WHERE cn.id = $1`, [id])).rows[0];
     if (!cn) throw notFound("Credit note");
     assertCan(ctx, "invoices", "view", cn.branch_id);
     const lines = (await c.query(
-      "SELECT cl.*, il.line_no, il.description, il.vat_code, il.vat_rate, il.unit_price FROM credit_note_line cl JOIN sales_invoice_line il ON il.id = cl.invoice_line_id WHERE cl.credit_note_id = $1 ORDER BY il.line_no", [id])).rows;
+      "SELECT cl.*, il.line_no, il.description, il.item_id, il.job_line_id, il.vat_code, il.vat_rate, il.unit_price FROM credit_note_line cl JOIN sales_invoice_line il ON il.id = cl.invoice_line_id WHERE cl.credit_note_id = $1 ORDER BY il.line_no", [id])).rows;
     return { cn, lines };
   });
 }
@@ -177,7 +181,11 @@ async function dayTotals(c: PoolClient, branchId: string, cashierId: string, dat
     `SELECT coalesce(sum(r.amount) FILTER (WHERE pm.posting_event = 'cash_drawer'),0) cash, coalesce(sum(r.amount) FILTER (WHERE pm.posting_event = 'card_clearing'),0) card,
             count(*) FILTER (WHERE pm.posting_event = 'cash_drawer') cash_n, count(*) FILTER (WHERE pm.posting_event = 'card_clearing') card_n
        FROM receipt r JOIN payment_method pm ON pm.code = r.method WHERE r.branch_id = $1 AND r.posted_by = $2 AND r.doc_date = $3`, [branchId, cashierId, date])).rows[0];
-  return { cash: D(r.cash), card: D(r.card), cashCount: Number(r.cash_n), cardCount: Number(r.card_n) };
+  // Cash and card paid back to customers by this cashier today come off the drawer and the batch.
+  const f = (await c.query(
+    `SELECT coalesce(sum(x.amount) FILTER (WHERE pm.posting_event = 'cash_drawer'),0) cash, coalesce(sum(x.amount) FILTER (WHERE pm.posting_event = 'card_clearing'),0) card
+       FROM customer_refund x JOIN payment_method pm ON pm.code = x.method WHERE x.branch_id = $1 AND x.paid_by = $2 AND x.doc_date = $3`, [branchId, cashierId, date])).rows[0];
+  return { cash: D(r.cash).minus(f.cash), card: D(r.card).minus(f.card), cashCount: Number(r.cash_n), cardCount: Number(r.card_n), refundCash: D(f.cash) };
 }
 
 export async function cashToday(ctx: Ctx) {
@@ -259,7 +267,7 @@ export async function listCashSessions(ctx: Ctx) {
 // =====================================================================================
 
 /** Price for a customer: their price level's list (within dates), else the item's list price (net of VAT). */
-async function priceFor(c: PoolClient, itemId: string, level: string) {
+export async function priceFor(c: PoolClient, itemId: string, level: string) {
   const it = (await c.query("SELECT i.*, t.rate FROM item i JOIN tax_code t ON t.code = i.vat_code WHERE i.id = $1 AND i.active", [itemId])).rows[0];
   if (!it) throw invalid("Choose an item.");
   const pl = (await c.query(
@@ -277,7 +285,7 @@ export async function counterSaleSetup(ctx: Ctx, customerId?: string | null) {
     if (!cust) throw notFound("Customer");
     const inclusive = await getSetting<unknown>(c, "sales.prices_include_vat", b, true);
     const items = (await c.query(
-      `SELECT i.id, i.part_no, i.description, i.vat_code, t.rate, coalesce(pl.price, i.list_price) net, coalesce(sb.on_hand,0) - coalesce(sb.committed,0) - coalesce(sb.reserved,0) free
+      `SELECT i.id, i.part_no, i.description, i.search_codes codes, i.vat_code, t.rate, coalesce(pl.price, i.list_price) net, coalesce(sb.on_hand,0) - coalesce(sb.committed,0) - coalesce(sb.reserved,0) free
          FROM item i JOIN tax_code t ON t.code = i.vat_code LEFT JOIN price_list_line pl ON pl.item_id = i.id AND pl.price_level = $2 AND pl.active
          LEFT JOIN stock_balance sb ON sb.item_id = i.id AND sb.branch_id = $1 WHERE i.active AND i.item_type IN ('stock','consumable') ORDER BY i.part_no`, [b, cust.price_level])).rows;
     return { customer: cust, billTo: billToName(cust), inclusive: inclusive === true || inclusive === "true", items };
@@ -325,14 +333,14 @@ export async function postCounterSale(ctx: Ctx, f: { customer_id?: string | null
       if (gross.lt(0)) throw invalid(`${p.item.part_no}: the discount is more than the line.`);
       const listGross = r2(qty.mul(listUnit));
       const pct = listGross.gt(0) ? listGross.minus(gross).div(listGross).mul(100) : D(0);
-      if (pct.gt(maxPct) && !manager) throw invalid(`${p.item.part_no}: ${pct.toFixed(1)}% off is above your limit of ${maxPct.toString()}%. Ask the branch manager to make this sale.`);
+      if (pct.gt(maxPct) && !manager) throw invalid(`${p.item.part_no}: ${pct.toFixed(1)}% off is above your limit of ${maxPct.toString()}%. Ask the Admin (or a manager) to make this sale.`);
       const taxable = inclusive ? r2(gross.div(D(1).plus(p.rate))) : gross;
       const vat = inclusive ? gross.minus(taxable) : r2(taxable.mul(p.rate));
       const unitNet = inclusive ? r2(unit.div(D(1).plus(p.rate))) : unit;
       const discountNet = r2(qty.mul(unitNet)).minus(taxable);
-      if (p.min && taxable.lt(r2(p.min.mul(qty))) && !manager) throw invalid(`${p.item.part_no}: below the minimum price for this customer. Ask the branch manager.`);
+      if (p.min && taxable.lt(r2(p.min.mul(qty))) && !manager) throw invalid(`${p.item.part_no}: below the minimum price for this customer. Ask the Admin (or a manager).`);
       const avg = D((await c.query("SELECT avg_cost FROM stock_balance WHERE item_id = $1 AND branch_id = $2", [x.item_id, b])).rows[0]?.avg_cost ?? 0);
-      if (avg.gt(0) && taxable.lt(r2(avg.mul(qty))) && !manager) throw invalid(`${p.item.part_no}: this price is below cost. Ask the branch manager.`);
+      if (avg.gt(0) && taxable.lt(r2(avg.mul(qty))) && !manager) throw invalid(`${p.item.part_no}: this price is below cost. Ask the Admin (or a manager).`);
       lines.push({ itemId: x.item_id, desc: `${p.item.part_no} ${p.item.description}`, qty, unitNet, discountNet, taxable, vat, code: p.item.vat_code, rate: p.rate, partNo: p.item.part_no });
     }
     if (!lines.length) throw invalid("Add at least one item.");
@@ -472,7 +480,7 @@ export async function ftaAuditFile(ctx: Ctx, from: string, to: string) {
     const co = (await c.query("SELECT * FROM company LIMIT 1")).rows[0];
     const rows: (string | number | null)[][] = [];
     rows.push(["Company Information"], ["TaxablePersonNameEn", "TaxablePersonNameAr", "TRN", "PeriodStart", "PeriodEnd", "FAFVersion", "ProductVersion"]);
-    rows.push([co.legal_name_en, co.legal_name_ar ?? "", co.trn, from, to, "FAFv1.0.0", "AUTOVIQO local build"]);
+    rows.push([co.legal_name_en, co.legal_name_ar ?? "", co.trn, from, to, "FAFv1.0.0", "PROfix"]);
     rows.push([], ["Supply Data"], ["CustomerName", "CustomerTRN", "InvoiceDate", "InvoiceNo", "PermitNo", "TransactionID", "LineNo", "ProductDescription", "SupplyValueAED", "VATValueAED", "TaxCode", "Country", "FCYCode", "SupplyFCY", "VATFCY"]);
     const sup = (await c.query(
       `SELECT i.bill_to_name, i.customer_trn, i.doc_date, i.doc_no, l.line_no, l.description, l.taxable_amount, l.vat_amount, l.vat_code FROM sales_invoice i JOIN sales_invoice_line l ON l.invoice_id = i.id

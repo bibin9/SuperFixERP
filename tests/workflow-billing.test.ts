@@ -6,7 +6,8 @@ import { resetTestDb, adminQuery, id } from "./helpers";
 import { closePool } from "../lib/db";
 import { ctxFor } from "../lib/ctx-helper";
 import { addEnquiryLine, addJobLine, changeStatus } from "../lib/services/jobs";
-import { createEnquiry, createJobCard, updateEnquiry, getEnquiry } from "../lib/services/enquiries";
+import { createEnquiry, updateEnquiry, getEnquiry } from "../lib/services/enquiries";
+import { createJobCard } from "./helpers";
 import { saveQuotation, sendQuotation, recordDecisionsByStaff, getPublicQuotation, submitPublicDecisions } from "../lib/services/quotations";
 import { inbox, act } from "../lib/services/workflow";
 import { receiveStock, issueToJobLine } from "../lib/services/stock";
@@ -118,8 +119,9 @@ test("customer approval by link: line by line, declined lines release stock and 
   const ls = await qLines(q.id);
   await rejects(submitPublicDecisions(token, { [ls[0].id]: "approved" }), "validation"); // every line needs an answer
   await submitPublicDecisions(token, { [ls[0].id]: "approved", [ls[1].id]: "declined" });
-  assert.equal((await adminQuery("SELECT status FROM enquiry WHERE id = $1", [enqId]))[0].status, "approved");
-  assert.equal((await adminQuery("SELECT count(*) n FROM job_card WHERE enquiry_id = $1", [enqId]))[0].n, "0", "approval alone does not create the job card");
+  // UAT, 2 Dec: the customer's approval on the link makes the job card itself, as a draft waiting for the car.
+  assert.equal((await adminQuery("SELECT status FROM enquiry WHERE id = $1", [enqId]))[0].status, "converted");
+  assert.equal((await adminQuery("SELECT count(*) n FROM job_card WHERE enquiry_id = $1 AND checked_in_at IS NULL", [enqId]))[0].n, "1", "approval creates the draft job card");
   assert.equal((await adminQuery("SELECT count(*) n FROM deferred_work WHERE enquiry_id = $1", [enqId]))[0].n, "1");
   const jobId = (await createJobCard(priya, enqId, { odometer_in: String((odo += 100)) })).id;
   assert.equal((await adminQuery("SELECT status FROM job_card WHERE id = $1", [jobId]))[0].status, "approved");
@@ -153,7 +155,7 @@ test("a YES typed in WhatsApp is recorded by the advisor as a WhatsApp reply, wi
   assert.equal(l.decision, "approved");
   assert.equal(l.decision_channel, "whatsapp_reply");
   assert.equal(l.decision_note, "YES (16/11 19:30)");
-  assert.equal((await adminQuery("SELECT status FROM enquiry WHERE id = $1", [enqId]))[0].status, "approved");
+  assert.equal((await adminQuery("SELECT status FROM enquiry WHERE id = $1", [enqId]))[0].status, "converted");
 });
 
 test("full job to invoice to payment: VAT, ceiling, balanced books, idempotency and no double billing", async () => {
@@ -287,7 +289,11 @@ test("a job card exists only after enquiry, quotation and customer approval, in 
   const job = (await adminQuery("SELECT * FROM job_card WHERE id = $1", [jobId]))[0];
   assert.equal(job.source_quotation_id, q2.id);
   assert.equal(job.status, "approved");
-  await rejects(createJobCard(e2.ctx, e2.enqId, { odometer_in: "999999" }), "validation");
+  // Convert once (UAT, 2 Dec): a second Create job card opens the same job card and makes no other.
+  const again = await createJobCard(e2.ctx, e2.enqId, { odometer_in: "999999" });
+  assert.equal(again.id, jobId);
+  assert.equal(again.existing, true);
+  assert.equal((await adminQuery("SELECT count(*) n FROM job_card WHERE enquiry_id = $1", [e2.enqId]))[0].n, "1");
   const tech = await ctxFor("ramesh", "YAS");
   const e3 = await newEnquiry();
   await rejects(createJobCard(tech, e3.enqId), "forbidden");

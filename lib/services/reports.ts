@@ -3,7 +3,7 @@ import { Ctx, Screen, can, canSee } from "../access";
 import { withTx } from "../db";
 import { forbidden, invalid, notFound } from "../errors";
 import { getSetting } from "./settings";
-import { clockedMinutes } from "./workshop";
+import { techMinutes, splitLineMinutes } from "./workshop";
 import { attendanceDays } from "./hr-time";
 
 /**
@@ -141,6 +141,18 @@ const REPORTS: ReportDef[] = [
     link: (r) => `/jobs/${r.id}`,
   },
   {
+    code: "jobs_by_complaint", area: "Workshop", name: "Jobs by customer complaint", desc: "How many job cards came in with each complaint from the complaint list, by branch, and how many of them were comebacks.",
+    module: "jobs", dates: "range", people: ["advisor"], archive: "job_card",
+    columns: [{ key: "complaint_group", label: "Group" }, { key: "complaint", label: "Complaint" }, { key: "branch", label: "Branch" }, int("jobs", "Job cards"), int("comebacks", "Comebacks"),
+      { key: "last_date", label: "Last seen", type: "date" }],
+    query: (f, p) => `SELECT cc.group_name complaint_group, cc.name_en complaint, b.code branch, count(*)::int jobs, count(*) FILTER (WHERE j.original_job_id IS NOT NULL)::int comebacks,
+        ${D("max(j.doc_date)")} last_date
+      FROM job_card j JOIN branch b ON b.id = j.branch_id JOIN customer_complaint cc ON j.complaints ILIKE '%' || cc.name_en || '%'
+      WHERE ${where(f, p, { date: "j.doc_date", branch: "j.branch_id", advisor: "j.advisor_id", arch: ["job_card", "j.id"] }, ["j.status <> 'cancelled'"])}
+      GROUP BY 1, 2, 3 ORDER BY 4 DESC, 2`,
+    chart: { x: "complaint", y: "jobs", type: "bar" },
+  },
+  {
     code: "bay_use", area: "Workshop", name: "Bay use", desc: "Hours planned and booked on each bay against its capacity for the days chosen.",
     module: "workshop", dates: "range",
     columns: [{ key: "branch", label: "Branch" }, { key: "bay", label: "Bay" }, { key: "bay_type", label: "Type", type: "status" }, { key: "capacity_h", label: "Capacity hours", type: "hours", total: true },
@@ -173,6 +185,16 @@ const REPORTS: ReportDef[] = [
     columns: [{ key: "technician", label: "Technician" }, { key: "reason", label: "Reason", type: "status" }, { key: "hours", label: "Hours", type: "hours", total: true }],
     compute: (c, f) => techTime(c, f, "idle"),
     chart: { x: "reason", y: "hours", type: "pie" },
+  },
+  {
+    code: "work_avg_time", area: "Technicians", name: "Average time per work type",
+    desc: "How long each kind of work usually takes, from the work finished in the period. When a technician clocks several lines at once, the time is shared between them by their standard hours.",
+    module: "workshop", dates: "range", people: ["technician"],
+    columns: [{ key: "work", label: "Work" }, int("times", "Times done"), { key: "avg_h", label: "Average hours", type: "hours" },
+      { key: "standard_h", label: "Standard hours", type: "hours" }, { key: "vs_standard_pct", label: "Against standard %", type: "pct" },
+      { key: "min_h", label: "Quickest", type: "hours" }, { key: "max_h", label: "Longest", type: "hours" }],
+    compute: (c, f) => workAverageTime(c, f),
+    chart: { x: "work", y: "avg_h", type: "bar" },
   },
   // ---------------- Sales
   {
@@ -607,11 +629,15 @@ async function techTime(c: PoolClient, f: Filters, mode: "efficiency" | "idle"):
   for (const [k, es] of lines) {
     const tid = k.split(":")[0];
     const t = per.get(tid) ?? { technician: es[0].full_name, branch: es[0].branch, lines: 0, std: 0, min: 0, days: new Set<string>(), pauses: {} as Record<string, number> };
-    const cm = clockedMinutes(es);
-    t.lines += 1; t.min += cm.minutes; t.std += Number(es[0].standard_hours ?? 0) / (techsOnLine.get(es[0].job_line_id)?.size || 1);
+    t.lines += 1; t.std += Number(es[0].standard_hours ?? 0) / (techsOnLine.get(es[0].job_line_id)?.size || 1);
     for (const e of es) t.days.add(String(e.d));
-    for (const [r, m] of Object.entries(cm.pauses)) t.pauses[r] = (t.pauses[r] ?? 0) + m;
     per.set(tid, t);
+  }
+  // UAT, 3 Dec: a tap clocks every line of the job card, so each technician's time is taken over all their lines
+  // together, with overlapping spans counted once (worked hours and pauses are never multiplied by the lines).
+  for (const [tid, t] of per) {
+    const tm = techMinutes(ev.filter((e) => e.technician_id === tid));
+    t.min = tm.minutes; t.pauses = tm.pauses;
   }
   const h = (m: number) => Math.round((m / 60) * 100) / 100;
   if (mode === "idle") {
@@ -624,6 +650,43 @@ async function techTime(c: PoolClient, f: Filters, mode: "efficiency" | "idle"):
     return { technician: t.technician, branch: t.branch, lines: t.lines, standard_h: std, actual_h: actual, efficiency_pct: actual ? Math.round((std / actual) * 1000) / 10 : null,
       available_h: avail, productivity_pct: avail ? Math.round((actual / avail) * 1000) / 10 : null, idle_h: h(Object.values(t.pauses).reduce((s, m) => s + m, 0)) };
   }).sort((a, b) => a.technician.localeCompare(b.technician));
+}
+
+/**
+ * Average time per work type (UAT, 3 Dec): lines whose work was finished in the period. Each technician's time is split
+ * across the lines they clocked together, by standard hours, so the averages are not inflated by job-card clocking.
+ */
+async function workAverageTime(c: PoolClient, f: Filters): Promise<Row[]> {
+  const p = new P();
+  const done = (await c.query(
+    `SELECT l.id, l.job_card_id, coalesce(s.name_en, l.description) work, l.standard_hours
+       FROM job_line l LEFT JOIN service s ON s.id = l.service_id
+      WHERE NOT l.removed AND l.line_type IN ('labour','outside') AND EXISTS (
+        SELECT 1 FROM time_event te WHERE te.job_line_id = l.id AND te.kind = 'clock_out'
+          AND ${where(f, p, { date: "te.at::date", branch: "te.branch_id", technician: "te.technician_id = $T" })})`, p.v)).rows;
+  if (!done.length) return [];
+  const ev = (await c.query(
+    `SELECT e.technician_id, e.job_card_id, e.job_line_id, e.kind, e.at, l.standard_hours FROM time_event e JOIN job_line l ON l.id = e.job_line_id
+      WHERE e.job_card_id = ANY($1::uuid[]) ORDER BY e.at, e.created_at`, [[...new Set(done.map((d) => d.job_card_id))]])).rows;
+  const perLine: Record<string, number> = {};
+  const groups = new Map<string, typeof ev>();
+  for (const e of ev) { const k = `${e.technician_id}:${e.job_card_id}`; groups.set(k, [...(groups.get(k) ?? []), e]); }
+  for (const list of groups.values()) {
+    const std = Object.fromEntries(list.map((e) => [e.job_line_id, e.standard_hours]));
+    for (const [id, m] of Object.entries(splitLineMinutes(list, std))) perLine[id] = (perLine[id] ?? 0) + m;
+  }
+  const by = new Map<string, { n: number; h: number[]; std: number[] }>();
+  for (const d of done) {
+    const g = by.get(d.work) ?? { n: 0, h: [], std: [] };
+    g.n += 1; g.h.push((perLine[d.id] ?? 0) / 60); if (Number(d.standard_hours) > 0) g.std.push(Number(d.standard_hours));
+    by.set(d.work, g);
+  }
+  const r2h = (x: number) => Math.round(x * 100) / 100;
+  return [...by.entries()].map(([work, g]) => {
+    const avg = g.h.reduce((a, b) => a + b, 0) / g.n, std = g.std.length ? g.std.reduce((a, b) => a + b, 0) / g.std.length : null;
+    return { work, times: g.n, avg_h: r2h(avg), standard_h: std === null ? null : r2h(std), vs_standard_pct: std ? Math.round((avg / std) * 1000) / 10 : null,
+      min_h: r2h(Math.min(...g.h)), max_h: r2h(Math.max(...g.h)) };
+  }).sort((a, b) => b.times - a.times || a.work.localeCompare(b.work));
 }
 
 // ---------------------------------------------------------------- access and the runner
@@ -732,7 +795,7 @@ export async function runReport(ctx: Ctx, code: string, q: RunInput) {
 async function peopleOptions(c: PoolClient, branches: string[]) {
   const q = (codes: string[]) => c.query(`SELECT DISTINCT u.id, u.full_name FROM app_user u JOIN user_branch_role ubr ON ubr.user_id = u.id JOIN role r ON r.id = ubr.role_id
     WHERE u.status = 'active' AND r.code = ANY($1) AND (ubr.branch_id IS NULL OR ubr.branch_id = ANY($2)) ORDER BY u.full_name`, [codes, branches]);
-  return { advisors: (await q(["advisor", "branch_manager"])).rows, technicians: (await q(["technician", "foreman"])).rows };
+  return { advisors: (await q(["advisor", "branch_manager", "branch_user"])).rows, technicians: (await q(["technician", "foreman"])).rows };
 }
 
 // ---------------------------------------------------------------- owner dashboard (FSD 4.16 "Owner dashboard")
@@ -749,33 +812,46 @@ export async function ownerDashboard(ctx: Ctx, q: RunInput) {
     if (from > to) throw invalid("The start date is after the end date.", { field: "to" });
     const ids = br.chosen.map((b) => b.id);
     const showMoney = ids.every((b) => canSee(ctx, "selling_price", b));
+    // One pass per table grouped by branch (not one sub-query per branch and figure), so the dashboard stays quick with many branches.
     const per = (await c.query(
-      `WITH s AS (SELECT coalesce((SELECT value #>> '{}' FROM setting WHERE key = 'ontime.measured_at' AND branch_id IS NULL), 'ready') m)
+      `WITH s AS (SELECT coalesce((SELECT value #>> '{}' FROM setting WHERE key = 'ontime.measured_at' AND branch_id IS NULL), 'ready') m),
+       inv AS (SELECT branch_id,
+                 coalesce(sum(taxable_total) FILTER (WHERE doc_date = $2), 0) sales_today,
+                 coalesce(sum(taxable_total) FILTER (WHERE doc_date BETWEEN $3 AND $4), 0) sales_period,
+                 coalesce(sum(grand_total - paid_amount - credited_amount), 0) receivables
+               FROM sales_invoice WHERE branch_id = ANY($1) GROUP BY branch_id),
+       jc AS (SELECT j.branch_id,
+                 count(*) FILTER (WHERE j.created_at::date = $2)::int cars_in_today,
+                 count(*) FILTER (WHERE j.created_at::date BETWEEN $3 AND $4)::int cars_in_period,
+                 count(*) FILTER (WHERE j.delivered_at::date = $2)::int cars_out_today,
+                 count(*) FILTER (WHERE j.delivered_at::date BETWEEN $3 AND $4)::int cars_out_period,
+                 count(*) FILTER (WHERE j.status IN ('approved','awaiting_parts','in_progress','quality_check','ready'))::int on_site,
+                 count(*) FILTER (WHERE j.promised_at < now() AND j.status IN ('approved','awaiting_parts','in_progress','quality_check'))::int late,
+                 round(100.0 * count(*) FILTER (WHERE x.ok) / nullif(count(*) FILTER (WHERE x.ok IS NOT NULL), 0), 1) on_time_pct
+               FROM job_card j CROSS JOIN s
+               CROSS JOIN LATERAL (SELECT CASE WHEN j.promised_at IS NULL OR j.doc_date NOT BETWEEN $3 AND $4 THEN NULL
+                                               ELSE (CASE WHEN s.m = 'delivered' THEN j.delivered_at ELSE coalesce(j.ready_at, j.delivered_at) END) <= j.promised_at END ok) x
+               WHERE j.branch_id = ANY($1) GROUP BY j.branch_id),
+       rc AS (SELECT branch_id, coalesce(sum(amount) FILTER (WHERE doc_date = $2), 0) cash_today, coalesce(sum(amount) FILTER (WHERE doc_date BETWEEN $3 AND $4), 0) cash_period
+               FROM receipt WHERE branch_id = ANY($1) GROUP BY branch_id),
+       en AS (SELECT branch_id, count(*) FILTER (WHERE doc_date = $2)::int enquiries_today, count(*) FILTER (WHERE doc_date BETWEEN $3 AND $4)::int enquiries_period
+               FROM enquiry WHERE branch_id = ANY($1) GROUP BY branch_id)
        SELECT b.id, b.code, b.name_en,
-         (SELECT coalesce(sum(taxable_total), 0) FROM sales_invoice i WHERE i.branch_id = b.id AND i.doc_date = $2) sales_today,
-         (SELECT coalesce(sum(taxable_total), 0) FROM sales_invoice i WHERE i.branch_id = b.id AND i.doc_date BETWEEN $3 AND $4) sales_period,
-         (SELECT count(*) FROM job_card j WHERE j.branch_id = b.id AND j.created_at::date = $2)::int cars_in_today,
-         (SELECT count(*) FROM job_card j WHERE j.branch_id = b.id AND j.created_at::date BETWEEN $3 AND $4)::int cars_in_period,
-         (SELECT count(*) FROM job_card j WHERE j.branch_id = b.id AND j.delivered_at::date = $2)::int cars_out_today,
-         (SELECT count(*) FROM job_card j WHERE j.branch_id = b.id AND j.delivered_at::date BETWEEN $3 AND $4)::int cars_out_period,
-         (SELECT count(*) FROM job_card j WHERE j.branch_id = b.id AND j.status IN ('approved','awaiting_parts','in_progress','quality_check','ready'))::int on_site,
-         (SELECT count(*) FROM job_card j WHERE j.branch_id = b.id AND j.promised_at < now() AND j.status IN ('approved','awaiting_parts','in_progress','quality_check'))::int late,
-         (SELECT coalesce(sum(amount), 0) FROM receipt r WHERE r.branch_id = b.id AND r.doc_date = $2) cash_today,
-         (SELECT coalesce(sum(amount), 0) FROM receipt r WHERE r.branch_id = b.id AND r.doc_date BETWEEN $3 AND $4) cash_period,
-         (SELECT coalesce(sum(grand_total - paid_amount - credited_amount), 0) FROM sales_invoice i WHERE i.branch_id = b.id) receivables,
-         (SELECT count(*) FROM enquiry e WHERE e.branch_id = b.id AND e.doc_date = $2)::int enquiries_today,
-         (SELECT count(*) FROM enquiry e WHERE e.branch_id = b.id AND e.doc_date BETWEEN $3 AND $4)::int enquiries_period,
-         (SELECT round(100.0 * count(*) FILTER (WHERE x.done <= x.promised_at) / nullif(count(*), 0), 1)
-            FROM (SELECT j.promised_at, CASE WHEN s.m = 'delivered' THEN j.delivered_at ELSE coalesce(j.ready_at, j.delivered_at) END done FROM job_card j, s
-                   WHERE j.branch_id = b.id AND j.promised_at IS NOT NULL AND j.doc_date BETWEEN $3 AND $4) x WHERE x.done IS NOT NULL) on_time_pct
-       FROM branch b WHERE b.id = ANY($1) ORDER BY b.branch_type <> 'head_office', b.code`, [ids, t, from, to])).rows;
+         coalesce(inv.sales_today, 0) sales_today, coalesce(inv.sales_period, 0) sales_period,
+         coalesce(jc.cars_in_today, 0) cars_in_today, coalesce(jc.cars_in_period, 0) cars_in_period,
+         coalesce(jc.cars_out_today, 0) cars_out_today, coalesce(jc.cars_out_period, 0) cars_out_period,
+         coalesce(jc.on_site, 0) on_site, coalesce(jc.late, 0) late,
+         coalesce(rc.cash_today, 0) cash_today, coalesce(rc.cash_period, 0) cash_period, coalesce(inv.receivables, 0) receivables,
+         coalesce(en.enquiries_today, 0) enquiries_today, coalesce(en.enquiries_period, 0) enquiries_period, jc.on_time_pct
+       FROM branch b LEFT JOIN inv ON inv.branch_id = b.id LEFT JOIN jc ON jc.branch_id = b.id LEFT JOIN rc ON rc.branch_id = b.id LEFT JOIN en ON en.branch_id = b.id
+       WHERE b.id = ANY($1) ORDER BY b.branch_type <> 'head_office', b.code`, [ids, t, from, to])).rows;
     const funnel = (await c.query(
       `SELECT b.code,
          count(*)::int enquiries,
          count(*) FILTER (WHERE EXISTS (SELECT 1 FROM quotation q WHERE q.enquiry_id = e.id AND q.status NOT IN ('draft','ready_to_send','pending_internal_approval')))::int quoted,
          count(*) FILTER (WHERE e.status IN ('approved','converted'))::int approved,
          count(*) FILTER (WHERE e.converted_job_id IS NOT NULL)::int job_cards,
-         count(*) FILTER (WHERE EXISTS (SELECT 1 FROM sales_invoice i WHERE i.job_card_id = e.converted_job_id))::int invoiced,
+         count(*) FILTER (WHERE EXISTS (SELECT 1 FROM sales_invoice i WHERE i.job_card_id = e.converted_job_id UNION ALL SELECT 1 FROM sales_invoice_job x WHERE x.job_card_id = e.converted_job_id))::int invoiced,
          count(*) FILTER (WHERE e.status = 'lost')::int lost
        FROM enquiry e JOIN branch b ON b.id = e.branch_id WHERE e.branch_id = ANY($1) AND e.doc_date BETWEEN $2 AND $3 GROUP BY b.code ORDER BY b.code`, [ids, from, to])).rows;
     const sum = (k: string) => per.reduce((s, r) => s + Number(r[k] ?? 0), 0);

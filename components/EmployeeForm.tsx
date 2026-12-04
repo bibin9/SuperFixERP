@@ -38,7 +38,7 @@ export function EmployeeForm({ e, l, custom, isNew, showBank }: { e?: any; l: L;
         <F label="Date of birth"><input type="date" name="date_of_birth" defaultValue={v("date_of_birth")} required /></F>
         <F label="Gender"><select name="gender" defaultValue={v("gender")} required><option value="">—</option><option value="male">Male</option><option value="female">Female</option></select></F>
         <F label="Marital status" opt><select name="marital_status" defaultValue={v("marital_status")}><option value="">—</option>{["single", "married", "divorced", "widowed"].map((m) => <option key={m} value={m}>{m[0].toUpperCase() + m.slice(1)}</option>)}</select></F>
-        <F label="Mobile"><input name="mobile" defaultValue={v("mobile")} inputMode="tel" required /></F>
+        <F label="Mobile"><input name="mobile" defaultValue={v("mobile")} inputMode="tel" required placeholder="050 123 4567" /></F>
         <F label="Email" opt><input name="email" type="email" defaultValue={v("email")} /></F>
         <F label="Emergency contact" opt><input name="emergency_contact" defaultValue={v("emergency_contact")} /></F>
         {cfs("personal").map(cf)}
@@ -60,13 +60,13 @@ export function EmployeeForm({ e, l, custom, isNew, showBank }: { e?: any; l: L;
       </div>
       <h3>Labour and WPS</h3>
       <div className="row">
-        <F label="MOHRE person code (needed for WPS)"><input name="mohre_person_code" defaultValue={v("mohre_person_code")} inputMode="numeric" placeholder="14 digits" /></F>
-        <F label="Labour card no. (needed for WPS)"><input name="labour_card_no" defaultValue={v("labour_card_no")} /></F>
+        <F label="MOHRE person code (needed for WPS)"><input name="mohre_person_code" defaultValue={v("mohre_person_code")} inputMode="numeric" placeholder="14 digits" maxLength={20} /></F>
+        <F label="Labour card no. (needed for WPS)"><input name="labour_card_no" defaultValue={v("labour_card_no")} maxLength={20} /></F>
         <F label="Paid through (WPS agent)" opt><select name="wps_agent_id" defaultValue={v("wps_agent_id")}><option value="">—</option>{l.agents.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></F>
         <F label="Paid by"><select name="pay_method" defaultValue={v("pay_method") || "iban"}><option value="iban">Bank account (IBAN)</option><option value="wps_card">WPS salary card</option></select></F>
         {showBank ? <>
-          <F label="IBAN" opt><input name="iban" defaultValue={v("iban")} placeholder="AE + 21 digits" /></F>
-          <F label="WPS card no." opt><input name="wps_card_no" defaultValue={v("wps_card_no")} /></F>
+          <F label="IBAN" opt><input name="iban" defaultValue={v("iban")} placeholder="AE07 0331 2345 6789 0123 456" maxLength={34} /></F>
+          <F label="WPS card no." opt><input name="wps_card_no" defaultValue={v("wps_card_no")} inputMode="numeric" maxLength={23} /></F>
         </> : <p className="small muted">Bank details are kept by HR.</p>}
         {cfs("documents").map(cf)}
         {cfs("other").map(cf)}

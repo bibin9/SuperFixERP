@@ -14,7 +14,7 @@ export default async function Periods({ searchParams }: { searchParams: Promise<
   const periods = await listPeriods(ctx);
   const sel = /^\d{4}-\d{2}$/.test(sp.month ?? "") ? `${sp.month}-01` : periods.find((p) => p.status === "open" && Number(p.journals) > 0)?.period_month ?? periods[0].period_month;
   const ck = await periodChecklist(ctx, sel);
-  const isOwner = ctx.grants.some((g) => g.roleCode === "owner");
+  const isOwner = ctx.grants.some((g) => g.roleCode === "owner" || g.isAdmin);
   const canClose = canAnywhere(ctx, "accounting", "approve");
   const year = new Date().getFullYear();
   return (

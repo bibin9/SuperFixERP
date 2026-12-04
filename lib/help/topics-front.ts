@@ -14,7 +14,7 @@ export const FRONT: HelpTopic[] = [
       ], tips: ["Do not share your user name. Everything you do is recorded under your name in the audit log."] },
       { h: "Use the menu", steps: [
         "The menu is on the left. On a phone, press **☰ Menu** at the top to open or close it.",
-        "The menu is in groups: Front office, Workshop, Parts, Purchasing, Billing, Accounting, HR, Payroll, Reports, Administration and Help. Press a group name to open or close it.",
+        "The menu is in groups: Workshop (enquiries to invoices), Stock & purchase, Accounting, HR (with payroll), Reports and Settings. Press a group name to open or close it. Help and Sign out are under your name at the top right.",
         "You only see the screens your role allows. If you need a screen you cannot see, ask your branch manager or administrator.",
         "The page you are on is highlighted in the menu.",
       ] },
@@ -29,7 +29,10 @@ export const FRONT: HelpTopic[] = [
         "Press a result to open it.",
       ] },
       { h: "Get help on the screen you are on", steps: [
-        "Press **Help** at the top of any page. It opens the guide for that screen.",
+        "Press **? Help** at the top of any page (or the F1 key). A help panel opens on the right, over the screen you are on, with the guide for that screen.",
+        "Go through it with **Next** and **Back**. Where a step names a button that is on the screen, press **Show me on this page** and it is outlined in red.",
+        "Open the **Process flow** tab to see where this screen sits in the whole process, from enquiry to closed job. Press a step to go to its screen.",
+        "Pick any other topic from the list at the top of the panel, or press **Open the full guide page**.",
         "Or open **Help, User guide** in the menu to see every guide for your role.",
       ] },
       { h: "Sign out", steps: [
@@ -77,16 +80,18 @@ export const FRONT: HelpTopic[] = [
     summary: "The jobs each role does in Superfix.", who: "Everyone", access: ["all"],
     parts: [
       { h: "Roles", intro: "Your administrator gives each user a role at each branch. The role decides the menu you see and what you may do. These are the usual jobs of each role:", steps: [
+        "**Branch user**: the front desk and store at one branch: enquiries, quotations, job cards, issuing parts, invoices and hand-over.",
         "**Service advisor**: takes enquiries, adds customers and vehicles, makes quotations, gets the customer's approval, creates job cards, prepares invoices and takes payments.",
         "**Foreman**: runs the workshop board, assigns technicians and bays, corrects clock times, does the quality check.",
         "**Technician**: uses **My jobs** on a phone to clock in and out of work and to ask for parts.",
         "**Stock keeper**: issues parts to jobs, receives goods, transfers stock between branches, counts stock.",
         "**Purchasing officer**: raises purchase orders, receives goods, enters supplier bills.",
+        "**Procurement (head office)**: fills part requests from the branches, replenishes low stock by transfer or purchase, and follows purchase orders.",
         "**Branch manager**: approves discounts, purchase orders, credit notes and adjustments, signs off cash closing, releases cars on credit.",
         "**Accountant**: vouchers, ledgers, supplier payments, bank reconciliation, VAT return and month end.",
         "**HR / payroll**: employee files, attendance, leave, letters, recruitment and the monthly payroll.",
         "**Owner / HQ**: sees every branch, approves payroll and final settlements, closes the year and reopens months.",
-        "**Administrator**: users, roles, branches, master forms, settings and numbering.",
+        "**Admin**: users, roles, branches, master forms, settings and numbering.",
         "**Everyone** has **My HR** for their own leave, payslips and letters.",
       ] },
     ],
@@ -94,16 +99,19 @@ export const FRONT: HelpTopic[] = [
 
   // ---------------- Front office ----------------
   {
-    slug: "my-day", group: "Front office", title: "My day: what needs you now",
-    summary: "The Home page lists what to do next, with one button on each line.", who: "Service advisor, branch manager",
+    slug: "my-day", group: "Front office", title: "Home and Today's work",
+    summary: "Home has one tile for each main screen; Today's work lists what to do next, with one button on each line.", who: "Branch user, service advisor, branch manager",
     access: ["customers", "jobs"], open: { label: "Open Home", href: "/" },
     parts: [
-      { h: "Start from the top", steps: [
-        "Open **Home**. The line under your name says how many things need you today.",
-        "Use the big search box to find a customer or car by plate, mobile, name or job card number.",
-        "The four tiles start the common jobs: **Customer is asking** (a new enquiry), **A car has arrived**, **Book a time** and **Take payment**.",
+      { h: "Home", steps: [
+        "After you sign in you arrive on **Home**. It has a tile for each main screen: **Enquiry**, **Quotation**, **Job cards** and **Quick job**. A technician goes straight to **My jobs**; procurement sees **Parts needed**, **Purchase orders**, **Receive goods** and **Low stock**, each with its count.",
+        "Use the search box at the top to find anything: a customer, plate, mobile, enquiry, quotation, job card or invoice.",
       ] },
-      { h: "Needs you now", steps: [
+      { h: "Today's work", steps: [
+        "Open **Workshop**, **More workshop screens**, **Today's work**. The line under the title says how many things need you today.",
+        "The tiles start the common jobs: **Customer is asking** (a new enquiry), **A car has arrived**, **Book a time** and **Take payment**.",
+      ] },
+      { h: "Needs you now (on Today's work)", steps: [
         "**Reply or call back**: enquiries whose follow-up is due today or overdue. Press **Open** and call the customer.",
         "**Waiting for customer OK**: quotations sent with no answer yet. Press **Open** to send a reminder or record the answer.",
         "**Approved, create the job card**: shown when a customer has approved. Press **Create job card**.",
@@ -119,6 +127,7 @@ export const FRONT: HelpTopic[] = [
     parts: [
       { h: "Before you start", steps: [
         "Every visit follows the same order: **enquiry, then quotation, then the customer's approval, then the job card**. You cannot open a job card without an approved quotation.",
+        "The enquiry ends when you press **Create quotation**. From then on the work is priced, sent and answered on the quotation, and the enquiry shows **Quotation created**.",
       ] },
       { h: "Create the enquiry", steps: [
         "In the menu open **Front office, Enquiries** and press **New enquiry**.",
@@ -126,23 +135,22 @@ export const FRONT: HelpTopic[] = [
         "If the customer is new, press **New customer** and add them first (see [Adding a customer and vehicle](/help/customers)). If you only have a name and number, tick **Contact only (no customer record yet)** and fill in **Contact name** and **Contact mobile**.",
         "Choose the **Vehicle**. If the car is not there yet, choose **Not known yet**. You will need it before the job card. If the customer has no vehicle yet, press **Add one**.",
         "Choose the **Source** (walk-in, phone, WhatsApp, referral and so on).",
-        "Under **Service asked about**, choose what the customer wants. Write their words in **Customer complaints** (for example \"AC not cold, noise from front left\").",
-        "If the car is here, fill in the check-in: **Odometer (km)**, **Fuel level (0 to 8 eighths)** and **Valuables in the car**.",
+        "Under **Customer's concern**, choose what the customer says (for example \"AC not cold, noise from front left\"). Anything only staff should read goes in **Internal note**. If the car is already here, open **The car is here** for the odometer, fuel and valuables.",
+        "If the car is here, fill in **Odometer (km)**, **Fuel level (0 to 8 eighths)** and **Valuables in the car**. If it is not here yet, leave them: the car is checked in on the job card when it arrives.",
         "If you need to call them back, set **Follow up at**.",
         "Press **Save enquiry**. The enquiry gets its number, for example YAS-ENQ-26-00012.",
       ] },
       { h: "On the enquiry page", steps: [
-        "**Customer, vehicle and check-in**: change the details and press **Save**. Choose the **Job type**: Service, Repair, Recovery or Warranty comeback. For a comeback, type the **Original job no.**.",
-        "For a fleet customer that uses LPOs, type the **Customer LPO no. (fleet)**.",
-        "Set the **Promised delivery** date and time you agreed with the customer.",
-        "Make the quotation in the work panel (see [Making a quotation](/help/quotation)).",
+        "**Customer request** shows what the customer asked for and their complaints. It goes with the quotation and the job card.",
+        "**Customer, car and check-in**: change the details and press **Save**.",
+        "Press **Create quotation**. The draft quotation opens, ready for the work (see [Making a quotation](/help/quotation)).",
         "To book a time in the workshop, use the booking box (see [Booking calendar](/help/bookings)).",
         "If the car must be collected, press **Schedule a run** (see [Pickup & recovery](/help/runs)).",
         "If the customer decides not to go ahead, press **Mark lost** and give the reason.",
       ] },
       { h: "Find an enquiry later", steps: [
-        "The [Enquiries](/enquiries) list shows the number, customer, vehicle, service asked, status, follow-up time and the job card once it exists. Press the number to open it.",
-        "The [Home](/) page shows quotations sent and waiting for the customer, and approved ones that still need a job card.",
+        "The [Enquiries](/enquiries) list shows the number, customer, vehicle, service asked, status, follow-up time, the quotation number and approved amount, and the job card once it exists. Press the number to open it.",
+        "[Today's work](/?view=today) shows quotations sent and waiting for the customer, and approved ones that still need a job card.",
       ] },
     ],
   },
@@ -154,9 +162,9 @@ export const FRONT: HelpTopic[] = [
       { h: "Add an individual customer", steps: [
         "Open **Front office, Customers & vehicles** and press **New customer**.",
         "Choose **Customer type: Individual**.",
-        "Choose the **Title** and type the **First name** and **Last name**. **Name in Arabic** is optional.",
+        "Choose the **Title** and type the **First name**. **Last name (optional)** and **Name in Arabic** can be left empty.",
         "Type the **Mobile (with or without country code)**, for example 050 123 4567.",
-        "Add the email, emirate and ID if the customer gives them.",
+        "Add the email, emirate and ID if the customer gives them. The **ID type** is optional; once chosen, the **ID number** stops at the right length (Emirates ID: 15 digits).",
         "Choose the **Price level** (Retail for most customers).",
         "Press **Save customer**.",
         "If the mobile or ID already belongs to someone, the page warns **Possible duplicate found in another record**. Open the existing customer instead of making a second one.",
@@ -171,7 +179,7 @@ export const FRONT: HelpTopic[] = [
         "Open the customer and find **Add vehicle**.",
         "Choose **Registered in** (emirate), type the **Plate code** (for example 5 or K) and **Plate number**.",
         "Choose the **Make**, **Model** and **Year**, and type the **Colour**.",
-        "Type the **VIN (17 characters)** from the Mulkiya. If you cannot get it, fill in **If no VIN, reason**.",
+        "Type the **VIN (17 characters)** from the Mulkiya, or press **Scan** and scan its barcode (scanner or phone camera). A scanned VIN is locked; press **Retype** to type it instead. If you cannot get it, fill in **If no VIN, reason**.",
         "Add the **Mulkiya expiry** and the current **Odometer**.",
         "Press **Add vehicle**. If the plate already belongs to another car, the page shows **Matches an existing vehicle**. Plates can move between cars, so you may save anyway with a reason.",
       ] },
@@ -185,25 +193,31 @@ export const FRONT: HelpTopic[] = [
   {
     slug: "quotation", group: "Front office", title: "Making a quotation and getting approval",
     summary: "Add labour, parts and outside work, send the approval link, and record the customer's answer.", who: "Service advisor",
-    access: ["customers", "jobs"], open: { label: "Open Enquiries", href: "/enquiries" }, flows: ["customer-visit", "extra-work"],
+    access: ["customers", "jobs"], open: { label: "Open Quotations", href: "/quotations" }, flows: ["customer-visit", "extra-work"],
     parts: [
+      { h: "Find a quotation", steps: [
+        "Open **Front office, Quotations**. Each row shows the quotation number, customer and car, the enquiry, the amount quoted and approved, the status and the **Next** step.",
+        "Search by quotation number, enquiry number, mobile or plate. Press a chip (for example **Ready to send** or **Sent**) to see only those.",
+        "**Ready to send** means saved but not yet sent to the customer. **Sent** means the WhatsApp message went out and you are waiting for the answer.",
+      ] },
       { h: "Add a whole service in one tap (service bundles)", steps: [
-        "Open the enquiry. Under the work lines is **Add a whole service in one tap**.",
+        "Open the quotation. Under the work lines is **Add a whole service in one tap**.",
         "Bundles that fit this car are marked **Fits this car** and shown first.",
         "Each bundle shows its labour, its parts and the price today. Press **Add bundle**.",
         "Every labour line and part is added at once, priced from the master lists. Remove any line the customer does not need with **Remove**.",
-      ], tips: ["The administrator sets up bundles under **Administration, Service bundles**."] },
+      ], tips: ["The administrator sets up bundles under **Settings, Masters, Workshop, Service bundles**."] },
       { h: "Build the quotation", steps: [
-        "Open the enquiry. The work panel is in the middle of the page.",
-        "Press **Add labour** for each job (for example \"60,000 km service\"). Choose the service from the list. The hours and price come from the master list.",
-        "Press **Add part** and choose the part. Change **Qty** if needed. The page shows the free stock.",
-        "Press **Add outside work** for work done by someone else (for example tyre balancing at a supplier). Type the **Description** and **Price AED**.",
-        "To give a discount on a line, type it in **Discount AED**. For the whole quotation, use **Overall discount (AED)**.",
+        "Open the quotation. The **Customer request** is at the top, so you can see what the customer asked for beside the work you propose.",
+        "Add work in the empty row at the bottom of the table. Under **Work or part** pick the labour, the part or **Outside work**. Then fill in **Qty / hrs**, the price and any discount, and press **Add**. Leave qty and price empty to use the master list.",
+        "In **For customer request**, say which request the line answers (for example \"Inspect suspension\" is for \"Shock absorber noise\").",
+        "To change a line the customer has not answered yet, type in its row and press **Save**.",
+        "A car wash or other service set up as a **Service item** never goes to the store: it is not reserved, back-ordered or issued.",
+        "For the whole quotation, use **Overall discount (AED)**.",
         "Leave **Valid for (days)** empty to use the normal number of days.",
         "Press **Save quotation**. It gets a number, for example YAS-Q-26-00012-1.",
       ], tips: [
         "If the discount is above your limit, or a price is below the allowed level, the quotation shows **Needs manager approval**. It goes to the branch manager's Approvals before you can send it.",
-        "Changing a saved quotation makes a new revision (-2, -3). Press **Save new revision**.",
+        "Changing a saved quotation makes a new revision (-2, -3): press **Save quotation** under the lines and the revision is made by itself.",
       ] },
       { h: "Send it to the customer", steps: [
         "Press **Prepare approval message**. The WhatsApp text with the approval link is shown.",
@@ -212,15 +226,18 @@ export const FRONT: HelpTopic[] = [
         "The customer opens the link on their phone, sees each line with its price, and ticks what they approve. Their answer appears on the enquiry by itself.",
       ] },
       { h: "Record an answer given in person or by phone", steps: [
-        "If the customer answers at the counter or on the phone, tick the lines they approve.",
+        "If the customer is at the counter or on the phone, you do not need to send the WhatsApp message first. Press **Customer is here: record their answer** (or **Record the customer's answer** once it was sent).",
+        "Tick the lines they approve.",
         "Choose how they answered: **In person**, **Phone**, **WhatsApp reply** or **Email**.",
         "For phone or WhatsApp, type a note in the note box (for example \"Approved by phone, spoke to Mr Faisal 10:15\").",
         "Press **Record answer**.",
         "Lines the customer declines are kept as deferred work and offered again on the next visit.",
       ] },
       { h: "Create the job card", steps: [
-        "Once at least one line is approved, press **Create job card**.",
-        "The job card is made from the approved lines. Parts for those lines are set aside in stock.",
+        "Once at least one line is approved, press **Create job card**. It lists the approved lines and amount for you to confirm.",
+        "Only the approved lines go on the job card. Parts for those lines are set aside in stock. Declined work stays on the quotation and on the car's deferred work.",
+        "The car does not need to be there yet. Check it in on the job card when it arrives.",
+        "Pressing **Create job card** again opens the same job card; a second one is never made.",
         "Continue with [Working with a job card](/help/job-card).",
       ] },
     ],
@@ -242,6 +259,11 @@ export const FRONT: HelpTopic[] = [
         "The workshop part has technicians, bays, clocked time, part requests, the quality check and delivery (see [Workshop board](/help/workshop-board) and [Quality check and delivery](/help/delivery)).",
         "**Customer messages**, **Status history** and **Approval history** are lower down.",
       ] },
+      { h: "Print the job card or the quotation", steps: [
+        "Press **Print job card** at the top of the job card, or **Print quotation** next to the quotation number. Then press **Print or save as PDF**.",
+        "Documents print in English and Arabic side by side. The admin can change this to English only or Arabic only, and set the terms printed at the foot, under **Admin, Settings, Printing**.",
+        "Parts and services print their Arabic name under the English one when the Arabic name is filled in on the part or service.",
+      ] },
       { h: "Job statuses", intro: "A job moves through these statuses:", steps: [
         "**Approved**: job card created, waiting to start.",
         "**Awaiting parts**: waiting for a part to arrive.",
@@ -260,7 +282,7 @@ export const FRONT: HelpTopic[] = [
         "To add a photo, choose **What it shows** (for example Front or Odometer), take or choose the photo and press **Add photo**. Up to 12 photos per job.",
       ] },
       { h: "The job is running late: send a new time", steps: [
-        "Late jobs show **Running late: send the customer a new time** under Check-in. Late jobs are also listed on **Home** and counted on **Workshop board** in the menu.",
+        "Late jobs show **Running late: send the customer a new time** under Check-in. Late jobs are also listed on **Today's work** and on the **Workshop board**, where a car that is ready and waiting for collection is not counted as late.",
         "Choose the **New promised time** and the **Delay reason**. **Note** is for the team and is not sent.",
         "Press **Send new time**. The job gets the new time and the WhatsApp text with it is shown.",
         "Press **Open WhatsApp**, send it, then press **Mark as sent**.",
@@ -361,9 +383,9 @@ export const FRONT: HelpTopic[] = [
         "The boxes at the top show the average rating and how many customers answered.",
       ] },
       { h: "Customer complaints on the enquiry", steps: [
-        "On a new enquiry, choose what the customer says from **Customer complaints** (for example *AC not cooling*), and add extra notes in the customer's own words.",
+        "On a new enquiry, choose what the customer says from **Customer's concern** (for example *AC not cooling*), and add extra notes in the customer's own words.",
         "The enquiry then suggests the services for those complaints. Press **Add to quotation** to add them.",
-        "The list of complaints and the services they suggest is kept under **Administration, Master forms, Customer complaints**.",
+        "The list of complaints and the services they suggest is kept under **Settings, Masters, Customer complaints**.",
       ] },
     ],
   },
@@ -402,6 +424,12 @@ export const FRONT: HelpTopic[] = [
         "Open **Workshop, Workshop board**. Each car is a tile showing the job, vehicle, technicians and status.",
         "Colours show time to the promised time: **On time**, **Due soon** and **Late**.",
         "The board refreshes by itself. Press a tile to open the job card.",
+      ] },
+      { h: "Get the parts first", steps: [
+        "Technicians are assigned only once the approved parts are issued to the job.",
+        "A part not in stock shows **Out of stock: find it** on its line. The popup lists the other branches that have it: press **Request transfer** and that branch sends it.",
+        "If no branch has it, raise the **purchase order** from the same popup. Above the head-office limit (AED 2,500, set by the Admin under Settings) it goes to Procurement for approval first.",
+        "When the part arrives it is kept for the job. Issue it from the line, then assign the technician.",
       ] },
       { h: "Assign technicians and a bay", steps: [
         "Open the job card. Under **Technicians**, each approved labour line is listed.",
@@ -455,12 +483,17 @@ export const FRONT: HelpTopic[] = [
         "Choose the part, or tick **Part not in the list** and describe it. Type the quantity.",
         "Save. The stock keeper sees it in the store queue. If the part was not quoted, the advisor asks the customer first.",
       ] },
+      { h: "Found more work on the car", steps: [
+        "Press **Found extra work** on the job.",
+        "Type **What did you find?** and, if useful, a **Note for the advisor**. Press **Send to the advisor**.",
+        "The advisor gets an alert, quotes it and asks the customer. Do not start it yet: it appears in My jobs only after the customer approves. Carry on with the approved work.",
+      ] },
       { h: "Finish", steps: [
         "When the work is done, press **Clock out (work finished)**.",
         "The job goes to the foreman's quality check.",
       ], tips: ["If you forgot to clock out, tell the foreman. They correct the time with a reason."] },
       { h: "Sign in on the bay tablet with your PIN", steps: [
-        "First set your PIN: sign in with your password, open **My jobs**, press **Set my tablet PIN**, type 4 digits twice and press **Save PIN**. Easy PINs like 1234 are not allowed.",
+        "First set your PIN: sign in with your password, open your name at the top right, press **Tablet PIN**, type 4 digits twice and press **Save PIN**. Easy PINs like 1234 are not allowed.",
         "On the shared tablet in the bay, tap your name and type your PIN. My jobs opens.",
         "When you finish, press **Lock**. The tablet also locks by itself after 2 minutes without a touch.",
         "Five wrong PINs lock your account for 15 minutes. If you forget the PIN, ask the foreman to clear it and set a new one.",
@@ -499,17 +532,18 @@ export const FRONT: HelpTopic[] = [
 
   // ---------------- Parts ----------------
   {
-    slug: "stock", group: "Parts", title: "Stock on hand and receiving opening stock",
-    summary: "See what you have, what is set aside for jobs, and add stock without a purchase order.", who: "Stock keeper",
-    access: ["stock"], open: { label: "Open Stock on hand", href: "/stock" },
+    slug: "stock", group: "Parts", title: "Stock by branch (item report) and receiving opening stock",
+    summary: "The item report: see what each branch has, what is set aside for jobs and transfers, each item's profile, and add stock without a purchase order.", who: "Stock keeper",
+    access: ["stock"], open: { label: "Open Stock by branch", href: "/stock" },
     parts: [
       { h: "Read the stock list", steps: [
-        "Open **Parts, Stock on hand**. Type a part number or description and press **Filter**.",
-        "**On hand** is what is on the shelf. **Reserved** is quoted and **Committed** is approved for a job. **Free** is what you can still sell or quote.",
-        "Press a part to open its stock ledger: every movement in and out with the document.",
+        "Open **Parts, Stock by branch** (the item report). Type a part number or description and press **Filter**.",
+        "**On hand** is what is on the shelf. **Committed** is set aside for approved job cards. **Reserved** is set aside for a transfer order to another branch: the supplying branch approved it and has not dispatched it yet. **Free** (on hand less committed less reserved) is what you can still sell, quote or transfer.",
+        "Press a part to open its stock ledger at that branch: every movement in and out with the document.",
+        "Press **Item profile** under a part to see its brand and group, the stock at each branch, every inward and outward transaction, and the orders, quotations and invoices that list it. Each document opens with one press.",
       ] },
       { h: "Add opening stock or a receipt with no purchase order", steps: [
-        "On Stock on hand, find **Opening stock or a receipt without a purchase order**.",
+        "On Stock by branch, find **Opening stock or a receipt without a purchase order**.",
         "Choose the **Part**, **Type** (**Opening stock** or **Receipt (before supplier bill)**), **Quantity** and **Unit cost (AED)**.",
         "Type a **Reference** (for example the GRN or delivery note) and press **Receive**.",
         "Normal deliveries should come through a purchase order (see [Purchase orders](/help/purchase-orders)).",
@@ -561,8 +595,8 @@ export const FRONT: HelpTopic[] = [
       { h: "Order what is low", steps: [
         "Open **Parts, Low stock**. The red number in the menu is how many parts are at or below their level.",
         "Each line shows the **Free** stock, the **Reorder level**, what is already **On order**, the **Days of cover** and what other branches have free.",
-        "If another branch has it, choose the branch, check the quantity and press **Ask branch**. A transfer order is made (see [Transfer orders](/help/transfers)).",
-        "Otherwise choose the supplier, check the quantity and press **Raise PO**. A draft purchase order opens. Check the price and submit it.",
+        "Press **Replenish** on the part. If another branch has it, under **Transfer from another branch** choose the branch, check the quantity and press **Ask branch**. A transfer order is made (see [Transfer orders](/help/transfers)).",
+        "Otherwise, under **Purchase from a supplier**, choose the supplier, check the quantity and press **Raise PO**. A draft purchase order opens. Check the price and submit it.",
       ] },
       { h: "Set reorder levels", steps: [
         "Press **Reorder levels** on the Low stock page.",

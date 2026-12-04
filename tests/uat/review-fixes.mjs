@@ -3,18 +3,19 @@
 // Needs the app on :3000 and a fresh demo database. Run: node tests/uat/review-fixes.mjs
 import { createRequire } from "node:module"; const require = createRequire(import.meta.url);
 import fs from "node:fs";
+import { inlinePopups } from "./inline-popups.mjs";
 const { chromium } = require("playwright");
 const B = "http://localhost:3000", PW = "Superfix@2026", EV = process.env.EVIDENCE_DIR || "uat-evidence"; fs.mkdirSync(EV, { recursive: true });
 const browser = await chromium.launch();
 async function as(user) {
-  const c = await browser.newContext({ viewport: { width: 1366, height: 900 }, acceptDownloads: true }); const p = await c.newPage(); p.setDefaultTimeout(10000);
+  const c = await browser.newContext({ viewport: { width: 1366, height: 900 }, acceptDownloads: true }); await c.addInitScript(inlinePopups); const p = await c.newPage(); p.setDefaultTimeout(10000);
   p.on("dialog", (d) => d.accept());
   await p.goto(`${B}/login`); await p.fill("input[name=username]", user); await p.fill("input[name=password]", PW);
   await Promise.all([p.waitForURL(`${B}/`), p.click("button:has-text('Sign in')")]); return p;
 }
 const settle = async (p) => { await p.waitForTimeout(800); await p.waitForLoadState("networkidle"); };
 const go = async (p, path) => { await p.goto(B + path); await settle(p); };
-const body = async (p) => p.locator("body").innerText();
+const body = async (p) => { await p.evaluate(() => document.querySelectorAll("details.history").forEach((d) => { d.open = true; })); return p.locator("body").innerText(); };
 const flash = async (p) => (await p.locator(".flash").allInnerTexts()).join(" | ").replace(/\s+/g, " ");
 const results = []; let pass = 0, fail = 0;
 const step = async (id, name, fn) => {

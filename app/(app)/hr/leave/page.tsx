@@ -1,3 +1,4 @@
+import { Popup } from "@/components/Popup";
 import { requireCtx } from "@/lib/session";
 import { listLeave } from "@/lib/services/hr-time";
 import { hrLookups } from "@/lib/services/hr";
@@ -16,7 +17,16 @@ export default async function Leave({ searchParams }: { searchParams: Promise<Re
   const back = `/hr/leave${sp.status ? `?status=${sp.status}` : ""}`;
   return (
     <>
-      <PageHead title="Leave" sub="Requests go to the line manager, then HR. Balances are on each employee's Leave tab." />
+      <PageHead title="Leave" sub="Requests go to the line manager, then HR. Balances are on each employee's Leave tab.">
+        {canAnywhere(ctx, "hr", "create") && <Popup id="apply-leave" wide title="Apply for leave for an employee" label="Apply for leave" className="btn sm">
+          <form action={requestLeaveAction}><input type="hidden" name="$back" value={back} />
+            <div className="row"><div className="field"><label>Employee</label><select name="employee_id" required defaultValue="">{[<option key="" value="">Choose</option>, ...l.managers.map((m) => <option key={m.id} value={m.id}>{m.emp_no} {m.full_name}</option>)]}</select></div>
+              <div className="field"><label>Leave</label><select name="leave_type" required>{l.leaveTypes.map((t) => <option key={t.code} value={t.code}>{t.name_en}</option>)}</select></div>
+              <div className="field"><label>From</label><input type="date" name="from_date" required /></div><div className="field"><label>To</label><input type="date" name="to_date" required /></div>
+              <div className="field"><label>Reason (optional)</label><input name="reason" /></div></div>
+            <button className="btn sm">Send for approval</button></form>
+        </Popup>}
+      </PageHead>
       <HrTabs group="hr" at="/hr/leave" />
       <Flash sp={sp} />
       <form className="card row" style={{ alignItems: "end" }}>
@@ -32,16 +42,6 @@ export default async function Leave({ searchParams }: { searchParams: Promise<Re
           </tbody></table>
         {!rows.length && <p className="muted small">None.</p>}
       </div>
-      {canAnywhere(ctx, "hr", "create") && (
-        <div className="card"><h2>Apply for leave for an employee</h2>
-          <form action={requestLeaveAction}><input type="hidden" name="$back" value={back} />
-            <div className="row"><div className="field"><label>Employee</label><select name="employee_id" required defaultValue="">{[<option key="" value="">Choose</option>, ...l.managers.map((m) => <option key={m.id} value={m.id}>{m.emp_no} {m.full_name}</option>)]}</select></div>
-              <div className="field"><label>Leave</label><select name="leave_type" required>{l.leaveTypes.map((t) => <option key={t.code} value={t.code}>{t.name_en}</option>)}</select></div>
-              <div className="field"><label>From</label><input type="date" name="from_date" required /></div><div className="field"><label>To</label><input type="date" name="to_date" required /></div>
-              <div className="field"><label>Reason (optional)</label><input name="reason" /></div></div>
-            <button className="btn sm">Send for approval</button></form>
-        </div>
-      )}
     </>
   );
 }

@@ -6,8 +6,9 @@ import { resetTestDb, adminQuery, id, branchId } from "./helpers";
 import { closePool } from "../lib/db";
 import { ctxFor } from "../lib/ctx-helper";
 import { AppError } from "../lib/errors";
-import { addEnquiryLine, changeStatus } from "../lib/services/jobs";
-import { createEnquiry, createJobCard } from "../lib/services/enquiries";
+import { addEnquiryLine, addJobLine, changeStatus } from "../lib/services/jobs";
+import { createEnquiry } from "../lib/services/enquiries";
+import { createJobCard } from "./helpers";
 import { saveQuotation, sendQuotation, recordDecisionsByStaff } from "../lib/services/quotations";
 import { inbox, act } from "../lib/services/workflow";
 import { issueToJobLine } from "../lib/services/stock";
@@ -158,6 +159,9 @@ test("count: blind for the counter; differences become an adjustment for approva
 });
 
 test("purchase order: approval by amount; GRN at weighted average cost; matched bill posts, a mismatch waits for the accountant (PU-02, PU-04, PU-05)", async () => {
+  // Purchase orders need no approval by default (UAT, 3 Dec); this test covers the approval workflow, so it is switched on.
+  await adminQuery("DELETE FROM setting WHERE key = 'purchasing.po_approval'");
+  await adminQuery("INSERT INTO setting (key, value, grp, description) VALUES ('purchasing.po_approval', '\"on\"', 'Purchasing', 'Purchase orders need approval')");
   const anil = await ctxFor("anil", "YAS");
   const supplier = await id("supplier", "code = $1", ["AGMC"]);
   // AED 5,000 or less needs no approval (BRD 7.10 example bands).
@@ -165,7 +169,14 @@ test("purchase order: approval by amount; GRN at weighted average cost; matched 
   await pu.addPoLine(anil, small.id, { item_id: items["FLT-OIL-90915"], qty: "20", unit_price: "21" });
   assert.equal(await pu.submitPo(anil, small.id), "approved");
   const big = await pu.createPo(anil, { supplier_id: supplier });
-  await pu.addPoLine(anil, big.id, { item_id: items["BRK-PAD-FR-LC"], qty: "30", unit_price: "200" });
+  await pu.addPoLine(anil, big.id, { item_id: items["BRK-PAD-FR-LC"], qty: "25", unit_price: "200" });
+  // One Save changes for the lines edited in the table (UAT, 2 Dec); an unchanged line is left alone.
+  const bl = (await adminQuery("SELECT id, vat_code FROM po_line WHERE po_id = $1", [big.id]))[0];
+  await pu.updatePoLines(anil, big.id, { [`ln.${bl.id}.qty`]: "30", [`ln.${bl.id}.unit_price`]: "200.00", [`ln.${bl.id}.discount`]: "0.00", [`ln.${bl.id}.vat_code`]: bl.vat_code });
+  assert.equal(Number((await adminQuery("SELECT qty FROM po_line WHERE po_id = $1", [big.id]))[0].qty), 30);
+  const bl2 = (await adminQuery("SELECT id FROM po_line WHERE po_id = $1", [big.id]))[0];
+  await pu.updatePoLines(anil, big.id, { [`ln.${bl2.id}.qty`]: "30", [`ln.${bl2.id}.unit_price`]: "200.00" });
+  assert.equal((await adminQuery("SELECT id FROM po_line WHERE po_id = $1", [big.id]))[0].id, bl2.id);
   assert.equal(await pu.submitPo(anil, big.id), "pending");
   await rejects(pu.receiveGoods(anil, big.id, { qty: {} }), "validation");
   await approveAll("yousef", "YAS", "purchase_order");
@@ -306,6 +317,8 @@ test("store queue: a technician's request for a part already approved on the job
   const j = await jobWith([["CLT-L", "2"]], true);
   const khalid = await ctxFor("khalid", "YAS");
   const ramesh = await ctxFor("ramesh", "YAS");
+  // Work already under way (parts first applies before the start): the technician asks the store for an approved part.
+  await adminQuery("UPDATE job_card SET status = 'in_progress' WHERE id = $1", [j.jobId]);
   await ws.setAssignments(khalid, j.lines[0].id, [ramesh.userId]);
   assert.equal(await ws.requestPart(ramesh, j.jobId, { item_id: items["CLT-L"], qty: "2" }), "open");
   assert.equal(await ws.requestPart(ramesh, j.jobId, { item_id: items["BAT-70AH"], qty: "1", note: "Battery weak" }), "needs_quote");
@@ -316,6 +329,48 @@ test("store queue: a technician's request for a part already approved on the job
   assert.ok(!(await so.storeQueue(anil)).toIssue.some((r) => r.job_line_id === j.lines[1].id));
 });
 
+test("a part request reads the same for technician, advisor and store, and follows the customer's answer on the part line", async () => {
+  const j = await jobWith([["CLT-L", "1"]], true);
+  const ramesh = await ctxFor("ramesh", "YAS");
+  await adminQuery("UPDATE job_card SET status = 'in_progress' WHERE id = $1", [j.jobId]);
+  await ws.setAssignments(await ctxFor("khalid", "YAS"), j.lines[0].id, [ramesh.userId]);
+  assert.equal(await ws.requestPart(ramesh, j.jobId, { item_id: items["BAT-70AH"], qty: "1" }), "needs_quote");
+  const stage = async () => (await ws.myPartRequests(ramesh)).find((r) => r.job_card_id === j.jobId)!.stage;
+  assert.equal(await stage(), "to_quote");
+  const anil = await ctxFor("anil", "YAS");
+  assert.equal((await so.storeQueue(anil)).requests.find((r) => r.job_card_id === j.jobId)!.stage, "to_quote");
+  // The advisor adds the part as extra work: quoted, then the customer's answer decides.
+  const line = await addJobLine(await ctxFor("priya", "YAS"), j.jobId, { line_type: "part", item_id: items["BAT-70AH"], qty: "1" });
+  assert.equal(await stage(), "quoted");
+  await adminQuery("UPDATE job_line SET approval_status = 'declined' WHERE id = $1", [line.id]);
+  assert.equal((await so.storeQueue(anil)).requests.find((r) => r.job_card_id === j.jobId)!.stage, "declined");
+  assert.ok(!(await so.storeQueue(anil)).toIssue.some((r) => r.job_line_id === line.id));
+  await adminQuery("UPDATE job_line SET approval_status = 'approved' WHERE id = $1", [line.id]);
+  assert.equal(await stage(), "approved");
+  assert.equal(ws.PR_STAGE.to_quote.tech, "Request sent · waiting for the service advisor");
+});
+
+test("Work finished ends the technician's timer once; the board then says the work is finished, not that someone is working", async () => {
+  const j = await jobWith([], true);
+  const ramesh = await ctxFor("ramesh", "YAS");
+  await adminQuery("UPDATE job_card SET checked_in_at = now() WHERE id = $1", [j.jobId]);
+  await ws.setAssignments(await ctxFor("khalid", "YAS"), j.lines[0].id, [ramesh.userId]);
+  await ws.clock(ramesh, j.lines[0].id, "clock_in", { confirmSwitch: true });
+  await ws.clock(ramesh, j.lines[0].id, "pause", { reason: (await adminQuery("SELECT code FROM lookup_value WHERE list = 'pause_reason' AND active LIMIT 1"))[0].code });
+  let mine = (await ws.myJobs(ramesh)).find((x) => x.line_id === j.lines[0].id)!;
+  assert.equal(mine.state, "paused"); assert.ok(mine.pauseReason);
+  await ws.clock(ramesh, j.lines[0].id, "resume");
+  let state = await ws.boardWorkState(ramesh, j.jobId);
+  assert.deepEqual(state?.working, [ramesh.fullName]);
+  await ws.clock(ramesh, j.lines[0].id, "clock_out");
+  await rejects(ws.clock(ramesh, j.lines[0].id, "clock_out"), "validation");
+  assert.equal((await adminQuery("SELECT count(*)::int n FROM time_event WHERE job_line_id = $1 AND kind = 'clock_out'", [j.lines[0].id]))[0].n, 1);
+  state = await ws.boardWorkState(ramesh, j.jobId);
+  assert.equal(state?.working.length, 0); assert.equal(state?.allDone, true);
+  mine = (await ws.myJobs(ramesh)).find((x) => x.line_id === j.lines[0].id)!;
+  assert.equal(mine.state, "done"); assert.equal(mine.work?.allDone, true);
+});
+
 test("workshop board: the wall-screen link works without signing in, only for its own branch, and shows no prices", async () => {
   const token = (await adminQuery("SELECT board_token FROM branch WHERE code = 'YAS'"))[0].board_token;
   const b = await ws.publicBoard(token);
@@ -323,4 +378,111 @@ test("workshop board: the wall-screen link works without signing in, only for it
   assert.ok(b!.jobs.every((x) => !("grand_total" in x) && !("unit_price" in x)));
   assert.equal(await ws.publicBoard("0".repeat(24)), null);
   assert.equal(await ws.publicBoard("not-a-token"), null);
+});
+
+test("a part request is settled before the car goes: undecided blocks the handover; outcomes keep history and leave the store queue (third UAT report)", async () => {
+  const j = await jobWith([], true);
+  const ramesh = await ctxFor("ramesh", "YAS"), priya = await ctxFor("priya", "YAS"), khalid = await ctxFor("khalid", "YAS"), anil = await ctxFor("anil", "YAS");
+  await adminQuery("UPDATE job_card SET status = 'in_progress', checked_in_at = now() WHERE id = $1", [j.jobId]);
+  await ws.setAssignments(khalid, j.lines[0].id, [ramesh.userId]);
+  assert.equal(await ws.requestPart(ramesh, j.jobId, { item_id: items["BAT-70AH"], qty: "1" }), "needs_quote");
+  assert.equal(await ws.requestPart(ramesh, j.jobId, { item_id: items["CLT-L"], qty: "1" }), "needs_quote");
+  // The clip is quoted and declined; the battery is never quoted.
+  const clip = await addJobLine(priya, j.jobId, { line_type: "part", item_id: items["CLT-L"], qty: "1" });
+  await adminQuery("UPDATE job_line SET approval_status = 'declined' WHERE id = $1", [clip.id]);
+  await ws.markWorkComplete(priya, j.jobId);
+  await changeStatus(priya, j.jobId, "quality_check");
+  const codes = (await adminQuery("SELECT code FROM lookup_value WHERE list = 'qc_checklist'")).map((r) => r.code);
+  assert.equal(await ws.recordQc(khalid, j.jobId, Object.fromEntries(codes.map((c) => [c, "done"])), {}), true);
+  await recordCreditRelease(await ctxFor("yousef", "YAS"), j.jobId, "Test release");
+  const odoIn = (await adminQuery("SELECT odometer_in FROM job_card WHERE id = $1", [j.jobId]))[0].odometer_in;
+  const chk = Object.fromEntries((await adminQuery("SELECT code FROM lookup_value WHERE list = 'delivery_checklist'")).map((r) => [`chk_${r.code}`, "on"]));
+  const okDelivery = { ...chk, old_parts: "none", received_by_name: "Fatima", odometer_out: String(odoIn + 1) };
+  await assert.rejects(ws.deliver(priya, j.jobId, okDelivery), (e: unknown) => e instanceof AppError && /Decide the technician's part request first: .*BAT-70AH/.test(e.message) && !/CLT-L/.test(e.message));
+  const reqs = await adminQuery("SELECT id, item_id FROM part_request WHERE job_card_id = $1", [j.jobId]);
+  const bat = reqs.find((r) => r.item_id === items["BAT-70AH"])!.id;
+  // A technician cannot choose the outcome; the advisor keeps it for a follow-up.
+  await rejects(ws.decidePartRequest(ramesh, bat, "follow_up"), "forbidden");
+  await ws.decidePartRequest(priya, bat, "follow_up", "Customer will decide next visit");
+  await rejects(ws.decidePartRequest(priya, bat, "follow_up"), "validation");
+  await ws.deliver(priya, j.jobId, okDelivery);
+  const after = Object.fromEntries((await adminQuery("SELECT item_id, status, outcome_note, follow_up_by FROM part_request WHERE job_card_id = $1", [j.jobId])).map((r) => [r.item_id, r]));
+  assert.equal(after[items["CLT-L"]].status, "not_needed"); assert.equal(after[items["CLT-L"]].outcome_note, "Customer declined the part");
+  assert.equal(after[items["BAT-70AH"]].status, "follow_up"); assert.equal(after[items["BAT-70AH"]].follow_up_by, priya.userId);
+  let q = await so.storeQueue(anil);
+  assert.ok(!q.requests.some((r) => r.job_card_id === j.jobId));
+  assert.ok(!q.leftOnClosed.some((r) => r.job_card_id === j.jobId));
+  assert.equal(q.followUps.find((r) => r.job_card_id === j.jobId)!.follow_up_name, priya.fullName);
+  await ws.decidePartRequest(priya, bat, "follow_up_done", "Quoted on the next visit");
+  q = await so.storeQueue(anil);
+  assert.ok(!q.followUps.some((r) => r.job_card_id === j.jobId));
+  // Nothing issued, billed or discarded: no stock moved, the history is kept.
+  assert.equal((await adminQuery("SELECT count(*)::int n FROM stock_move m JOIN job_line l ON l.id = m.job_line_id WHERE l.job_card_id = $1", [j.jobId]))[0].n, 0);
+  assert.equal((await adminQuery("SELECT count(*)::int n FROM part_request WHERE job_card_id = $1", [j.jobId]))[0].n, 2);
+  const hist = (await adminQuery("SELECT action FROM audit_log WHERE entity_id = $1 AND action LIKE 'part_request%' ORDER BY at", [j.jobId])).map((r) => r.action);
+  assert.deepEqual(hist.filter((a) => a !== "needs_quote"), ["part_request_follow_up", "part_request_follow_up_done"]);
+});
+
+test("a request left open on a job handed over before this change is listed apart, counts for nobody, and can still be decided", async () => {
+  const j = await jobWith([], true);
+  const ramesh = await ctxFor("ramesh", "YAS"), anil = await ctxFor("anil", "YAS");
+  await adminQuery("UPDATE job_card SET status = 'in_progress' WHERE id = $1", [j.jobId]);
+  await ws.setAssignments(await ctxFor("khalid", "YAS"), j.lines[0].id, [ramesh.userId]);
+  await ws.requestPart(ramesh, j.jobId, { item_id: items["BAT-70AH"], qty: "1" });
+  const { procurementCounts } = await import("../lib/services/home");
+  const before = (await procurementCounts(anil)).parts;
+  await adminQuery("UPDATE job_card SET status = 'closed', delivered_at = now() WHERE id = $1", [j.jobId]); // as YAS-1488 on UAT
+  const q = await so.storeQueue(anil);
+  assert.ok(!q.requests.some((r) => r.job_card_id === j.jobId));
+  const left = q.leftOnClosed.find((r) => r.job_card_id === j.jobId)!;
+  assert.equal(left.stage, "to_quote");
+  assert.equal((await procurementCounts(anil)).parts, before);
+  await ws.decidePartRequest(anil, left.id, "not_needed", "Car already handed over");
+  assert.ok(!(await so.storeQueue(anil)).leftOnClosed.some((r) => r.job_card_id === j.jobId));
+  assert.equal((await adminQuery("SELECT status, closed_by FROM part_request WHERE id = $1", [left.id]))[0].closed_by, anil.userId);
+});
+
+test("several work lines, or the whole job, are assigned in one go; parts still come first; all or nothing", async () => {
+  const priya = await ctxFor("priya", "YAS");
+  const e = await createEnquiry(priya, { follow_up_at: "2026-12-01T10:00", customer_id: cust, vehicle_id: veh, service_asked: "bulk", source: "walk_in" });
+  await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: svc["BRK-FR"] });
+  await addEnquiryLine(priya, e.id, { line_type: "labour", service_id: svc["OIL-QK"] });
+  await addEnquiryLine(priya, e.id, { line_type: "part", item_id: items["FLT-OIL-90915"], qty: "1" });
+  const qt = await saveQuotation(priya, e.id, {}); await sendQuotation(priya, qt.id);
+  const ql = await adminQuery("SELECT id FROM quotation_line WHERE quotation_id = $1", [qt.id]);
+  await recordDecisionsByStaff(priya, qt.id, Object.fromEntries(ql.map((l) => [l.id, "approved"])), "in_person", null);
+  odo += 10;
+  const j = await createJobCard(priya, e.id, { odometer_in: String(odo) });
+  const ls = await adminQuery("SELECT id, line_type FROM job_line WHERE job_card_id = $1 ORDER BY line_no", [j.id]);
+  const work = ls.filter((l) => l.line_type === "labour").map((l) => l.id), part = ls.find((l) => l.line_type === "part")!.id;
+  const ramesh = await ctxFor("ramesh", "YAS");
+  await rejects(ws.assignLines(priya, j.id, work, [ramesh.userId]), "validation"); // the filter is not issued yet
+  assert.equal(Number((await adminQuery("SELECT count(*) n FROM job_assignment WHERE job_line_id = ANY($1::uuid[])", [work]))[0].n), 0);
+  await issueToJobLine(await ctxFor("anil", "YAS"), part, "1");
+  await rejects(ws.assignLines(priya, j.id, [], [ramesh.userId]), "validation");
+  await rejects(ws.assignLines(priya, j.id, work, []), "validation");
+  assert.equal(await ws.assignLines(priya, j.id, work, [ramesh.userId]), 2);
+  const rows = await adminQuery("SELECT job_line_id, technician_id FROM job_assignment WHERE job_line_id = ANY($1::uuid[])", [work]);
+  assert.equal(rows.length, 2); assert.ok(rows.every((r) => r.technician_id === ramesh.userId));
+  // A line from another job card is refused, and nothing changes.
+  const other = await jobWith([], true);
+  await rejects(ws.assignLines(priya, j.id, [work[0], other.lines[0].id], [ramesh.userId]), "validation");
+});
+
+test("the quality check comes only after the work is finished: by the technician, or marked complete by the branch user (recorded)", async () => {
+  const j = await jobWith([], true);
+  const priya = await ctxFor("priya", "YAS"), ramesh = await ctxFor("ramesh", "YAS");
+  await adminQuery("UPDATE job_card SET status = 'in_progress', checked_in_at = now() WHERE id = $1", [j.jobId]);
+  await ws.setAssignments(priya, j.lines[0].id, [ramesh.userId]);
+  await rejects(changeStatus(priya, j.jobId, "quality_check"), "validation"); // not started
+  await ws.clock(ramesh, j.lines[0].id, "clock_in", { confirmSwitch: true });
+  await assert.rejects(changeStatus(priya, j.jobId, "quality_check"), /not finished yet: Ramesh K\. on/);
+  await rejects(ws.markWorkComplete(ramesh, j.jobId), "forbidden");
+  assert.equal(await ws.markWorkComplete(priya, j.jobId), 1);
+  await rejects(ws.markWorkComplete(priya, j.jobId), "validation");
+  const ev = (await adminQuery("SELECT kind, device, recorded_by, reason FROM time_event WHERE job_line_id = $1 ORDER BY at DESC, created_at DESC LIMIT 1", [j.lines[0].id]))[0];
+  assert.deepEqual([ev.kind, ev.device, ev.recorded_by, ev.reason], ["clock_out", "branch", priya.userId, "marked_complete"]);
+  assert.equal((await ws.myJobs(ramesh)).find((x) => x.line_id === j.lines[0].id)!.state, "done");
+  await changeStatus(priya, j.jobId, "quality_check");
+  assert.equal((await adminQuery("SELECT status FROM job_card WHERE id = $1", [j.jobId]))[0].status, "quality_check");
 });

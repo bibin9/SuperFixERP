@@ -1,20 +1,29 @@
+import { ScanBox } from "@/components/ScanBox";
 import { RecordHistory } from "@/components/RecordHistory";
+import { QuickAdd } from "@/components/QuickAdd";
+import { quickSpec } from "@/lib/services/quick-add";
 import { docHistory } from "@/lib/services/history";
 import { requireCtx } from "@/lib/session";
 import { getPo } from "@/lib/services/purchasing";
 import { masters } from "@/lib/services/masters";
 import { can } from "@/lib/access";
-import { poLineAction, poStepAction } from "@/app/actions-ops";
+import { poLineAction, poStepAction, poSaveOrderAction, poImportDeclarationAction } from "@/app/actions-ops";
+import { isImportSupplier } from "@/lib/services/purchasing";
 import { ConfirmButton } from "@/components/ConfirmButton";
+import { Popup } from "@/components/Popup";
 import { Flash, Link, Money, PageHead, Status, dt, label } from "@/components/ui";
 import { PurchTabs } from "@/components/PurchTabs";
-import { D } from "@/lib/money";
+import { D, fmtAED } from "@/lib/money";
+import { ItemTag } from "@/components/ItemTag";
+import { itemTags, tagOf } from "@/lib/services/item-tags";
 
 export default async function PoPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
   const { id } = await params;
   const sp = await searchParams;
-  const [{ po, lines, grns, approvals }, m] = await Promise.all([getPo(ctx, id), masters(ctx)]);
+  const [{ po, lines, grns, grnLines, returns, returnReasons, approvals, needsApproval }, m] = await Promise.all([getPo(ctx, id), masters(ctx)]);
+  const qi = await quickSpec(ctx, "items");
+  const tags = await itemTags(ctx, lines.map((l) => l.item_id));
   const b = po.branch_id;
   const cost = "grand_total" in po;
   const editable = ["draft", "rejected", "approved"].includes(po.status) && !lines.some((l) => D(l.received_qty).gt(0)) && (can(ctx, "purchasing", "create", b) || can(ctx, "purchasing", "edit", b));
@@ -24,43 +33,72 @@ export default async function PoPage({ params, searchParams }: { params: Promise
       <PageHead title={`Purchase order ${po.doc_no}`} sub={`${po.supplier_name} · ${po.branch_code}${po.terms ? ` · ${po.terms}` : ""}`}><Status s={po.status} /></PageHead>
       <PurchTabs at="/purchasing" />
       <Flash sp={sp} />
-      {po.status === "approved" && editable && <div className="flash warn">Approved. Changing a line sends the order back for approval.</div>}
+      {isImportSupplier({ country_code: po.supplier_country, reverse_charge: po.supplier_rc }) && (
+        <div className="card" id="import-declaration"><h2>Import</h2>
+          {po.status !== "cancelled" && (can(ctx, "purchasing", "create", b) || can(ctx, "purchasing", "edit", b)) ? (
+            <form action={poImportDeclarationAction} className="row" style={{ alignItems: "flex-end" }}><input type="hidden" name="po_id" value={id} />
+              <div className="field"><label htmlFor="import_declaration_no">Import Declaration No.</label><input id="import_declaration_no" name="import_declaration_no" defaultValue={po.import_declaration_no ?? ""} maxLength={40} placeholder="Customs declaration number" /></div>
+              <div className="shrink"><button className="btn ghost">Save</button></div>
+            </form>
+          ) : <p>Import Declaration No.: <b>{po.import_declaration_no ?? "—"}</b></p>}
+          <p className="small muted">For imports only: this supplier is outside the UAE. The supplier bill for these goods takes this number.</p>
+        </div>
+      )}
+      {po.status === "approved" && editable && needsApproval && <div className="flash warn">Approved. Changing a line sends the order back for approval.</div>}
       <div className="card">
-        <table>
-          <thead><tr><th>#</th><th>Item</th><th>For job</th><th className="num">Qty</th><th className="num">Received</th>{cost && <th className="num">Unit price</th>}{cost && <th className="num">Net</th>}{cost && <th className="num">VAT</th>}<th><span className="vh">Actions</span></th></tr></thead>
-          <tbody>{lines.map((l) => (
-            <tr key={l.id}><td>{l.line_no}</td><td>{l.description}</td><td>{l.job_id ? <Link href={`/jobs/${l.job_id}`}>{l.job_no}</Link> : "—"}</td>
-              <td className="num">{D(l.qty).toString()}</td><td className="num">{D(l.received_qty).toString()}</td>
-              {cost && <td className="num"><Money v={l.unit_price} /></td>}{cost && <td className="num"><Money v={l.net_amount} /></td>}{cost && <td className="num"><Money v={l.vat_amount} /></td>}
-              <td>{editable && <form action={poLineAction}><input type="hidden" name="po_id" value={id} /><button name="remove" value={l.id} className="btn ghost sm">Remove</button></form>}</td></tr>
-          ))}{!lines.length && <tr><td colSpan={9} className="muted">No lines yet.</td></tr>}</tbody>
-          {cost && lines.length > 0 && <tfoot><tr><td colSpan={6}>Total</td><td className="num"><Money v={po.net_total} /></td><td className="num"><Money v={po.vat_total} /></td><td className="num"><Money v={po.grand_total} /></td></tr></tfoot>}
-        </table>
-        {editable && (
-          <form action={poLineAction} className="row" style={{ marginTop: 12 }}>
-            <input type="hidden" name="po_id" value={id} />
-            <div className="field"><label>Item</label><select name="item_id" defaultValue=""><option value="">Not a stock item (describe it)</option>{m.items.map((i) => <option key={i.id} value={i.id}>{i.part_no} · {i.description}</option>)}</select></div>
-            <div className="field"><label>Description (if not an item)</label><input name="description" /></div>
-            <div className="field shrink" style={{ width: 90 }}><label>Qty</label><input name="qty" required /></div>
-            <div className="field shrink" style={{ width: 120 }}><label>Unit price (AED)</label><input name="unit_price" required /></div>
-            <div className="field shrink" style={{ width: 110 }}><label>Discount</label><input name="discount" placeholder="0" /></div>
-            <div className="field shrink" style={{ width: 120 }}><label>Tax</label><select name="vat_code" defaultValue="SR">{m.taxCodes.map((t) => <option key={t.code} value={t.code}>{t.code}</option>)}</select></div>
-            <div className="shrink"><button className="btn ghost">Add line</button></div>
-          </form>
-        )}
+        {/* Lines are changed in the table itself (UAT, 2 Dec): edit qty, price, discount or tax in place, and add a line in the
+            empty row at the bottom: pick the item first. */}
+        <div className="tablewrap" data-live-scope=""><table className="linetable">
+          <thead><tr><th>#</th><th>Item</th><th>For job</th><th className="num">Qty</th><th className="num">Received</th>{cost && <th className="num">Unit price</th>}{cost && <th className="num">Discount</th>}<th>Tax</th>{cost && <th className="num">Net</th>}{cost && <th className="num">VAT</th>}<th><span className="vh">Actions</span></th></tr></thead>
+          <tbody>{lines.map((l) => {
+            const ed = editable && !D(l.received_qty).gt(0);
+            return (
+            <tr key={l.id} {...(cost ? { "data-live": "", "data-qty": String(l.qty), "data-price": String(l.unit_price), "data-disc": String(l.discount ?? 0), "data-rate": String(m.taxCodes.find((t) => t.code === l.vat_code)?.rate ?? 0) } : {})}><td>{l.line_no}</td><td>{l.description}<ItemTag t={tagOf(tags, l)} /></td><td>{l.job_id ? <Link href={`/jobs/${l.job_id}`}>{l.job_no}</Link> : "—"}</td>
+              <td className="num">{ed ? <input form="po-lines" data-f="qty" name={`ln.${l.id}.qty`} defaultValue={D(l.qty).toString()} inputMode="decimal" aria-label="Quantity" style={{ width: 80, minWidth: 60 }} /> : D(l.qty).toString()}</td><td className="num">{D(l.received_qty).toString()}</td>
+              {cost && <td className="num">{ed ? <input form="po-lines" data-f="price" name={`ln.${l.id}.unit_price`} defaultValue={D(l.unit_price).toFixed(2)} inputMode="decimal" aria-label="Unit price" style={{ width: 100, minWidth: 70 }} /> : <Money v={l.unit_price} />}</td>}
+              {cost && <td className="num">{ed ? <input form="po-lines" data-f="disc" name={`ln.${l.id}.discount`} defaultValue={D(l.discount ?? 0).toFixed(2)} inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /> : <Money v={l.discount} />}</td>}
+              <td>{ed ? <select form="po-lines" data-f="vat" name={`ln.${l.id}.vat_code`} data-search="off" defaultValue={l.vat_code} aria-label="Tax">{m.taxCodes.map((t) => <option key={t.code} value={t.code} data-rate={String(t.rate ?? 0)}>{t.code}</option>)}</select> : l.vat_code}</td>
+              {cost && <td className="num"><span className="num" data-lt="">{fmtAED(l.net_amount)}</span></td>}{cost && <td className="num"><span className="num" data-lvat="">{fmtAED(l.vat_amount)}</span></td>}
+              <td style={{ whiteSpace: "nowrap" }}>{ed && <form action={poLineAction} data-keep-place style={{ display: "inline" }}><input type="hidden" name="po_id" value={id} /><button name="remove" value={l.id} className="btn ghost sm" formNoValidate>Remove</button></form>}</td></tr>
+            );
+          })}{!lines.length && !editable && <tr><td colSpan={11} className="muted">No lines yet.</td></tr>}
+          {editable && (
+            <tr className="newline" data-scan-scope>
+              <td className="muted">+</td>
+              <td><div className="picker"><select form="po-new-line" name="item_id" defaultValue="" aria-label="Item"><option value="">Not a stock item (describe it)</option>{m.items.map((i) => <option key={i.id} value={i.id} data-codes={i.codes}>{i.part_no} · {i.description}</option>)}</select>{qi && <QuickAdd spec={qi} target="item_id" label="+ Add new" />}</div>
+                <input form="po-new-line" name="description" placeholder="Description (if not an item)" aria-label="Description" style={{ marginTop: 4 }} /><ScanBox select="item_id" label="Scan a part barcode" /></td>
+              <td className="small muted">—</td>
+              <td className="num"><input form="po-new-line" name="qty" required inputMode="decimal" aria-label="Quantity" style={{ width: 80, minWidth: 60 }} /></td><td />
+              {cost && <td className="num"><input form="po-new-line" name="unit_price" required inputMode="decimal" aria-label="Unit price" style={{ width: 100, minWidth: 70 }} /></td>}
+              {cost && <td className="num"><input form="po-new-line" name="discount" placeholder="0" inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /></td>}
+              <td><select form="po-new-line" name="vat_code" defaultValue="SR" aria-label="Tax">{m.taxCodes.map((t) => <option key={t.code} value={t.code}>{t.code}</option>)}</select></td>
+              {cost && <td />}{cost && <td />}
+              <td><form id="po-new-line" action={poLineAction}><input type="hidden" name="po_id" value={id} /><button className="btn green sm">Add</button></form></td>
+            </tr>
+          )}</tbody>
+          {cost && lines.length > 0 && <tfoot><tr><td colSpan={8}>Total</td><td className="num"><b data-sum="taxable">{fmtAED(po.net_total)}</b></td><td className="num"><b data-sum="vat">{fmtAED(po.vat_total)}</b></td><td className="num"><b data-sum="total">{fmtAED(po.grand_total)}</b></td></tr></tfoot>}
+        </table></div>
+        {/* One Save for the lines (UAT, 2 Dec): edits in the table are saved here, or with Submit for approval. */}
+        <form action={poLineAction} id="po-lines" hidden><input type="hidden" name="po_id" value={id} /><input type="hidden" name="save" value="1" /></form>
         <div className="row" style={{ marginTop: 12 }}>
-          {["draft", "rejected"].includes(po.status) && lines.length > 0 && can(ctx, "purchasing", "create", b) && <form action={poStepAction} className="shrink"><input type="hidden" name="po_id" value={id} /><button name="step" value="submit" className="btn">Submit for approval</button></form>}
+          {/* UAT, 3 Dec: one Save. With no approval (the default), it makes the order ready to send and receive. */}
+          {["draft", "rejected"].includes(po.status) && lines.length > 0 && can(ctx, "purchasing", "create", b)
+            ? <div className="shrink"><button form="po-lines" formAction={poSaveOrderAction} className="btn green">{needsApproval ? "Save and send for approval" : "Save order"}</button></div>
+            : editable && lines.some((l) => !D(l.received_qty).gt(0)) && <div className="shrink"><button form="po-lines" className="btn green">Save changes</button></div>}
+          {["received", "partly_received"].includes(po.status) && (can(ctx, "purchasing", "edit", b) || can(ctx, "accounting", "create", b)) &&
+            <Link className="btn shrink" href={`/purchasing/bills/new?supplier_id=${po.supplier_id}&po=${encodeURIComponent(po.doc_no)}`}>Enter the supplier&apos;s bill</Link>}
           {!["received", "cancelled", "partly_received"].includes(po.status) && can(ctx, "purchasing", "cancel", b) && <form action={poStepAction} className="shrink"><input type="hidden" name="po_id" value={id} /><ConfirmButton name="step" value="cancel" className="btn ghost red-text" message="Cancel this purchase order?">Cancel order</ConfirmButton></form>}
         </div>
       </div>
       {receivable && (
-        <form action={poStepAction} className="card"><h2>Goods received</h2>
+        <form action={poStepAction} className="card"><h2>Goods received</h2><input type="hidden" name="request_key" value={crypto.randomUUID()} />
           <input type="hidden" name="po_id" value={id} />
-          <table><thead><tr><th>Item</th><th className="num">Still to come</th><th>Good qty received</th><th>Damaged (not taken)</th></tr></thead>
+          <table><thead><tr><th>Item</th><th className="num">Still to come</th><th>Good qty received</th><th>Damaged (not taken)</th>{lines.some((l) => l.category === "tyres") && <th>Tyre DOT (WWYY)</th>}</tr></thead>
             <tbody>{lines.filter((l) => l.item_id && D(l.received_qty).lt(l.qty)).map((l) => (
-              <tr key={l.id}><td>{l.description}</td><td className="num">{D(l.qty).minus(l.received_qty).toString()}</td>
+              <tr key={l.id}><td>{l.description}<ItemTag t={tagOf(tags, l)} /></td><td className="num">{D(l.qty).minus(l.received_qty).toString()}</td>
                 <td><input name={`qty[${l.id}]`} defaultValue={D(l.qty).minus(l.received_qty).toString()} style={{ width: 90, minWidth: 70 }} /></td>
-                <td><input name={`damaged[${l.id}]`} placeholder="0" style={{ width: 90, minWidth: 70 }} /></td></tr>
+                <td><input name={`damaged[${l.id}]`} placeholder="0" style={{ width: 90, minWidth: 70 }} /></td>
+                {lines.some((x) => x.category === "tyres") && <td>{l.category === "tyres" ? <input name={`dot[${l.id}]`} placeholder="e.g. 2426" maxLength={4} style={{ width: 90, minWidth: 70 }} /> : null}</td>}</tr>
             ))}</tbody></table>
           <div className="row" style={{ marginTop: 10 }}><div className="field"><label>Supplier delivery note</label><input name="delivery_note" /></div>
             <div className="shrink"><button className="btn green" name="step" value="receive">Receive into stock</button></div></div>
@@ -69,8 +107,26 @@ export default async function PoPage({ params, searchParams }: { params: Promise
       )}
       <div className="grid2">
         <div className="card"><h2>Receipts</h2>
-          <table><tbody>{grns.map((g) => <tr key={g.id}><td>{g.doc_no}</td><td className="small">{g.delivery_note}</td><td className="small">{g.full_name}</td><td className="small muted">{dt(g.received_at)}</td></tr>)}</tbody></table>
+          <table><tbody>{grns.map((g) => {
+            const gl = grnLines.filter((x) => x.grn_id === g.id && D(x.returnable).gt(0));
+            return <tr key={g.id}><td>{g.doc_no}</td><td className="small">{g.delivery_note}</td><td className="small">{g.full_name}</td><td className="small muted">{dt(g.received_at)}</td>
+              <td>{gl.length > 0 && (can(ctx, "stock", "create", b) || can(ctx, "purchasing", "edit", b)) && <Popup id={`return-${g.id}`} title={`Return to supplier: ${g.doc_no}`} label="Return to supplier" className="btn ghost sm">
+                <form action={poStepAction}>
+                  <input type="hidden" name="po_id" value={po.id} /><input type="hidden" name="grn_id" value={g.id} />
+                  <p className="small muted">Send back parts that are not billed yet. They leave stock now, and the order line opens again for a replacement. For parts already billed, raise a debit note to the supplier.</p>
+                  <table><thead><tr><th>Part</th><th className="num">Can go back</th><th>Quantity to return</th></tr></thead><tbody>
+                    {gl.map((x) => <tr key={x.id}><td>{x.part_no} · {x.description}</td><td className="num">{Number(x.returnable)}</td><td><input name={`rq[${x.id}]`} inputMode="decimal" placeholder="0" style={{ width: 90, minWidth: 70 }} /></td></tr>)}
+                  </tbody></table>
+                  <div className="row" style={{ marginTop: 8 }}>
+                    <div className="field"><label>Reason</label><select name="reason" data-add="list:supplier_return_reason" required defaultValue=""><option value="" disabled>Choose</option>{returnReasons.map((r) => <option key={r.code} value={r.code}>{r.name_en}</option>)}</select></div>
+                    <div className="field"><label>Note</label><input name="note" /></div>
+                  </div>
+                  <ConfirmButton className="btn green" name="step" value="return" message="Take these parts out of stock and send them back to the supplier?">Return the parts</ConfirmButton>
+                </form>
+              </Popup>}</td></tr>;
+          })}</tbody></table>
           {!grns.length && <p className="muted small">Nothing received yet.</p>}
+          {returns.length > 0 && <><h3>Returned to the supplier</h3><table><tbody>{returns.map((r) => <tr key={r.id}><td>{r.doc_no}</td><td className="small">from {r.grn_no}</td><td className="small">{r.reason_name}{r.note ? `: ${r.note}` : ""}</td><td className="small">{r.full_name}</td><td className="small muted">{dt(r.created_at)}</td></tr>)}</tbody></table></>}
         </div>
         <div className="card"><h2>Approval history</h2>
           <table><tbody>{approvals.map((a) => <tr key={a.id}><td>{label(a.action)}</td><td>{a.step_name ?? ""}</td><td>{a.full_name}</td><td className="small">{a.comment}</td><td className="small muted">{dt(a.at)}</td></tr>)}</tbody></table>

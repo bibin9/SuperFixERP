@@ -5,14 +5,15 @@
   "scripts": {
     "dev": "next dev -p 3000",
     "build": "next build",
-    "start": "next start -p ${PORT:-3000}",
+    "start": "next start -p ${PORT:-3000} --keepAliveTimeout 75000",
     "db:setup": "tsx scripts/db-setup.ts",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
     "db:reset": "tsx scripts/db-setup.ts --reset && tsx scripts/migrate.ts && tsx scripts/seed.ts",
     "test": "tsx --test --test-concurrency=1 tests/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "db:deploy": "tsx scripts/db-setup.ts && tsx scripts/migrate.ts && tsx scripts/seed.ts --if-empty"
+    "data:check": "tsx scripts/check-data.ts",
+    "db:deploy": "tsx scripts/reset-if-requested.ts && tsx scripts/db-setup.ts && tsx scripts/migrate.ts && tsx scripts/seed.ts --if-empty && tsx scripts/reset-if-requested.ts --record && tsx scripts/uat-users-cleanup.ts && tsx scripts/uat-branch-users.ts && tsx scripts/uat-four-users.ts"
   },
   "dependencies": {
     "@fontsource/poppins": "^5.3.0",

@@ -5,7 +5,7 @@ import { PageHead } from "@/components/ui";
 import { TOPICS, FLOWS, GROUPS, accessChecker, topicText } from "@/lib/help";
 import { HelpText } from "@/components/HelpText";
 
-export const metadata = { title: "User guide · AUTOVIQO" };
+export const metadata = { title: "User guide · PROfix" };
 
 export default async function HelpHome({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();

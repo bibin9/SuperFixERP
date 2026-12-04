@@ -3,11 +3,12 @@
 // VAT return and FTA audit file. Needs the app on :3000 and a fresh demo database.
 // Run: node tests/uat/phase3-billing.mjs
 import { createRequire } from "node:module"; const require = createRequire(import.meta.url);
+import { inlinePopups } from "./inline-popups.mjs";
 const { chromium } = require("playwright");
 const B = "http://localhost:3000", PW = "Superfix@2026", EV = process.env.EVIDENCE_DIR || "uat-evidence"; (await import("node:fs")).mkdirSync(EV, { recursive: true });
 const browser = await chromium.launch();
 async function as(user) {
-  const c = await browser.newContext({ viewport: { width: 1366, height: 900 } }); const p = await c.newPage(); p.setDefaultTimeout(10000);
+  const c = await browser.newContext({ viewport: { width: 1366, height: 900 } }); await c.addInitScript(inlinePopups); const p = await c.newPage(); p.setDefaultTimeout(10000);
   p.on("dialog", (d) => d.accept());
   await p.goto(`${B}/login`); await p.fill("input[name=username]", user); await p.fill("input[name=password]", PW);
   await Promise.all([p.waitForURL(`${B}/`), p.click("button:has-text('Sign in')")]); return p;
@@ -32,7 +33,7 @@ await step("TC-P3-01 unpaid car cannot be handed over", async () => {
   await priya.screenshot({ path: `${EV}/p3-release-blocked.png`, fullPage: true }); return "owed warning shown, no Deliver button";
 });
 await step("TC-P3-02 invoice draft and post: simplified invoice, QR, amount in words", async () => {
-  await priya.click("a:has-text('Prepare invoice')"); await settle(priya);
+  await priya.click("a:has-text('Prepare the invoice')"); await settle(priya);
   must((await priya.locator("input[name=line_id]").count()) >= 2, "line checkboxes missing");
   await priya.click("button:has-text('Post invoice')"); await settle(priya); invUrl = priya.url();
   const t = await body(priya); must(/Simplified Tax Invoice/.test(t), "title"); must(/dirhams/i.test(t), "amount in words");
@@ -89,7 +90,7 @@ await step("TC-P3-10 discount above the advisor's limit is refused", async () =>
   await priya.click("button:has-text('Post sale')"); await settle(priya); const f = await flash(priya); must(/above your limit/i.test(f), f); return f;
 });
 await step("TC-P3-11 deposit on an open job with VAT shown", async () => {
-  await priya.goto(B + "/jobs"); await priya.click("a:has-text('YAS-1484')"); await settle(priya); await priya.click("a:has-text('Take deposit')"); await settle(priya);
+  await priya.goto(B + "/jobs"); await priya.click("a:has-text('YAS-1484')"); await settle(priya); await priya.click("summary:has-text('take a deposit')"); await priya.click("a:has-text('Take deposit')"); await settle(priya);
   await priya.selectOption("select[name=method]", "card"); await priya.fill("input[name=amount]", "105"); await priya.fill("input[name=reference]", "SLIP-DEP");
   await priya.click("button:has-text('Receive deposit')"); await settle(priya); const f = await flash(priya); must(/VAT AED 5\.00/.test(f), f); return f;
 });
@@ -116,7 +117,7 @@ await step("TC-P3-16 advisor cannot open the VAT return", async () => {
   await priya.goto(B + "/accounts/vat"); const t = await body(priya); must(/could not be shown|permission/i.test(t) && !/VAT 201/.test(t), "advisor saw VAT return"); return "refused";
 });
 await step("TC-P3-17 menu shows Billing items", async () => {
-  await priya.goto(B + "/invoices"); const t = await priya.locator("nav, .side").first().innerText(); must(/Counter sale/.test(t) && /Cash closing/.test(t), "menu items missing"); return "ok";
+  await priya.goto(B + "/invoices"); const t = await priya.locator('nav[aria-label="Main menu"]').evaluate((e) => e.textContent); must(/Counter sale/.test(t) && /Cash closing/.test(t), "menu items missing"); return "ok";
 });
 (await import("node:fs")).writeFileSync(process.env.P3_RESULTS || "/tmp/p3-results.json", JSON.stringify(results, null, 1));
 console.log(`\n${pass} passed, ${fail} failed`);

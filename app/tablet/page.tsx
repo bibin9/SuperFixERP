@@ -15,7 +15,7 @@ export default async function Tablet({ searchParams }: { searchParams: Promise<R
       <main className="public" style={{ maxWidth: 520, marginTop: 80 }}>
         <div className="card">
           <h1>This device is not a bay tablet</h1>
-          <p>A foreman or branch manager signs in on this device, opens <b>Workshop, Bay tablets</b> and presses <b>Make this device a bay tablet</b>.</p>
+          <p>A branch user or the Admin signs in on this device, opens <b>Workshop, Bay tablets</b> and presses <b>Make this device a bay tablet</b>.</p>
           <p><Link className="btn" href="/login">Sign in with a password</Link></p>
         </div>
       </main>
@@ -25,7 +25,7 @@ export default async function Tablet({ searchParams }: { searchParams: Promise<R
   const who = people.find((p) => p.id === sp.u);
   return (
     <main className="tablet">
-      <header><div><b>AUTOVIQO</b><small>{t.name}</small></div><Link href="/login" className="tablet-pw">Sign in with a password</Link></header>
+      <header><div><b>PROfix</b><small>{t.name}</small></div><Link href="/login" className="tablet-pw">Sign in with a password</Link></header>
       {!who ? (
         <>
           <h1>Tap your name</h1>

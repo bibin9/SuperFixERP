@@ -1,19 +1,34 @@
+import { redirect } from "next/navigation";
 import { requireCtx } from "@/lib/session";
-import { dashboard, myDay } from "@/lib/services/home";
+import { dashboard, myDay, procurementCounts } from "@/lib/services/home";
 import { Icon } from "@/components/Icon";
 import { custName } from "@/components/ui";
 import { whatsappAction } from "@/app/actions";
-import { canSee, roleAt, can } from "@/lib/access";
+import { canSee, roleAt, can, canAnywhere } from "@/lib/access";
 import { Link, Money, Status, dt, PageHead } from "@/components/ui";
 import { STATUS_LABEL } from "@/lib/services/jobs";
-import { canOpenReport } from "@/lib/services/reports";
-import { redirect } from "next/navigation";
 
 export default async function Home({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
   const sp = await searchParams;
   // Owner and branch manager start on the owner dashboard; Home stays one click away (?home=1).
-  if (!sp.home && !sp.scope && roleAt(ctx, null)?.homeScreen === "dashboard" && canOpenReport(ctx, { module: "jobs" })) redirect("/owner");
+  // UAT, 3 Dec: nobody is sent to the owner dashboard any more; Home is the clean page with the shortcuts.
+  // UAT, 2 Dec: a branch user starts on a clean page with three shortcuts, nothing else.
+  // UAT, 3 Dec: the same clean page for everyone who works the front desk, Admin included. The old "Needs you
+  // now" lists are on Workshop, Today's work (/?view=today).
+  const any = (m: Parameters<typeof canAnywhere>[1], a: Parameters<typeof canAnywhere>[2] = "view") => canAnywhere(ctx, m, a);
+  const tiles = {
+    myJobs: roleAt(ctx, ctx.currentBranchId)?.roleCode === "technician" || roleAt(ctx, null)?.roleCode === "technician",
+    enquiry: any("customers"), quotation: any("customers") || any("jobs"), jobs: any("jobs") || any("workshop"),
+    quick: any("invoices", "create") && any("jobs", "create"),
+  };
+  // UAT, 3 Dec: a technician opens straight on My jobs.
+  if (tiles.myJobs && !sp.scope && !sp.view) redirect("/my-jobs");
+  // UAT, 3 Dec: Procurement Home shows the store and buying work, each tile with its count.
+  const storeRole = ["procurement", "purchasing", "stock_keeper"];
+  const store = (storeRole.includes(roleAt(ctx, ctx.currentBranchId)?.roleCode ?? "") || storeRole.includes(roleAt(ctx, null)?.roleCode ?? "")) && (any("stock") || any("purchasing"));
+  if (store && !sp.scope && !sp.view) return <ProcurementHome name={ctx.fullName.split(" ")[0]} n={await procurementCounts(ctx)} stock={any("stock")} buy={any("purchasing")} />;
+  if (Object.values(tiles).some(Boolean) && !sp.scope && !sp.view) return <BranchHome name={ctx.fullName.split(" ")[0]} t={tiles} />;
   const scope = ctx.allBranches && sp.scope !== "current" ? "all" : "current";
   const [d, m] = await Promise.all([dashboard(ctx, scope), myDay(ctx, scope)]);
   const front = can(ctx, "customers", "view") || can(ctx, "jobs", "view");
@@ -24,15 +39,12 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
   const total = d.byStatus.reduce((s, r) => s + Number(r.n), 0);
   return (
     <>
-      <PageHead title={`${hello}, ${ctx.fullName.split(" ")[0]}`} sub={front ? `${scope === "all" ? "All branches" : "Your branch"} · ${things} thing${things === 1 ? "" : "s"} need you today. Start from the top.` : `${role?.roleName} · ${scope === "all" ? "all branches" : "current branch"}`}>
-        {ctx.allBranches && <Link className="btn ghost sm" href={scope === "all" ? "/?scope=current" : "/?scope=all"}>{scope === "all" ? "Current branch only" : "All branches"}</Link>}
-        {can(ctx, "customers", "create") && <Link className="btn" href="/enquiries/new">New enquiry</Link>}
+      <PageHead title={front ? "Today's work" : `${hello}, ${ctx.fullName.split(" ")[0]}`} sub={front ? `${scope === "all" ? "All branches" : "Your branch"} · ${things} thing${things === 1 ? "" : "s"} need you today. Start from the top.` : `${role?.roleName} · ${scope === "all" ? "all branches" : "current branch"}`}>
+        {ctx.allBranches && <Link className="btn ghost sm" href={scope === "all" ? "/?view=today&scope=current" : "/?view=today&scope=all"}>{scope === "all" ? "Current branch only" : "All branches"}</Link>}
+        {!front && can(ctx, "customers", "create") && <Link className="btn" href="/enquiries/new">New enquiry</Link>}
       </PageHead>
       {front && <>
-        <form className="bigsearch" action="/search" role="search">
-          <Icon name="search" size={20} className="sicon" />
-          <input type="search" name="q" placeholder="Find a customer or car: plate, mobile, name or job card number" aria-label="Find a customer or car" />
-        </form>
+        {/* The search bar at the top finds customers and cars; "Customer is asking" starts an enquiry (UAT, 2 Dec: no repeats). */}
         {can(ctx, "customers", "create") && (
           <div className="quick">
             <Link href="/enquiries/new" className="card qa"><span className="qi red"><Icon name="chat" /></span><b>Customer is asking</b><span>A call, WhatsApp or walk-in question. Save it so nobody forgets to reply.</span></Link>
@@ -74,18 +86,15 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
         <div className="kpi"><div className="v">{d.enq.open}</div><div className="l">Enquiries to quote ({d.enq.overdue} past follow-up)</div></div>
         <div className="kpi"><div className="v">{canSee(ctx, "selling_price") ? <Money v={d.sales.net} /> : "—"}</div><div className="l">Sales today, AED (net of VAT)</div></div>
       </div>
-      <div className="grid2" style={{ marginTop: 16 }}>
+      {/* The front office sees quotations waiting and late jobs under "Needs you now"; this summary is for everyone else. */}
+      {!front && <div className="grid2" style={{ marginTop: 16 }}>
         <div className="card">
           <h2>Quotations</h2>
           <table><tbody>
             <tr><td><Link href="/enquiries?status=quoted">Sent, waiting for the customer</Link></td><td className="num">{d.enq.quoted}</td></tr>
-            <tr><td><Link href="/enquiries?status=approved">Approved, job card to create</Link></td><td className="num"><b>{d.enq.approved}</b></td></tr>
           </tbody></table>
         </div>
-        <div className="card"><h2>How work starts</h2>
-          <p className="small">Enquiry, then quotation, then the customer&apos;s approval, then the job card. A job card can only be created from an approved quotation.</p>
-        </div>
-      </div>
+      </div>}
       <div className="grid2" style={{ marginTop: 16 }}>
         <div className="card">
           <h2>Jobs by status</h2>
@@ -94,13 +103,13 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
             {!d.byStatus.length && <tr><td className="muted">No open jobs.</td></tr>}
           </tbody></table>
         </div>
-        <div className="card">
+        {!front && <div className="card">
           <h2>Late jobs</h2>
           <table><tbody>
             {d.late.map((j) => <tr key={j.id}><td><Link href={`/jobs/${j.id}`}>{j.doc_no}</Link></td><td><Status s={j.status} /></td><td className="small muted">promised {dt(j.promised_at)}</td></tr>)}
             {!d.late.length && <tr><td className="muted">Nothing late.</td></tr>}
           </tbody></table>
-        </div>
+        </div>}
       </div>
     </>
   );
@@ -121,5 +130,39 @@ function Row({ title, sub, tag, children }: { title: React.ReactNode; sub: React
       <div className="np-txt"><b>{title}</b>{tag && <span className="pill blue">{tag}</span>}<div className="muted small">{sub}</div></div>
       <div className="np-act">{children}</div>
     </div>
+  );
+}
+
+function BranchHome({ name, t }: { name: string; t: { myJobs: boolean; enquiry: boolean; quotation: boolean; jobs: boolean; quick: boolean } }) {
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hour12: false, timeZone: "Asia/Dubai" }).format(new Date()));
+  const hello = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  return (
+    <>
+      <PageHead title={`${hello}, ${name}`} />
+      <div className="quick home-tiles">
+        {t.myJobs && <Link href="/my-jobs" className="card qa"><span className="qi teal"><Icon name="job" /></span><b>My jobs</b><span>Clock in, report extra work, ask for parts</span></Link>}
+        {t.enquiry && <Link href="/enquiries" className="card qa"><span className="qi red"><Icon name="chat" /></span><b>Enquiry</b><span>Calls, WhatsApp and walk-ins</span></Link>}
+        {t.quotation && <Link href="/quotations" className="card qa"><span className="qi blue"><Icon name="doc" /></span><b>Quotation</b><span>Prepare, send and record the answer</span></Link>}
+        {t.jobs && <Link href="/jobs" className="card qa"><span className="qi green"><Icon name="job" /></span><b>Job cards</b><span>Cars in the workshop</span></Link>}
+        {t.quick && <Link href="/billing/quick" className="card qa"><span className="qi violet"><Icon name="cash" /></span><b>Quick job</b><span>Small job billed on the spot</span></Link>}
+      </div>
+    </>
+  );
+}
+
+function ProcurementHome({ name, n, stock, buy }: { name: string; n: { parts: number; orders: number; receive: number; low: number }; stock: boolean; buy: boolean }) {
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hour12: false, timeZone: "Asia/Dubai" }).format(new Date()));
+  const hello = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const Cnt = ({ v }: { v: number }) => <i className={`np-n ${v ? "red" : ""}`} style={{ marginLeft: 8, fontStyle: "normal" }}>{v}</i>;
+  return (
+    <>
+      <PageHead title={`${hello}, ${name}`} sub="Parts for the workshop, purchase orders and stock at your branch." />
+      <div className="quick home-tiles">
+        {stock && <Link href="/stock/queue" className="card qa"><span className="qi red"><Icon name="job" /></span><b>Parts needed <Cnt v={n.parts} /></b><span>Requests from technicians and approved parts to issue</span></Link>}
+        {buy && <Link href="/purchasing" className="card qa"><span className="qi blue"><Icon name="doc" /></span><b>Purchase orders <Cnt v={n.orders} /></b><span>Open orders: draft, waiting for approval or sent</span></Link>}
+        {buy && <Link href="/purchasing?status=approved" className="card qa"><span className="qi green"><Icon name="car" /></span><b>Receive goods <Cnt v={n.receive} /></b><span>Orders waiting for delivery: record what arrived</span></Link>}
+        {stock && <Link href="/stock/reorder" className="card qa"><span className="qi violet"><Icon name="alert" /></span><b>Low stock <Cnt v={n.low} /></b><span>Parts at or below the reorder level: replenish them</span></Link>}
+      </div>
+    </>
   );
 }

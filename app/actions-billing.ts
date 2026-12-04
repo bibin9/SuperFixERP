@@ -1,9 +1,10 @@
 "use server";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { requireCtx } from "@/lib/session";
 import { obj, keyed, run, withQ } from "@/lib/action-run";
 import * as bl from "@/lib/services/billing";
 import * as bm from "@/lib/services/billing-more";
+import * as bq from "@/lib/services/billing-quick";
 import { prepareMessage } from "@/lib/services/messaging";
 import { notFound } from "@/lib/errors";
 
@@ -18,11 +19,76 @@ const origin = async () => {
 };
 
 // ---------- invoices ----------
+/** Line changes typed on the invoice form: qty.<line>, price.<line>, disc.<line>, and new_* for one added line. */
+function invoiceEdits(fd: FormData) {
+  const edits: Record<string, bq.LineEdit> = {};
+  for (const [k, v] of fd.entries()) {
+    const m = /^(qty|price|disc)\.([0-9a-f-]{36})$/.exec(k);
+    if (m) (edits[m[2]] ??= {})[m[1] as keyof bq.LineEdit] = String(v);
+  }
+  // UAT, 3 Dec: a discount on the whole total is shared over the lines being billed, in proportion to their amounts.
+  const total = String(fd.get("total_discount") ?? "").trim();
+  if (total && Number(total) !== 0) {
+    const ids = fd.getAll("line_id").map(String);
+    const share = bq.spreadDiscount(ids.map((id) => ({ id, qty: edits[id]?.qty ?? "0", price: edits[id]?.price ?? "0", disc: edits[id]?.disc ?? "0" })), total);
+    for (const [id, d] of Object.entries(share)) (edits[id] ??= {}).disc = d;
+  }
+  const g = (n: string) => String(fd.get(`new_${n}`) ?? "");
+  const add: bq.NewLine = { line_type: g("line_type"), service_id: g("service_id"), item_id: g("item_id"), description: g("description"), qty: g("qty"), unit_price: g("unit_price"), discount_amount: g("discount_amount") };
+  return { edits, add };
+}
+
+export async function saveInvoiceLinesAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const jobId = String(fd.get("job_id"));
+  await run(`/jobs/${jobId}/invoice`, async () => {
+    const { edits, add } = invoiceEdits(fd);
+    const r = await bq.reviseAtBilling(ctx, jobId, edits, add);
+    return `/jobs/${jobId}/invoice?ok=${encodeURIComponent(r.changed ? "Changes saved. Check the totals, then post the invoice." : "Nothing was changed.")}`;
+  });
+}
+
+/** What was typed on the quick job form, kept for a few minutes so an error does not lose it. */
+const QUICK_DRAFT = "sf_quick_draft";
+
+export async function quickJobAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const f = obj(fd);
+  const jar = await cookies();
+  const draft = JSON.stringify(Object.fromEntries([...fd.entries()].filter(([k, v]) => typeof v === "string" && v !== "" && !k.startsWith("$") && k !== "idempotency_key")));
+  // On an error the user stays on this customer's filled form, with the message at the top.
+  await run(`/billing/quick?customer=${encodeURIComponent(f.customer_id ?? "")}`, async () => {
+    jar.set(QUICK_DRAFT, draft.length < 3500 ? draft : "{}", { httpOnly: true, sameSite: "lax", path: "/billing/quick", maxAge: 600 });
+    const lines: bq.NewLine[] = [];
+    for (let i = 0; i < 30; i++) {
+      const g = (n: string) => String(fd.get(`l${i}_${n}`) ?? "");
+      // Simple Quick job (UAT, 3 Dec): one search per line (svc:… or item:…), or the work or part just typed with its price.
+      const pickV = g("pick"), typed = g("description").trim();
+      if (pickV.startsWith("svc:")) lines.push({ line_type: "labour", service_id: pickV.slice(4), item_id: "", description: "", qty: g("qty"), unit_price: g("unit_price"), discount_amount: g("discount_amount") });
+      else if (pickV.startsWith("item:")) lines.push({ line_type: "part", service_id: "", item_id: pickV.slice(5), description: "", qty: g("qty"), unit_price: g("unit_price"), discount_amount: g("discount_amount") });
+      else if (typed) lines.push({ line_type: "outside", service_id: "", item_id: "", description: typed, qty: g("qty"), unit_price: g("unit_price"), discount_amount: g("discount_amount") });
+      else if (g("line_type")) lines.push({ line_type: g("line_type"), service_id: g("service_id"), item_id: g("item_id"), description: g("description"), qty: g("qty"), unit_price: g("unit_price"), discount_amount: g("discount_amount") });
+    }
+    const r = await bq.postQuickInvoice(ctx, {
+      customer_id: f.customer_id, vehicle_id: f.vehicle_id, odometer_in: f.odometer_in, notes: f.notes, lines,
+      pay_method: f.method, pay_amount: f.amount, pay_full: f.pay === "full", ...(f.pay === "later" ? { pay_amount: "" } : {}), pay_reference: f.reference, handed_over: f.handed_over === "on", idempotency_key: f.idempotency_key,
+    });
+    jar.delete({ name: QUICK_DRAFT, path: "/billing/quick" });
+    return `/invoices/${r.invoiceId}?ok=${encodeURIComponent(`Quick job done: invoice ${r.docNo} posted`)}`;
+  });
+}
+
 export async function postInvoiceAction(fd: FormData) {
   const ctx = await requireCtx();
   const jobId = String(fd.get("job_id"));
   const billTo = String(fd.get("bill_to") || "customer") as bl.InvoiceOptions["billTo"];
   await run(`/jobs/${jobId}/invoice`, async () => {
+    // Changes typed in the lines are saved first; the user then sees the new totals before posting.
+    const { edits, add } = invoiceEdits(fd);
+    if (Object.keys(edits).length || add.service_id || add.item_id || add.description) {
+      const ch = await bq.reviseAtBilling(ctx, jobId, edits, add);
+      if (ch.changed) return `/jobs/${jobId}/invoice?ok=${encodeURIComponent("Your changes are saved. Check the new totals, then post the invoice.")}`;
+    }
     const r = await bl.postInvoice(ctx, jobId, String(fd.get("idempotency_key")), {
       lineIds: fd.getAll("line_id").map(String), billTo, fleetCustomerId: String(fd.get("fleet_customer_id") || "") || null,
       claimRef: String(fd.get("claim_ref") || "") || null, notes: String(fd.get("notes") || "") || null,
@@ -52,11 +118,21 @@ export async function invoiceWhatsappAction(fd: FormData) {
   const id = String(fd.get("invoice_id"));
   await run(`/invoices/${id}`, async () => {
     const { invoice: i } = await bl.getInvoice(ctx, id);
-    if (!i.job_card_id) throw notFound("Job card for this invoice");
+    if (!i.job_card_id) throw notFound("A single job card for this invoice (combined invoices are sent from the customer's page)");
     const msg = await prepareMessage(ctx, { jobId: i.job_card_id }, "invoice", {
       doc_no: i.doc_no, amount: Number(i.grand_total).toFixed(2), open: Number(i.open_amount).toFixed(2), link: `${await origin()}/i/${i.share_token}`,
     });
     return withQ(`/invoices/${id}`, "msg", msg.id);
+  });
+}
+
+export async function combinedInvoiceAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const f = obj(fd);
+  const jobs = fd.getAll("job").map(String);
+  await run(back(fd, "/invoices/combined"), async () => {
+    const r = await bl.postCombinedInvoice(ctx, f.customer_id, jobs, f.idempotency_key, f.notes);
+    return withQ(`/invoices/${r.id}`, "ok", `Combined invoice ${r.docNo} posted for ${jobs.length} job cards`);
   });
 }
 
@@ -67,6 +143,15 @@ export async function advanceAction(fd: FormData) {
   await run(back(fd, "/billing/advances"), async () => {
     const r = await bl.recordAdvance(ctx, { ...pay(f), customer_id: f.customer_id, job_card_id: f.job_card_id || null });
     return withQ(back(fd, "/billing/advances"), "ok", `Advance ${r.docNo} received${Number(r.vat) > 0 ? ` (VAT AED ${r.vat} included)` : ""}`);
+  });
+}
+
+export async function refundAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const f = obj(fd);
+  await run(back(fd, "/billing/advances"), async () => {
+    const r = await bl.refundAdvance(ctx, { advance_id: f.advance_id, amount: f.amount, method: f.method, reference: f.reference, reason: f.reason, idempotency_key: f.idempotency_key });
+    return withQ(back(fd, "/billing/advances"), "ok", `Refund ${r.docNo} paid${Number(r.vat) > 0 ? ` (VAT AED ${r.vat} reversed)` : ""}`);
   });
 }
 

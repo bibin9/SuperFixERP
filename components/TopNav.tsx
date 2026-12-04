@@ -16,7 +16,7 @@ export function TopNav({ groups }: { groups: NavGroup[] }) {
   const ref = useRef<HTMLElement>(null);
   const isActive = (h: string) => { const href = h.split("?")[0]; return (href === "/" ? path === "/" : path === href || path.startsWith(href.split("#")[0] + "/") || path === href.split("#")[0]); };
   // Same rule as the left menu: the most specific match wins.
-  const best = groups.flatMap((g) => g.items.filter((i) => isActive(i.href) && !i.href.includes("#")).map((i) => ({ href: i.href, len: i.href.length }))).sort((a, b) => b.len - a.len)[0];
+  const best = groups.flatMap((g) => g.items.filter((i) => !i.href.startsWith("--") && !i.href.includes("?") && isActive(i.href) && !i.href.includes("#")).map((i) => ({ href: i.href, len: i.href.length }))).sort((a, b) => b.len - a.len)[0];
   useEffect(() => {
     setOpen(null);
     const t = document.getElementById("navtoggle") as HTMLInputElement | null;
@@ -39,11 +39,13 @@ export function TopNav({ groups }: { groups: NavGroup[] }) {
         const isOpen = open === g.key;
         return (
           <div key={g.key} className={`tgrp${isOpen ? " open" : ""}${here ? " here" : ""}`}>
-            <button type="button" className="tbtn" aria-expanded={isOpen} aria-haspopup="true" onClick={() => setOpen(isOpen ? null : g.key)}>
+            <button type="button" className="grp tbtn" aria-expanded={isOpen} aria-haspopup="true" onClick={() => setOpen(isOpen ? null : g.key)}>
               {g.label}{count || late ? <span className="badge" aria-label="needs attention">{count || "!"}</span> : null}
             </button>
             <div className="tdrop">
               {g.items.map((i) => {
+                // A heading inside a section, e.g. "More workshop screens".
+                if (i.href.startsWith("--")) return <div key={i.href} className="navsub">{i.label}</div>;
                 const on = best?.href === i.href;
                 return (
                   <Link key={i.href} href={i.href} className={on ? "on" : undefined} aria-current={on ? "page" : undefined} onClick={() => setOpen(null)}>

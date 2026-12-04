@@ -1,3 +1,4 @@
+import { Popup } from "@/components/Popup";
 import { requireCtx } from "@/lib/session";
 import { listLetters, hrLookups } from "@/lib/services/hr";
 import { canAnywhere } from "@/lib/access";
@@ -12,7 +13,16 @@ export default async function Letters({ searchParams }: { searchParams: Promise<
   const l = await hrLookups(ctx);
   return (
     <>
-      <PageHead title="HR letters" sub="Salary certificates, employment certificates, salary transfer and experience letters, in English or Arabic, after approval" />
+      <PageHead title="HR letters" sub="Salary certificates, employment certificates, salary transfer and experience letters, in English or Arabic, after approval">
+        {canAnywhere(ctx, "hr", "create") && <Popup id="new-letter" wide title="Prepare a letter" label="Prepare a letter" className="btn sm">
+          <form action={requestLetterAction}><input type="hidden" name="$back" value="/hr/letters" />
+            <div className="row"><div className="field"><label>Employee</label><select name="employee_id" required defaultValue="">{[<option key="" value="">Choose</option>, ...l.managers.map((m) => <option key={m.id} value={m.id}>{m.emp_no} {m.full_name}</option>)]}</select></div>
+              <div className="field"><label>Letter</label><select name="template_code" required>{l.letterTemplates.map((t) => <option key={t.code} value={t.code}>{t.name_en}</option>)}</select></div>
+              <div className="field"><label>Language</label><select name="language"><option value="en">English</option><option value="ar">Arabic</option></select></div>
+              <div className="field"><label>Addressed to (optional)</label><input name="addressed_to" placeholder="To whom it may concern" /></div></div>
+            <button className="btn sm">Send for approval</button></form>
+        </Popup>}
+      </PageHead>
       <HrTabs group="hr" at="/hr/letters" />
       <Flash sp={sp} />
       <div className="card"><table><thead><tr><th>Ref</th><th>Employee</th><th>Letter</th><th>Language</th><th>Addressed to</th><th>Asked</th><th>Status</th></tr></thead>
@@ -20,16 +30,6 @@ export default async function Letters({ searchParams }: { searchParams: Promise<
           <td><Status s={r.status} />{r.reject_reason && <div className="small muted">{r.reject_reason}</div>}</td></tr>)}</tbody></table>
         {!rows.length && <p className="muted small">No letters yet.</p>}
       </div>
-      {canAnywhere(ctx, "hr", "create") && (
-        <div className="card"><h2>Prepare a letter</h2>
-          <form action={requestLetterAction}><input type="hidden" name="$back" value="/hr/letters" />
-            <div className="row"><div className="field"><label>Employee</label><select name="employee_id" required defaultValue="">{[<option key="" value="">Choose</option>, ...l.managers.map((m) => <option key={m.id} value={m.id}>{m.emp_no} {m.full_name}</option>)]}</select></div>
-              <div className="field"><label>Letter</label><select name="template_code" required>{l.letterTemplates.map((t) => <option key={t.code} value={t.code}>{t.name_en}</option>)}</select></div>
-              <div className="field"><label>Language</label><select name="language"><option value="en">English</option><option value="ar">Arabic</option></select></div>
-              <div className="field"><label>Addressed to (optional)</label><input name="addressed_to" placeholder="To whom it may concern" /></div></div>
-            <button className="btn sm">Send for approval</button></form>
-        </div>
-      )}
     </>
   );
 }

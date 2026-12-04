@@ -7,6 +7,7 @@ import { manualPunchAction, importPunchesAction, fixPunchAction } from "@/app/ac
 import { Flash, Link, PageHead, Status, d } from "@/components/ui";
 import { HrTabs } from "@/components/HrTabs";
 import { AutoSubmitSelect } from "@/components/AutoSubmit";
+import { Popup } from "@/components/Popup";
 
 export default async function Attendance({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
@@ -23,7 +24,19 @@ export default async function Attendance({ searchParams }: { searchParams: Promi
     <>
       <PageHead title="Attendance" sub="From the biometric device, mobile check-in and punches added by hand, against each day's shift">
         {edit && <Link className="btn ghost sm" href="/hr/qr">Branch QR code</Link>}
-        <Link className="btn ghost sm" href="/hr/machines">Punching machines</Link>
+        {edit && <Popup id="manual-punch" wide title="Add a punch by hand" label="Add a punch by hand" className="btn ghost sm">
+          <form action={manualPunchAction}><input type="hidden" name="$back" value={`/hr/attendance${qs ? `?${qs}` : ""}`} />
+              <div className="row"><div className="field"><label>Employee</label><select name="employee_id" required defaultValue="">{[<option key="" value="">Choose</option>, ...l.managers.map((m) => <option key={m.id} value={m.id}>{m.emp_no} {m.full_name}</option>)]}</select></div>
+                <div className="field"><label>Date</label><input type="date" name="date" required max={t} /></div><div className="field"><label>Time</label><input type="time" name="time" required /></div>
+                <div className="field" style={{ flexBasis: "100%" }}><label>Why by hand</label><input name="note" required placeholder="For example: forgot to punch, device down" /></div></div>
+              <button className="btn sm">Add punch</button></form>
+        </Popup>}
+        {canAnywhere(ctx, "hr", "edit") && <Popup id="import-punches" wide title="Import from the biometric device" label="Import punches" className="btn ghost sm">
+          <form action={importPunchesAction} encType="multipart/form-data">
+              <p className="small muted">A CSV export with an &quot;Employee no&quot; column and a &quot;Date time&quot; column (or &quot;Date&quot; and &quot;Time&quot;). Punches already imported are skipped.</p>
+              <div className="row"><div className="field"><label>File</label><input type="file" name="file" accept=".csv,.txt" required /></div><div className="field"><label>Device (optional)</label><input name="device_ref" placeholder="YAS-ZK1" /></div></div>
+              <button className="btn sm">Import</button></form>
+        </Popup>}
       </PageHead>
       <HrTabs group="hr" at="/hr/attendance" />
       <Flash sp={sp} />
@@ -56,23 +69,6 @@ export default async function Attendance({ searchParams }: { searchParams: Promi
           </tbody></table>
         {!rows.length && <p className="muted small">No staff in this selection.</p>}
       </div>
-      {edit && (
-        <div className="grid2">
-          <div className="card"><h2>Add a punch by hand</h2>
-            <form action={manualPunchAction}><input type="hidden" name="$back" value={`/hr/attendance${qs ? `?${qs}` : ""}`} />
-              <div className="row"><div className="field"><label>Employee</label><select name="employee_id" required defaultValue="">{[<option key="" value="">Choose</option>, ...l.managers.map((m) => <option key={m.id} value={m.id}>{m.emp_no} {m.full_name}</option>)]}</select></div>
-                <div className="field"><label>Date</label><input type="date" name="date" required max={t} /></div><div className="field"><label>Time</label><input type="time" name="time" required /></div>
-                <div className="field" style={{ flexBasis: "100%" }}><label>Why by hand</label><input name="note" required placeholder="For example: forgot to punch, device down" /></div></div>
-              <button className="btn sm">Add punch</button></form>
-          </div>
-          {canAnywhere(ctx, "hr", "edit") && <div className="card"><h2>Import from the biometric device</h2>
-            <form action={importPunchesAction} encType="multipart/form-data">
-              <p className="small muted">A CSV export with an &quot;Employee no&quot; column and a &quot;Date time&quot; column (or &quot;Date&quot; and &quot;Time&quot;). Punches already imported are skipped.</p>
-              <div className="row"><div className="field"><label>File</label><input type="file" name="file" accept=".csv,.txt" required /></div><div className="field"><label>Device (optional)</label><input name="device_ref" placeholder="YAS-ZK1" /></div></div>
-              <button className="btn sm">Import</button></form>
-          </div>}
-        </div>
-      )}
     </>
   );
 }

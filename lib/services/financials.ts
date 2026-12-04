@@ -38,7 +38,7 @@ export const SOURCE_NAMES: Record<string, string> = {
   sales_invoice: "Invoice", receipt: "Receipt", advance: "Deposit", advance_application: "Deposit applied", credit_note: "Credit note", cash_session: "Cash closing",
   cheque_cleared: "Cheque cleared", cheque_returned: "Cheque returned", grn: "Goods received", supplier_bill: "Supplier bill", supplier_payment: "Supplier payment",
   cheque_issued_cleared: "Issued cheque cleared", cheque_issued_cancelled: "Issued cheque cancelled", petty_cash: "Petty cash", stock_adjustment: "Stock adjustment",
-  stock_issue: "Parts issued to job", transfer_in: "Transfer in", transfer_out: "Transfer out", warranty_claim: "Warranty claim", voucher: "Voucher",
+  stock_issue: "Parts issued to job", stock_return: "Parts returned from job", transfer_in: "Transfer in", transfer_out: "Transfer out", warranty_claim: "Warranty claim", voucher: "Voucher",
   card_settlement: "Card settlement", bank_statement: "Bank entry", ho_allocation: "Head-office allocation", fixed_asset: "Asset bought", depreciation: "Depreciation",
   asset_disposal: "Asset disposal", opening: "Opening balance", year_end: "Year-end close", payroll: "Payroll",
 };

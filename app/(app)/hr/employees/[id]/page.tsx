@@ -67,7 +67,7 @@ export default async function EmployeePage({ params, searchParams }: { params: P
                   <div className="row">{k.fields.map((f) => (
                     <div className="field" key={f.name} style={f.type === "textarea" ? { flexBasis: "100%" } : {}}><label>{f.label}{f.required ? "" : " (optional)"}</label>
                       {f.options ? <select name={f.name} required={f.required} defaultValue=""><option value="">—</option>{f.options.map(([o, l]) => <option key={o} value={o}>{l}</option>)}</select>
-                        : f.lookup ? <select name={f.name} required={f.required} defaultValue=""><option value="">—</option>{lists.filter((l) => l.list === f.lookup).map((l) => <option key={l.code} value={l.code}>{l.name_en}</option>)}</select>
+                        : f.lookup ? <select name={f.name} data-add={`list:${f.lookup}`} required={f.required} defaultValue=""><option value="">—</option>{lists.filter((l) => l.list === f.lookup).map((l) => <option key={l.code} value={l.code}>{l.name_en}</option>)}</select>
                         : f.type === "textarea" ? <textarea name={f.name} required={f.required} />
                         : <input name={f.name} required={f.required} type={f.type === "date" ? "date" : f.type === "month" ? "month" : "text"} inputMode={f.type === "number" ? "decimal" : undefined} />}
                     </div>))}
@@ -112,7 +112,7 @@ export default async function EmployeePage({ params, searchParams }: { params: P
                   <div className="row">{s.comps.filter((c) => c.kind === "earning" || c.fixed).map((c) => <div className="field" key={c.code}><label>{c.name_en}{c.code === "basic" ? "" : " (optional)"}</label><input name={`amt[${c.code}]`} inputMode="decimal" required={c.code === "basic"} /></div>)}
                     <div className="field"><label>From</label><input type="date" name="effective_from" defaultValue={String(e.joining_date).slice(0, 10)} /></div></div>
                   <button className="btn sm">Save salary</button></form>)}
-              {s.canEdit && s.history.length > 0 && <p><Link className="btn ghost sm" href={`/payroll/revisions?employee=${id}`}>Update salary</Link></p>}
+              {s.canEdit && s.history.length > 0 && <p><Link className="btn ghost sm" href={`/payroll/revisions?employee=${id}#update-salary`}>Update salary</Link></p>}
             </div>
             <div className="card"><h2>Salary history</h2>
               <table><thead><tr><th>From</th><th>Component</th><th>Amount</th><th>Update</th></tr></thead><tbody>{s.history.map((h: any, i: number) => <tr key={i}><td>{d(h.effective_from)}</td><td>{s.comps.find((c) => c.code === h.component)?.name_en ?? h.component}</td><td className="num"><Money v={h.amount} /></td><td className="small">{h.doc_no ? `${h.doc_no} · ${h.reason}` : "Opening salary"}</td></tr>)}</tbody></table>

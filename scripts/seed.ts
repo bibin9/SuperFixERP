@@ -6,6 +6,7 @@ import { dbConfig } from "../lib/env";
 import { hashPassword } from "../lib/services/auth";
 import { ctxFor } from "../lib/ctx-helper";
 import { closePool } from "../lib/db";
+import { ibanWithCheck } from "../lib/rules";
 import { receiveStock, issueToJobLine } from "../lib/services/stock";
 import { createCustomer, createVehicle } from "../lib/services/customers";
 import { addEnquiryLine, changeStatus } from "../lib/services/jobs";
@@ -54,6 +55,8 @@ export async function seed(adminUrl: string, opts: { demoJobs?: boolean; history
     // The owner's own voucher goes to the accountant (a user never approves their own document).
     // The foreman supervises, so only part of his day is bookable (Technician capacity master).
     await c.query("INSERT INTO technician_capacity (user_id, daily_hours, note) SELECT id, 4, 'Foreman: supervises, so only part of the day is bookable' FROM app_user WHERE username = 'khalid'");
+    await c.query(`INSERT INTO technician_skill (user_id, skill_id) SELECT u.id, s.id FROM (VALUES ('ramesh','Mechanical'),('ramesh','A/C'),('arjun','Electrical'),('arjun','Diagnostics'),('khalid','Mechanical'))
+      x(u, s) JOIN app_user u ON u.username = x.u JOIN skill s ON s.name = x.s ON CONFLICT DO NOTHING`);
     await c.query("UPDATE workflow_step s SET backup_user_id = (SELECT id FROM app_user WHERE username = 'maryam') FROM workflow w WHERE w.id = s.workflow_id AND w.doc_type = 'voucher'");
     await c.query("COMMIT");
   } catch (e) {
@@ -102,7 +105,7 @@ export async function seed(adminUrl: string, opts: { demoJobs?: boolean; history
 
   // Enquiry 2 (YAS): approved in person (wiper declined), job card created, parts issued, ready to invoice.
   const e2 = await createEnquiry(priya, { follow_up_at: "2026-12-01T10:00", customer_id: fatima, vehicle_id: patrol, service_asked: "AC not cooling, oil change", source: "walk_in",
-    odometer_in: "91240", fuel_level: "3", complaints: "AC not cooling; due for oil change" });
+    odometer_in: "91240", fuel_level: "3", complaints: "A/C not cooling; Oil change due" });
   await addEnquiryLine(priya, e2.id, { line_type: "labour", service_id: svc["AC-REGAS"] });
   await addEnquiryLine(priya, e2.id, { line_type: "labour", service_id: svc["OIL-QK"] });
   await addEnquiryLine(priya, e2.id, { line_type: "part", item_id: items["OIL-5W30-L"], qty: "6" });
@@ -112,6 +115,7 @@ export async function seed(adminUrl: string, opts: { demoJobs?: boolean; history
   const ql2 = await ctxLines(adminUrl, q2.id);
   await recordDecisionsByStaff(priya, q2.id, Object.fromEntries(ql2.map((l) => [l.id, l.description.startsWith("WPR") ? "declined" : "approved"])), "in_person", null);
   const j2 = await createJobCard(priya, e2.id, { job_type: "service", promised_at: soon(3) });
+  await q(adminUrl, "UPDATE job_card SET checked_in_at = now() WHERE id = $1", [j2.id]); // the demo car is in the workshop
   for (const l of await partLines(adminUrl, j2.id)) await issueToJobLine(anil, l.id, l.qty);
   // Workshop floor: the foreman assigns Ramesh, who clocks the work; the foreman passes the quality check.
   const khalid = await ctxFor("khalid", "YAS");
@@ -139,8 +143,12 @@ export async function seed(adminUrl: string, opts: { demoJobs?: boolean; history
   const ql4 = await ctxLines(adminUrl, q4.id);
   await recordDecisionsByStaff(priya, q4.id, Object.fromEntries(ql4.map((l) => [l.id, "approved"])), "in_person", null);
   const j4 = await createJobCard(priya, e4.id, { job_type: "repair", promised_at: soon(5) });
+  await q(adminUrl, "UPDATE job_card SET checked_in_at = now() WHERE id = $1", [j4.id]); // the demo car is in the workshop
   const arjunId = (await q(adminUrl, "SELECT id FROM app_user WHERE username = 'arjun'"))[0].id;
   const bay = (await q(adminUrl, "SELECT id FROM bay WHERE branch_id = (SELECT id FROM branch WHERE code = 'YAS') AND active ORDER BY code LIMIT 1"))[0]?.id ?? null;
+  // Parts first, technician second (UAT, 2 Dec): the battery is issued before anyone is assigned.
+  const anilSeed = await ctxFor("anil", "YAS");
+  for (const p of await q(adminUrl, "SELECT id, qty FROM job_line WHERE job_card_id = $1 AND line_type = 'part' AND approval_status = 'approved'", [j4.id])) await issueToJobLine(anilSeed, p.id, p.qty);
   const l4 = await q(adminUrl, "SELECT id, description FROM job_line WHERE job_card_id = $1 AND line_type = 'labour' ORDER BY line_no", [j4.id]);
   await setAssignments(khalid, l4[0].id, [rameshId, arjunId], bay);
   if (l4[1]) await setAssignments(khalid, l4[1].id, [arjunId], bay);
@@ -220,7 +228,7 @@ async function seedHr(adminUrl: string) {
       branch_id: await br(b), first_name: fn, last_name: ln, nationality: nat, date_of_birth: `19${80 + (n % 15)}-0${1 + (n % 9)}-1${n % 9}`, gender: ["priya", "sara", "maryam", "fatima.hr"].includes(u ?? "") ? "female" : "male",
       department_id: await dep(dp), designation_id: await des(dg), joining_date: join, contract_type: "unlimited", probation_end: probation,
       line_manager_id: lm ? empIds[lm] : "", mohre_person_code: String(10000000000000 + n * 7919), labour_card_no: `LC${100200 + n}`,
-      wps_agent_id: agent, pay_method: method, iban: method === "iban" ? `AE07033123456789012${String(n).padStart(4, "0")}` : "", wps_card_no: method === "wps_card" ? `4012000011${String(n).padStart(6, "0")}` : "",
+      wps_agent_id: agent, pay_method: method, iban: method === "iban" ? ibanWithCheck("AE", `033123456789012${String(n).padStart(4, "0")}`) : "", wps_card_no: method === "wps_card" ? `4012000011${String(n).padStart(6, "0")}` : "",
       shift_id: shift, weekly_off: "5", user_id: u ? await user(u) : "", mobile: `+97150${String(1000000 + n * 1371).slice(0, 7)}`,
     });
     empIds[key] = e.id;
@@ -254,7 +262,11 @@ async function seedHr(adminUrl: string) {
     for (const t of await inbox(ctx)) if (["overtime_request", "leave_request"].includes(t.doc_type)) await act(ctx, t.task_id, "approved");
   }
   // This month: Ramesh asks for two days' sick leave next week (waiting for Khalid).
-  await requestLeave(await ctxFor("ramesh", "YAS"), { leave_type: "sick", from_date: plus(7), to_date: plus(8), reason: "Medical appointment" });
+  // (Moves a day at a time if next week's dates fall on public holidays.)
+  for (let d = 7; d < 21; d++) {
+    try { await requestLeave(await ctxFor("ramesh", "YAS"), { leave_type: "sick", from_date: plus(d), to_date: plus(d + 1), reason: "Medical appointment" }); break; }
+    catch (e) { if (!(e instanceof Error && /public holiday/i.test(e.message))) throw e; }
+  }
   // Punching machines: Yas has synced this morning, Al Qusais has been offline for three hours. Two days ago
   // Arjun punched in but not out (a missing punch for the manager to fix). Khalid's visa expires in 3 weeks.
   for (const [k, inT, outT] of [["khalid", "07:52", "17:06"], ["arjun", "08:11", "17:15"], ["yousef", "08:40", "18:10"]] as const) {
@@ -311,7 +323,7 @@ async function seedServiceHistory(adminUrl: string) {
       const jobs = n === 1 ? [`${when} - interval '6 months'`, when] : [when];
       for (const [i, d] of jobs.entries()) {
         await c.query(`INSERT INTO job_card (branch_id, doc_no, doc_date, job_type, customer_id, vehicle_id, odometer_in, complaints, advisor_id, promised_at, ready_at, delivered_at, status, created_at, created_by)
-          VALUES ($1, $2, (${d})::date, 'service', $3, $4, $5, 'Periodic service (history imported from Tally)', $6, (${d})::date + time '17:00', (${d})::date + time '15:30', (${d})::date + time '18:00', 'closed', (${d})::date + time '08:30', $6)`,
+          VALUES ($1, $2, (${d})::date, 'service', $3, $4, $5, 'Periodic service due (history imported from Tally)', $6, (${d})::date + time '17:00', (${d})::date + time '15:30', (${d})::date + time '18:00', 'closed', (${d})::date + time '08:30', $6)`,
           [b, `${br}-HIST-${String(n).padStart(2, "0")}${i ? "B" : ""}`, cust, veh, i === jobs.length - 1 ? km : km - 9000, adv]);
       }
     }
@@ -341,10 +353,18 @@ async function hasData(adminUrl: string) {
   try { return (await c.query("SELECT count(*) n FROM branch")).rows[0].n !== "0"; } finally { await c.end(); }
 }
 
+/** A new database starts with the client's four roles (migration 046). The automated tests keep the full role set. */
+async function fourRoles(adminUrl: string) {
+  const c = new Client({ connectionString: adminUrl });
+  await c.connect();
+  try { await c.query("SELECT consolidate_to_four_roles()"); } finally { await c.end(); }
+}
+
 if (require.main === module) {
   (async () => {
     if (process.argv.includes("--if-empty") && await hasData(dbConfig().adminUrl)) { console.log("database already has data; demo seed skipped"); return "skip"; }
-    return seed(dbConfig().adminUrl, { demoJobs: true, history: true });
+    await seed(dbConfig().adminUrl, { demoJobs: true, history: true });
+    await fourRoles(dbConfig().adminUrl);
   })()
     .then(async (r) => { await closePool(); if (r !== "skip") console.log(`seeded. Sign in as any demo user with password ${DEMO_PASSWORD}`); })
     .catch(async (e) => { await closePool(); console.error(e); process.exit(1); });

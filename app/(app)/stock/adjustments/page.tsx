@@ -24,7 +24,7 @@ export default async function Adjustments({ searchParams }: { searchParams: Prom
         <div className="grid2">
           <details className="card"><summary><b>New stock adjustment</b></summary>
             <form action={adjustmentAction} style={{ marginTop: 12 }}>
-              <div className="row"><div className="field"><label>Reason</label><select name="reason" required>{reasons.map((r) => <option key={r.code} value={r.code}>{r.name_en}</option>)}</select></div>
+              <div className="row"><div className="field"><label>Reason</label><select name="reason" data-add="list:adjustment_reason" required>{reasons.map((r) => <option key={r.code} value={r.code}>{r.name_en}</option>)}</select></div>
                 <div className="field"><label>Note</label><input name="note" placeholder="What happened" /></div></div>
               <LineRows items={m.items} qtyName="qty_change" qtyLabel="Change (+ or −)" qtyHint="-2 or 3" />
               <div style={{ marginTop: 10 }}><button className="btn">Send for approval</button></div>

@@ -15,7 +15,7 @@ export default async function Run({ params, searchParams }: { params: Promise<{ 
   const sp = await searchParams;
   const g = await getRun(ctx, month);
   const pr = isPayroll(ctx);
-  const owner = ctx.grants.some((x) => x.roleCode === "owner");
+  const owner = ctx.grants.some((x) => x.roleCode === "owner" || x.isAdmin);
   const r: any = g.run;
   if (!r) return (<><PageHead title={`Payroll ${month}`} /><HrTabs group="payroll" at="/payroll" /><div className="card"><p>Not calculated yet. <Link href="/payroll">Calculate it</Link>.</p></div></>);
   const at = STEPS.indexOf(r.status);

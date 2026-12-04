@@ -19,7 +19,7 @@ export default async function WorkshopPage({ searchParams }: { searchParams: Pro
       <PageHead title="Workshop board" sub={`${w.branch.code} · ${w.branch.name_en} · refreshes every ${w.refresh} seconds`} />
       <Flash sp={sp} />
       <AutoRefresh seconds={w.refresh} />
-      <p className="small"><span className="pill green">On time</span> <span className="pill amber">Due soon</span> <span className="pill red">Late</span></p>
+      <p className="small"><span className="pill green">On time</span> <span className="pill amber">Due soon</span> <span className="pill red">Late in the workshop</span> · cars under Ready are waiting for the customer, not late.</p>
       <BoardTiles jobs={w.jobs} link />
       {w.showToken && <div className="card no-print"><h2>Wall screen</h2>
         <p className="small muted">Open this link on the workshop TV. It shows this board without signing in and has no prices or customer names. Make a new link if the old one was shared by mistake.</p>

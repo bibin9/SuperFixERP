@@ -48,7 +48,8 @@ function restore(form: HTMLFormElement, values: [string, string][]) {
 
 function findField(root: ParentNode, msg: string, name: string | null): HTMLElement | null {
   if (name) {
-    const el = root.querySelector<HTMLElement>(`[name="${CSS.escape(name)}"]`) ?? document.querySelector<HTMLElement>(`[name="${CSS.escape(name)}"]`);
+    // Only in the form that was sent: a field of the same name elsewhere on the page is not the one (UAT, 2 Dec).
+    const el = root.querySelector<HTMLElement>(`[name="${CSS.escape(name)}"]`);
     if (el) return el;
   }
   const m = norm(msg);
@@ -62,7 +63,15 @@ function findField(root: ParentNode, msg: string, name: string | null): HTMLElem
   return best?.el ?? null;
 }
 
-function mark(el: HTMLElement, msg: string) {
+/** What the user sees for a field: the search box in place of a searchable dropdown, else the field itself. */
+function shown(el: HTMLElement): HTMLElement {
+  if (el instanceof HTMLSelectElement && el.dataset.ss) { const s = el.nextElementSibling; if (s instanceof HTMLElement && s.classList.contains("ss-input")) return s; }
+  return el;
+}
+const visible = (el: HTMLElement) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length) && getComputedStyle(el).visibility !== "hidden";
+
+function mark(field: HTMLElement, msg: string) {
+  const el = shown(field);
   document.querySelectorAll(".field-err[data-auto]").forEach((n) => n.remove());
   document.querySelectorAll("[aria-invalid='true'][data-auto-invalid]").forEach((n) => { n.removeAttribute("aria-invalid"); n.removeAttribute("data-auto-invalid"); });
   const box = document.createElement("div");
@@ -73,10 +82,48 @@ function mark(el: HTMLElement, msg: string) {
   el.setAttribute("aria-invalid", "true"); el.setAttribute("data-auto-invalid", "1"); el.setAttribute("aria-describedby", box.id);
   const details = el.closest("details");
   if (details) details.open = true;
+  // Never jump to a field the user cannot see (in a closed popup): the message at the top says it instead.
+  if (!visible(el)) { showTop(); return; }
   el.scrollIntoView({ block: "center" });
   el.focus({ preventScroll: true });
   const clear = () => { box.remove(); el.removeAttribute("aria-invalid"); el.removeAttribute("data-auto-invalid"); el.removeEventListener("input", clear); };
   el.addEventListener("input", clear);
+}
+
+/** The red message at the top of the page, brought into view. */
+function showTop() {
+  const f = document.querySelector<HTMLElement>("main .flash.err");
+  if (f) { f.scrollIntoView({ block: "center" }); f.setAttribute("tabindex", "-1"); f.focus({ preventScroll: true }); }
+}
+
+/**
+ * The browser's own check (a required field left empty) says nothing when the field is hidden, so the form simply
+ * did not send (UAT, 2 Dec). The message is shown in red where the user can see it instead.
+ */
+let lastInvalid = 0;
+function onInvalid(e: Event) {
+  const field = e.target as HTMLInputElement;
+  if (!(field instanceof HTMLElement) || Date.now() - lastInvalid < 300) return;
+  const el = shown(field);
+  if (el !== field || !visible(field)) {
+    lastInvalid = Date.now();
+    e.preventDefault();
+    const lab = field.closest(".field")?.querySelector("label")?.textContent?.replace(/\*/g, "").trim() || field.getAttribute("aria-label") || "This field";
+    const msg = field.validationMessage && field.validity.valueMissing ? `${lab}: fill this in first.` : `${lab}: ${field.validationMessage}`;
+    const dlg = field.closest("dialog");
+    if (dlg && !dlg.open) dlg.showModal?.();
+    if (visible(el)) mark(field, msg);
+    else {
+      // Nowhere to show it: put it beside the button that was pressed.
+      const form = field.form;
+      const btn = form?.querySelector<HTMLElement>("button:not([type=button])") ?? form;
+      document.querySelectorAll(".field-err[data-auto]").forEach((n) => n.remove());
+      const box = document.createElement("div");
+      box.className = "field-err"; box.dataset.auto = "1"; box.setAttribute("role", "alert"); box.textContent = msg;
+      btn?.insertAdjacentElement("afterend", box);
+      box.scrollIntoView({ block: "center" });
+    }
+  }
 }
 
 export function FormErrors() {
@@ -88,7 +135,8 @@ export function FormErrors() {
   useEffect(() => {
     const onSubmit = (e: Event) => { if (e.target instanceof HTMLFormElement) save(e.target); };
     document.addEventListener("submit", onSubmit, true);
-    return () => document.removeEventListener("submit", onSubmit, true);
+    document.addEventListener("invalid", onInvalid, true);
+    return () => { document.removeEventListener("submit", onSubmit, true); document.removeEventListener("invalid", onInvalid, true); };
   }, []);
 
   useEffect(() => {
@@ -97,7 +145,8 @@ export function FormErrors() {
     const attempt = () => {
       const el = findField(root ?? document, err, errf);
       if (el) { mark(el, err); return; }
-      if (++tries < 10) t2 = setTimeout(attempt, 200); // fields that appear late (for example after a load check) get the mark too
+      if (++tries < 10) t2 = setTimeout(attempt, 200);
+      else showTop(); // fields that appear late (for example after a load check) get the mark too
     };
     let t2: ReturnType<typeof setTimeout> | undefined;
     const t = setTimeout(() => {

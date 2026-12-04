@@ -32,6 +32,8 @@ type LineRef = { id: string; branch_id: string; item_id: string | null; qty: str
  */
 export async function commitForLine(c: PoolClient, line: LineRef) {
   if (!line.item_id || !["part", "consumable"].includes(line.line_type)) return null;
+  // A service item (car wash, for example) is not stock: it is never committed, back-ordered or issued (UAT, 2 Dec).
+  if (await isServiceItem(c, line.item_id)) return null;
   const existing = await c.query("SELECT * FROM stock_commitment WHERE job_line_id = $1 AND status = 'active'", [line.id]);
   if (existing.rowCount) return existing.rows[0];
   const required = D(line.qty).minus(line.issued_qty);
@@ -42,6 +44,12 @@ export async function commitForLine(c: PoolClient, line: LineRef) {
   if (commit.gt(0)) await c.query("UPDATE stock_balance SET committed = committed + $3 WHERE item_id = $1 AND branch_id = $2", [line.item_id, line.branch_id, commit.toFixed(3)]);
   return (await c.query("INSERT INTO stock_commitment (branch_id, item_id, job_line_id, qty, back_ordered) VALUES ($1,$2,$3,$4,$5) RETURNING *",
     [line.branch_id, line.item_id, line.id, commit.toFixed(3), back.toFixed(3)])).rows[0];
+}
+
+/** Items set up as a Service item follow the service workflow, not the store. */
+export async function isServiceItem(c: PoolClient, itemId: string | null | undefined) {
+  if (!itemId) return false;
+  return (await c.query("SELECT 1 FROM item WHERE id = $1 AND item_type = 'service'", [itemId])).rowCount! > 0;
 }
 
 /** PC-04: releases a line's active commitment and gives the quantity back to free stock. */
@@ -84,16 +92,16 @@ export async function fillBackOrders(c: PoolClient, itemId: string, branchId: st
  * Stock in at weighted average cost (IN-02) inside the caller's transaction: updates the balance,
  * writes the stock ledger and fills waiting back orders. The caller posts the journal.
  */
-export async function stockIn(c: PoolClient, ctx: Ctx, f: { branchId: string; itemId: string; qty: Decimal; unitCost: Decimal; moveType: string; ref: string; preferLineIds?: string[] }) {
+export async function stockIn(c: PoolClient, ctx: Ctx, f: { branchId: string; itemId: string; qty: Decimal; unitCost: Decimal; moveType: string; ref: string; preferLineIds?: string[]; jobLineId?: string }) {
   const bal = await lockBalance(c, f.itemId, f.branchId);
   const avg = newAverageCost(bal.on_hand, bal.avg_cost, f.qty, f.unitCost);
   const onHand = D(bal.on_hand).plus(f.qty);
   const value = r2(f.qty.mul(f.unitCost));
   await c.query("UPDATE stock_balance SET on_hand = $3, avg_cost = $4, last_move_at = now() WHERE item_id = $1 AND branch_id = $2", [f.itemId, f.branchId, onHand.toFixed(3), avg.toFixed(4)]);
   await c.query(
-    `INSERT INTO stock_move (branch_id, item_id, move_type, doc_ref, qty_in, unit_cost, value, balance_qty, balance_avg_cost, user_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-    [f.branchId, f.itemId, f.moveType, f.ref, f.qty.toFixed(3), f.unitCost.toFixed(4), value.toFixed(2), onHand.toFixed(3), avg.toFixed(4), ctx.userId]);
+    `INSERT INTO stock_move (branch_id, item_id, move_type, doc_ref, qty_in, unit_cost, value, balance_qty, balance_avg_cost, user_id, job_line_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+    [f.branchId, f.itemId, f.moveType, f.ref, f.qty.toFixed(3), f.unitCost.toFixed(4), value.toFixed(2), onHand.toFixed(3), avg.toFixed(4), ctx.userId, f.jobLineId ?? null]);
   const filled = await fillBackOrders(c, f.itemId, f.branchId, f.preferLineIds ?? []);
   return { value, avg, onHand, filled };
 }
@@ -122,7 +130,28 @@ export async function stockOut(c: PoolClient, ctx: Ctx, f: { branchId: string; i
     `INSERT INTO stock_move (branch_id, item_id, move_type, doc_ref, qty_out, unit_cost, value, balance_qty, balance_avg_cost, user_id)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
     [f.branchId, f.itemId, f.moveType, f.ref, f.qty.toFixed(3), cost.toFixed(4), value.toFixed(2), onHand.toFixed(3), cost.toFixed(4), ctx.userId]);
+  await consumeDot(c, f.branchId, f.itemId, f.qty);
   return { value, cost };
+}
+
+/** IN-03: tyres leave oldest DOT first (week and year made, WWYY). Stock with no DOT recorded is not tracked. */
+async function consumeDot(c: PoolClient, branchId: string, itemId: string, qty: Decimal) {
+  const lots = (await c.query(
+    "SELECT dot_code, qty FROM tyre_dot_stock WHERE branch_id = $1 AND item_id = $2 AND qty > 0 ORDER BY right(dot_code, 2), left(dot_code, 2) FOR UPDATE", [branchId, itemId])).rows;
+  let left = qty;
+  for (const l of lots) {
+    if (left.lte(0)) break;
+    const take = Decimal.min(left, D(l.qty));
+    await c.query("UPDATE tyre_dot_stock SET qty = qty - $4 WHERE branch_id = $1 AND item_id = $2 AND dot_code = $3", [branchId, itemId, l.dot_code, take.toFixed(3)]);
+    left = left.minus(take);
+  }
+}
+
+/** IN-03: records the DOT of tyres coming into stock. */
+export async function addDot(c: PoolClient, branchId: string, itemId: string, dot: string, qty: Decimal) {
+  if (!/^\d{4}$/.test(dot) || Number(dot.slice(0, 2)) < 1 || Number(dot.slice(0, 2)) > 53) throw invalid("DOT is the week and year made, four digits, for example 2425 for week 24 of 2025.");
+  await c.query(`INSERT INTO tyre_dot_stock (branch_id, item_id, dot_code, qty) VALUES ($1,$2,$3,$4)
+                 ON CONFLICT (branch_id, item_id, dot_code) DO UPDATE SET qty = tyre_dot_stock.qty + EXCLUDED.qty`, [branchId, itemId, dot, qty.toFixed(3)]);
 }
 
 /**
@@ -175,13 +204,27 @@ export async function issueToJobLine(ctx: Ctx, lineId: string, qtyIn: unknown, r
       const replay = await claimRequest<Out>(c, ctx, requestKey, "stock_issue", { lineId, qty: qty.toFixed(3) });
       if (replay) return replay;
     }
+    await issueToLineIn(c, ctx, lineId, qty);
+    const out: Out = { lineId, qty: qty.toFixed(3), duplicate: false };
+    return requestKey !== undefined ? finishRequest<Out>(c, requestKey, out) : out;
+  });
+}
+
+/**
+ * Issues parts to a job line inside the caller's transaction. The store issues with Stock edit; a sale
+ * at the counter or at billing (quick job, a part added on the invoice) moves its own stock under
+ * the invoice permission, as a counter sale does (`asSale`).
+ */
+export async function issueToLineIn(c: PoolClient, ctx: Ctx, lineId: string, qty: Decimal, asSale = false) {
+  {
     const l = await c.query("SELECT l.*, j.doc_no, j.status job_status FROM job_line l JOIN job_card j ON j.id = l.job_card_id WHERE l.id = $1 FOR NO KEY UPDATE OF l", [lineId]);
     if (!l.rowCount) throw notFound("Job line");
     const line = l.rows[0];
-    assertCan(ctx, "stock", "edit", line.branch_id);
+    assertCan(ctx, asSale ? "invoices" : "stock", asSale ? "create" : "edit", line.branch_id);
     if (!line.item_id || line.removed) throw invalid("This line has no stock part.");
+    if (await isServiceItem(c, line.item_id)) throw invalid("This is a service item, not a stock part. Nothing is issued from the store for it.");
     if (line.approval_status !== "approved") throw invalid("Parts can only be issued to a line the customer approved.");
-    if (["invoiced", "closed", "cancelled"].includes(line.job_status)) throw invalid("This job is closed.");
+    if ((asSale ? ["closed", "cancelled"] : ["invoiced", "closed", "cancelled"]).includes(line.job_status)) throw invalid("This job is closed.");
     if (D(line.issued_qty).plus(qty).gt(line.qty)) throw invalid("That is more than the line quantity.");
     await lockSeries(c, line.branch_id, ["journal"]); // series before stock rows, as every posting does (PERF-01)
     const bal = await lockBalance(c, line.item_id, line.branch_id);
@@ -201,6 +244,9 @@ export async function issueToJobLine(ctx: Ctx, lineId: string, qtyIn: unknown, r
       else await c.query("UPDATE stock_commitment SET qty = $2, back_ordered = $3 WHERE id = $1", [sc.id, left.toFixed(3), back.toFixed(3)]);
     }
     await c.query("UPDATE job_line SET issued_qty = issued_qty + $2, version = version + 1 WHERE id = $1", [lineId, qty.toFixed(3)]);
+    // Third UAT report: once the line is fully issued, the technician's request for it is done, wherever it was issued from.
+    if (D(line.issued_qty).plus(qty).gte(line.qty)) await c.query(
+      "UPDATE part_request SET status = 'issued', closed_by = $2, closed_at = now(), outcome_note = 'Issued on the job line' WHERE job_line_id = $1 AND status = 'open'", [lineId, ctx.userId]);
     await c.query(
       `INSERT INTO stock_move (branch_id, item_id, move_type, doc_ref, job_line_id, qty_out, unit_cost, value, balance_qty, balance_avg_cost, user_id)
        VALUES ($1,$2,'issue',$3,$4,$5,$6,$7,$8,$9,$10)`,
@@ -209,9 +255,46 @@ export async function issueToJobLine(ctx: Ctx, lineId: string, qtyIn: unknown, r
       branchId: line.branch_id, date: today(), sourceType: "stock_issue", sourceId: line.job_card_id, narration: `Issue to ${line.doc_no}: ${line.description}`,
       lines: [{ event: "work_in_progress", debit: value }, { event: "inventory", credit: value }],
     });
-    await audit(c, ctx, "job_line", lineId, "issue", { qty: qty.toFixed(3), job: line.doc_no }, line.branch_id);
+    await audit(c, ctx, "job_line", lineId, "issue", { qty: qty.toFixed(3), job: line.doc_no, at_sale: asSale || undefined }, line.branch_id);
+  }
+}
+
+/**
+ * Returns issued parts from a job line to the store: the work is not going ahead (job cancelled, customer
+ * withdrew the line) or the wrong part went out. Stock comes back at the cost it went out at, work in
+ * progress is reversed, and the line's issued quantity goes down. Not on a line already billed.
+ * With a request key, a repeat of the same form returns the parts once.
+ */
+export async function returnFromJobLine(ctx: Ctx, lineId: string, qtyIn: unknown, requestKey?: string) {
+  const qty = parseDec(qtyIn, "Quantity", { min: "0.001", dp: 3 });
+  type Out = { lineId: string; qty: string; duplicate: boolean };
+  return withTx(ctx, async (c): Promise<Out> => {
+    if (requestKey) {
+      const replay = await claimRequest<Out>(c, ctx, requestKey, "stock_return", { lineId, qty: qty.toFixed(3) });
+      if (replay) return replay;
+    }
+    const l = await c.query("SELECT l.*, j.doc_no, j.status job_status FROM job_line l JOIN job_card j ON j.id = l.job_card_id WHERE l.id = $1 FOR NO KEY UPDATE OF l", [lineId]);
+    if (!l.rowCount) throw notFound("Job line");
+    const line = l.rows[0];
+    assertCan(ctx, "stock", "edit", line.branch_id);
+    if (!line.item_id) throw invalid("This line has no stock part.");
+    if (["invoiced", "closed", "cancelled"].includes(line.job_status)) throw invalid("This job is invoiced or closed. Use a credit note to take parts back.");
+    if ((await c.query("SELECT 1 FROM sales_invoice_line WHERE job_line_id = $1", [lineId])).rowCount || line.warranty_claim_id) throw invalid("This line is billed already. Use a credit note to take parts back.");
+    if (qty.gt(line.issued_qty)) throw invalid(`Only ${D(line.issued_qty).toString()} was issued on this line.`);
+    await lockSeries(c, line.branch_id, ["journal"]);
+    const moves = (await c.query(
+      "SELECT coalesce(sum(CASE WHEN move_type = 'issue' THEN qty_out ELSE -qty_in END),0) q, coalesce(sum(CASE WHEN move_type = 'issue' THEN value ELSE -value END),0) v FROM stock_move WHERE job_line_id = $1 AND move_type IN ('issue','return')",
+      [lineId])).rows[0];
+    const unitCost = D(moves.q).gt(0) ? D(moves.v).div(moves.q).toDecimalPlaces(4) : D(0);
+    const r = await stockIn(c, ctx, { branchId: line.branch_id, itemId: line.item_id, qty, unitCost, moveType: "return", ref: line.doc_no, jobLineId: lineId });
+    await c.query("UPDATE job_line SET issued_qty = issued_qty - $2, version = version + 1 WHERE id = $1", [lineId, qty.toFixed(3)]);
+    await postJournal(c, ctx, {
+      branchId: line.branch_id, date: today(), sourceType: "stock_return", sourceId: line.job_card_id, narration: `Return from ${line.doc_no}: ${line.description}`,
+      lines: [{ event: "inventory", debit: r.value }, { event: "work_in_progress", credit: r.value }],
+    });
+    await audit(c, ctx, "job_line", lineId, "return_to_store", { qty: qty.toFixed(3), job: line.doc_no }, line.branch_id);
     const out: Out = { lineId, qty: qty.toFixed(3), duplicate: false };
-    return requestKey !== undefined ? finishRequest<Out>(c, requestKey, out) : out;
+    return requestKey ? finishRequest<Out>(c, requestKey, out) : out;
   });
 }
 
@@ -220,12 +303,12 @@ export async function stockList(ctx: Ctx, q = "") {
   assertCan(ctx, "stock", "view");
   return withTx(ctx, async (c) => {
     const rows = (await c.query(
-      `SELECT i.id item_id, i.part_no, i.description, i.brand, i.uom, i.list_price, b.id branch_id, b.code branch_code,
+      `SELECT i.id item_id, i.part_no, i.description, i.brand, i.oem_part_no, i.barcode, i.uom, i.list_price, b.id branch_id, b.code branch_code,
               coalesce(sb.on_hand,0) on_hand, coalesce(sb.committed,0) committed, coalesce(sb.reserved,0) reserved,
               coalesce(sb.on_hand,0) - coalesce(sb.committed,0) - coalesce(sb.reserved,0) free, sb.avg_cost,
               round(coalesce(sb.on_hand,0) * coalesce(sb.avg_cost,0), 2) stock_value
          FROM item i JOIN stock_balance sb ON sb.item_id = i.id JOIN branch b ON b.id = sb.branch_id
-        WHERE i.active AND ($1 = '' OR i.part_no ILIKE '%'||$1||'%' OR i.description ILIKE '%'||$1||'%')
+        WHERE i.active AND ($1 = '' OR i.part_no ILIKE '%'||$1||'%' OR i.description ILIKE '%'||$1||'%' OR i.search_codes LIKE '%'||upper($1)||'%' OR i.fits_vehicles ILIKE '%'||$1||'%')
         ORDER BY i.part_no, b.code`, [q.trim()])).rows;
     // Cost is shown only for the user's own branches, and only with the purchase-cost permission.
     return rows.map((r) => (ctx.branchIds.includes(r.branch_id) && canSee(ctx, "purchase_cost", r.branch_id)) ? r : (({ avg_cost, stock_value, ...rest }) => { void avg_cost; void stock_value; return rest; })(r))

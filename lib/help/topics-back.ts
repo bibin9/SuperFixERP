@@ -89,6 +89,13 @@ export const BACK: HelpTopic[] = [
     summary: "Bill the work on a job card to the customer, a company, or a warranty claim.", who: "Service advisor, cashier",
     access: ["invoices"], open: { label: "Open Invoices", href: "/invoices" }, flows: ["customer-visit"],
     parts: [
+      { h: "One invoice for several cars (combined invoice)", steps: [
+        "Open **Invoices** and press **Combined invoice**. Customers with two or more finished cars waiting are listed; or search for the company.",
+        "Pick the customer. Every finished job card with work still to bill is listed with its car, LPO and total. Jobs with a problem (for example parts not issued) cannot be ticked and say why.",
+        "Untick any job that should not be on this invoice, add a note such as the month, and press **Post combined tax invoice**.",
+        "The invoice lists every line with its job card number, and a table shows each car's subtotal. Every job is marked invoiced with the same number.",
+        "One payment for the whole invoice closes every job whose car has been delivered.",
+      ] },
       { h: "Prepare the invoice", steps: [
         "When the job is **Ready**, open the job card and press **Prepare invoice**.",
         "Tick the lines to bill now. Normally that is all of them.",
@@ -154,6 +161,7 @@ export const BACK: HelpTopic[] = [
       { h: "Make the sale", steps: [
         "Open **Billing, Counter sale**.",
         "Find the customer by mobile or name and press **Find**, or press **Walk-in instead** for someone without an account. A walk-in must pay in full.",
+        "To add a part with a barcode scanner, click in **Scan or type a barcode or part no.** and scan. Each scan of the same part adds one to its quantity. You can also type the part number, OEM number or an aftermarket number and press Enter.",
         "Choose each item (**Choose an item**) and type the **Qty**. The **Price incl. VAT** comes from the customer's price level. **Free stock** shows what you can sell.",
         "Type a **Discount (AED)** if allowed. Above your limit, or below the minimum price, the manager must override.",
         "Under **Payment** choose the **Method** and **Amount** (blank means the whole sale). For card or transfer type the reference; for a cheque the cheque details.",
@@ -619,12 +627,12 @@ export const BACK: HelpTopic[] = [
 
   // ---------------- Administration ----------------
   {
-    slug: "users", group: "Administration", title: "Users and access",
+    slug: "users", group: "Settings", title: "Users and access",
     summary: "Create users, give them a role at each branch, reset passwords, disable users.", who: "Administrator",
     access: ["admin"], open: { label: "Open Users & access", href: "/admin/users" },
     parts: [
       { h: "Create a user", steps: [
-        "Open **Administration, Users & access**. Under **New user**, type the **User name**, **Full name**, **Mobile** and a **Password (8+)**.",
+        "Open **Settings, Users & access**. Under **New user**, type the **User name**, **Full name**, **Mobile** and a **Password (8+)**.",
         "Choose the **Default branch** and press **Create**. Give the password to the person privately.",
       ] },
       { h: "Give or change access", steps: [
@@ -638,12 +646,12 @@ export const BACK: HelpTopic[] = [
     ],
   },
   {
-    slug: "roles-admin", group: "Administration", title: "Roles and permissions",
+    slug: "roles-admin", group: "Settings", title: "Roles and permissions",
     summary: "What each role can see and do, and who sees prices and costs.", who: "Administrator",
     access: ["admin"], open: { label: "Open Roles & permissions", href: "/admin/roles" },
     parts: [
       { h: "Change a role", steps: [
-        "Open **Administration, Roles & permissions** and press **Edit** on the role.",
+        "Open **Settings, Roles & permissions** and press **Edit** on the role.",
         "For each **Screen**, tick the actions: view, create, edit, approve, cancel and export.",
         "Under **Field permissions (who sees prices and costs)**, set each **Field group** to **Hidden**, **View** or edit.",
         "Save. It applies the next time those users open a page.",
@@ -652,41 +660,41 @@ export const BACK: HelpTopic[] = [
     ],
   },
   {
-    slug: "setup", group: "Administration", title: "Branches, master forms, workflows, numbering and settings",
+    slug: "setup", group: "Settings", title: "Branches, masters, workflows, numbering and settings",
     summary: "Set up the lists, approval rules, document numbers and settings the system uses.", who: "Administrator",
-    access: ["settings", "admin"], open: { label: "Open Master forms", href: "/admin/masters" },
+    access: ["settings", "admin"], open: { label: "Open Masters", href: "/admin/masters" },
     parts: [
       { h: "Branches", steps: [
-        "**Administration, Branches**: type the **Code** (for example ABC), **Name**, **Name (Arabic)**, **Emirate**, **Type** (workshop, warehouse, head office) and **WhatsApp number**, and press **Add branch**.",
+        "**Settings, Branches**: type the **Code** (for example ABC), **Name**, **Name (Arabic)**, **Emirate**, **Type** (workshop, warehouse, head office) and **WhatsApp number**, and press **Add branch**.",
       ] },
       { h: "Master forms", steps: [
-        "**Administration, Master forms** holds every list: services and labour rates, parts, suppliers, tax codes, payment methods, pick lists, bays, technician capacity, message templates, the chart of accounts, posting rules, leave types, letters and employee custom fields.",
+        "**Settings, Masters** holds every list as a tab: services and labour rates, parts, suppliers, tax codes, payment methods, pick lists, bays, technician capacity, message templates, the chart of accounts, posting rules, leave types, letters and employee custom fields.",
         "Open a list, press **Add** to add a row or **Edit** to change one. Untick **Active** to stop using a row without deleting it.",
       ] },
       { h: "Service bundles", steps: [
-        "Open **Administration, Service bundles** and press **New bundle**, or **Change** on a bundle.",
+        "Open **Settings, Masters, Workshop, Service bundles** and press **New bundle**, or **Change** on a bundle.",
         "Type the **Code**, the **Name**, and in **For vehicles** the make, model or size it fits (for example Toyota Land Cruiser). Matching cars see it first.",
         "On each line choose **Labour** or **Part**, the service or part, and the **Qty**. For labour, Qty is how many times it is done (for example 4 tyres fitted).",
         "Press **Save bundle**. Prices are not kept in the bundle; they come from the service and part lists when the bundle is added.",
       ] },
       { h: "Approval workflows", steps: [
-        "**Administration, Approval workflows**: for each document, set the **Step**, the **Approver**, the amount band (**From AED**, **To AED**) or **Discount above %**, and press **Save**.",
+        "**Settings, Approval workflows**: for each document, set the **Step**, the **Approver**, the amount band (**From AED**, **To AED**) or **Discount above %**, and press **Save**.",
       ] },
       { h: "Document numbering", steps: [
-        "**Administration, Document numbering**: filter by branch, then set each document's prefix, next number, padding and year part, and press **Save**.",
+        "**Settings, Document numbering**: filter by branch, then set each document's prefix, next number, padding and year part, and press **Save**.",
       ] },
       { h: "Settings", steps: [
-        "**Administration, Settings**: discount limits, minimum margin, quotation validity, sign-in, booking capacity, service intervals, payroll and WPS values, archive timing and e-invoicing. Change a value and press **Save**. Every change is audited.",
+        "**Settings, Settings**: discount limits, minimum margin, quotation validity, sign-in, booking capacity, service intervals, payroll and WPS values, archive timing and e-invoicing. Change a value and press **Save**. Every change is audited.",
       ] },
     ],
   },
   {
-    slug: "audit", group: "Administration", title: "Audit log",
+    slug: "audit", group: "Settings", title: "Audit log",
     summary: "See who did what, and when, and export it.", who: "Owner, administrator",
     access: ["audit"], open: { label: "Open Audit log", href: "/admin/audit" },
     parts: [
       { h: "Search the log", steps: [
-        "Open **Administration, Audit log**. Filter by **User**, **Record type** (for example quotation, voucher), **Record (number or id)**, **Action** and dates, and press **Filter**.",
+        "Open **Settings, Audit log**. Filter by **User**, **Record type** (for example quotation, voucher), **Record (number or id)**, **Action** and dates, and press **Filter**.",
         "Each line shows when, the user, the role they acted in, the action and the changes.",
         "**Sign-ins and branch switches** shows who signed in and from where.",
         "Press **Export CSV** to download it.",

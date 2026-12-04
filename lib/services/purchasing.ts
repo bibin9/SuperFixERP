@@ -1,14 +1,17 @@
+import { blockSql, toChunk } from "../paging";
 import type { PoolClient } from "pg";
 import { Ctx, assertCan, can, canSee, redact } from "../access";
 import { withTx } from "../db";
 import { conflict, forbidden, invalid, notFound } from "../errors";
 import { audit } from "./audit";
+import { claimRequest, finishRequest } from "./requests";
 import { nextDocNo } from "./numbering";
 import { postJournal } from "./ledger";
 import { D, Decimal, r2, parseDec } from "../money";
+import { linesFromForm, onLine } from "../line-form";
 import { optStr, required, str, normaliseTrn } from "../validate";
-import { stockIn, today } from "./stock";
-import { registerHandler, submitForApproval } from "./workflow";
+import { addDot, stockIn, stockOut, today } from "./stock";
+import { categoriesOf, registerHandler, submitForApproval } from "./workflow";
 import { getSetting } from "./settings";
 import { cfVisible, customFields } from "./hr";
 
@@ -32,16 +35,52 @@ export async function createPo(ctx: Ctx, f: Record<string, unknown>) {
   return withTx(ctx, async (c) => newPo(c, ctx, b, required(f.supplier_id, "Supplier"), f));
 }
 
-async function newPo(c: PoolClient, ctx: Ctx, b: string, supplierId: string, f: Record<string, unknown>) {
-  const s = (await c.query("SELECT id FROM supplier WHERE id = $1 AND active", [supplierId])).rows[0];
+// =====================================================================================
+// Import Declaration Number (client list, 4 Dec): customs number on purchases from abroad, imports only
+// =====================================================================================
+
+/** An import: a supplier outside the UAE, or one whose bills are under reverse charge. */
+export const isImportSupplier = (s: { country_code?: string | null; reverse_charge?: boolean | null }) => (s.country_code ?? "AE") !== "AE" || !!s.reverse_charge;
+
+/** The typed Import Declaration Number, checked: only for an import, at most 40 characters. */
+export function importDeclarationNo(v: unknown, sup: { country_code?: string | null; reverse_charge?: boolean | null }): string | null {
+  const no = optStr(v)?.replace(/\s+/g, " ") ?? null;
+  if (!no) return null;
+  if (!isImportSupplier(sup)) throw invalid("The Import Declaration Number is for imports only: this supplier is in the UAE.");
+  if (no.length > 40) throw invalid("The Import Declaration Number is too long (40 characters at most).");
+  return no;
+}
+
+/** Records or changes the Import Declaration Number on a purchase order (it often arrives after the goods). */
+export async function setPoImportDeclaration(ctx: Ctx, poId: string, value: unknown) {
+  return withTx(ctx, async (c) => {
+    const po = (await c.query("SELECT p.*, s.country_code, s.reverse_charge FROM purchase_order p JOIN supplier s ON s.id = p.supplier_id WHERE p.id = $1 FOR UPDATE OF p", [poId])).rows[0];
+    if (!po) throw notFound("Purchase order");
+    if (!can(ctx, "purchasing", "create", po.branch_id) && !can(ctx, "purchasing", "edit", po.branch_id)) throw forbidden();
+    if (po.status === "cancelled") throw invalid("This purchase order is cancelled.");
+    const no = importDeclarationNo(value, po);
+    if (no === (po.import_declaration_no ?? null)) return;
+    await c.query("UPDATE purchase_order SET import_declaration_no = $2, version = version + 1 WHERE id = $1", [poId, no]);
+    await audit(c, ctx, "purchase_order", poId, "import_declaration", { from: po.import_declaration_no ?? null, to: no }, po.branch_id);
+  });
+}
+
+export async function newPo(c: PoolClient, ctx: Ctx, b: string, supplierId: string, f: Record<string, unknown>) {
+  const s = (await c.query("SELECT id, country_code, reverse_charge FROM supplier WHERE id = $1 AND active", [supplierId])).rows[0];
   if (!s) throw invalid("Choose an active supplier.");
+  const decl = importDeclarationNo(f.import_declaration_no, s);
   const delivery = optStr(f.delivery_date);
   if (delivery && !/^\d{4}-\d{2}-\d{2}$/.test(delivery)) throw invalid("Delivery date is not valid.");
   const docNo = await nextDocNo(c, b, "purchase_order");
-  const po = (await c.query("INSERT INTO purchase_order (branch_id, doc_no, supplier_id, delivery_date, terms, note, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id",
-    [b, docNo, supplierId, delivery, optStr(f.terms), optStr(f.note), ctx.userId])).rows[0];
+  const po = (await c.query("INSERT INTO purchase_order (branch_id, doc_no, supplier_id, delivery_date, terms, note, created_by, import_declaration_no) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",
+    [b, docNo, supplierId, delivery, optStr(f.terms), optStr(f.note), ctx.userId, decl])).rows[0];
   await audit(c, ctx, "purchase_order", po.id, "created", { doc_no: docNo }, b);
   return { id: po.id as string, docNo };
+}
+
+/** UAT, 3 Dec: purchase orders need no approval unless the setting purchasing.po_approval is switched on. */
+export async function poNeedsApproval(c: PoolClient, branchId: string) {
+  return ["on", "true", "1", true].includes(await getSetting(c, "purchasing.po_approval", branchId, "off") as string | boolean);
 }
 
 async function lockPoForEdit(c: PoolClient, ctx: Ctx, poId: string) {
@@ -53,8 +92,8 @@ async function lockPoForEdit(c: PoolClient, ctx: Ctx, poId: string) {
   if (po.status === "approved") {
     const rec = await c.query("SELECT 1 FROM po_line WHERE po_id = $1 AND received_qty > 0", [poId]);
     if (rec.rowCount) throw invalid("Goods have been received on this order; it can no longer be changed.");
-    // WF-08: changing an approved order sends it back for approval.
-    await c.query("UPDATE purchase_order SET status = 'draft', approved_at = NULL WHERE id = $1", [poId]);
+    // WF-08: changing an approved order sends it back for approval, when purchase orders need approval at all.
+    if (await poNeedsApproval(c, po.branch_id)) await c.query("UPDATE purchase_order SET status = 'draft', approved_at = NULL WHERE id = $1", [poId]);
   }
   return po;
 }
@@ -72,7 +111,7 @@ export async function addPoLine(ctx: Ctx, poId: string, f: Record<string, unknow
   });
 }
 
-async function insertPoLine(c: PoolClient, po: { id: string; branch_id: string }, f: Record<string, unknown>) {
+export async function insertPoLine(c: PoolClient, po: { id: string; branch_id: string }, f: Record<string, unknown>) {
   const qty = parseDec(f.qty, "Quantity", { min: "0.001", dp: 3 });
   const price = parseDec(f.unit_price, "Unit price", { min: 0, dp: 4 });
   const disc = str(f.discount) ? parseDec(f.discount, "Discount", { min: 0, dp: 2 }) : D(0);
@@ -92,13 +131,40 @@ async function insertPoLine(c: PoolClient, po: { id: string; branch_id: string }
   if (disc.gt(gross)) throw invalid("Discount cannot exceed the line amount.");
   const net = gross.minus(disc);
   const vat = r2(net.mul(tax.rate));
-  const n = (await c.query("SELECT coalesce(max(line_no),0)+1 n FROM po_line WHERE po_id = $1", [po.id])).rows[0].n;
+  const n = f._line_no ?? (await c.query("SELECT coalesce(max(line_no),0)+1 n FROM po_line WHERE po_id = $1", [po.id])).rows[0].n;
   const jobLine = optStr(f.job_line_id);
   await c.query(
     `INSERT INTO po_line (po_id, branch_id, line_no, item_id, description, qty, unit_price, discount, vat_code, net_amount, vat_amount, line_total, job_line_id)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
     [po.id, po.branch_id, n, itemId, description, qty.toFixed(3), price.toFixed(4), disc.toFixed(2), vatCode ?? "SR", net.toFixed(2), vat.toFixed(2), net.plus(vat).toFixed(2), jobLine]);
   await recalcPo(c, po.id);
+}
+
+/** A change made in the line table (qty, price, discount, tax): the line is worked out again, keeping its number and job. */
+/** The line edits sent with Save changes under the order lines; a line that did not change is left alone. */
+export async function updatePoLines(ctx: Ctx, poId: string, f: Record<string, unknown>) {
+  for (const [lineId, lf] of linesFromForm(f, ["qty", "unit_price", "discount", "vat_code"])) {
+    const l = await withTx(ctx, async (c) => (await c.query("SELECT * FROM po_line WHERE id = $1 AND po_id = $2", [lineId, poId])).rows[0]);
+    if (!l) continue;
+    const same = (v: string | undefined, cur: unknown) => !v ? true : (() => { try { return D(v).eq(D(String(cur ?? 0))); } catch { return false; } })();
+    if (same(lf.qty, l.qty) && same(lf.unit_price, l.unit_price) && same(lf.discount, l.discount) && (!lf.vat_code || lf.vat_code === l.vat_code)) continue;
+    try { await updatePoLine(ctx, lineId, lf); }
+    catch (e) { onLine(l.line_no, e); }
+  }
+}
+
+export async function updatePoLine(ctx: Ctx, lineId: string, f: Record<string, unknown>) {
+  return withTx(ctx, async (c) => {
+    const l = (await c.query("SELECT * FROM po_line WHERE id = $1", [lineId])).rows[0];
+    if (!l) throw notFound("Order line");
+    const po = await lockPoForEdit(c, ctx, l.po_id);
+    if (D(l.received_qty).gt(0)) throw invalid("Goods have been received on this line; it can no longer be changed.");
+    await c.query("DELETE FROM po_line WHERE id = $1", [lineId]);
+    await insertPoLine(c, po, {
+      item_id: l.item_id, description: l.item_id ? null : (optStr(f.description) ?? l.description), job_line_id: l.job_line_id, _line_no: l.line_no,
+      qty: str(f.qty) ? f.qty : l.qty, unit_price: str(f.unit_price) ? f.unit_price : l.unit_price, discount: str(f.discount) ? f.discount : l.discount, vat_code: optStr(f.vat_code) ?? l.vat_code,
+    });
+  });
 }
 
 export async function removePoLine(ctx: Ctx, lineId: string) {
@@ -108,25 +174,40 @@ export async function removePoLine(ctx: Ctx, lineId: string) {
     await lockPoForEdit(c, ctx, l.po_id);
     if (l.job_line_id) await c.query("UPDATE stock_commitment SET source_type = NULL, source_ref = NULL WHERE job_line_id = $1 AND status = 'active' AND source_type = 'po'", [l.job_line_id]);
     await c.query("DELETE FROM po_line WHERE id = $1", [lineId]);
+    // The lines left are numbered 1, 2, 3 again (UAT, 3 Dec).
+    await c.query("UPDATE po_line SET line_no = line_no + 100000 WHERE po_id = $1", [l.po_id]);
+    await c.query("UPDATE po_line p SET line_no = x.n FROM (SELECT id, row_number() OVER (ORDER BY line_no) n FROM po_line WHERE po_id = $1) x WHERE x.id = p.id", [l.po_id]);
     await recalcPo(c, l.po_id);
   });
 }
 
 /** PU-02: approval by amount and role through the purchase order workflow. */
 export async function submitPo(ctx: Ctx, poId: string) {
-  return withTx(ctx, async (c) => {
+  return withTx(ctx, async (c) => submitPoIn(c, ctx, poId));
+}
+
+export async function submitPoIn(c: PoolClient, ctx: Ctx, poId: string) {
+  {
     const po = (await c.query("SELECT * FROM purchase_order WHERE id = $1 FOR UPDATE", [poId])).rows[0];
     if (!po) throw notFound("Purchase order");
     assertCan(ctx, "purchasing", "create", po.branch_id);
     if (!["draft", "rejected"].includes(po.status)) throw invalid("Only a draft order can be submitted.");
     const n = (await c.query("SELECT count(*) n FROM po_line WHERE po_id = $1", [poId])).rows[0].n;
     if (!Number(n)) throw invalid("Add at least one line.");
-    const r = await submitForApproval(c, ctx, { docType: "purchase_order", docId: poId, docRef: po.doc_no, branchId: po.branch_id, amount: po.grand_total, summary: { supplier: po.supplier_id } });
+    // UAT, 3 Dec: "approval is not required". Unless the setting purchasing.po_approval is switched on, saving the
+    // order makes it ready to send and receive at once; the approval workflow runs only when it is on.
+    if (!(await poNeedsApproval(c, po.branch_id))) {
+      await c.query("UPDATE purchase_order SET status = 'approved', approved_at = now(), version = version + 1 WHERE id = $1", [poId]);
+      await audit(c, ctx, "purchase_order", poId, "confirmed", { total: po.grand_total }, po.branch_id);
+      return "approved";
+    }
+    const r = await submitForApproval(c, ctx, { docType: "purchase_order", docId: poId, docRef: po.doc_no, branchId: po.branch_id, amount: po.grand_total, summary: { supplier: po.supplier_id },
+      supplierId: po.supplier_id, itemCategories: await categoriesOf(c, (await c.query("SELECT item_id FROM po_line WHERE po_id = $1", [poId])).rows.map((r) => r.item_id)) });
     await c.query("UPDATE purchase_order SET status = $2, approved_at = CASE WHEN $2 = 'approved' THEN now() END, version = version + 1 WHERE id = $1",
       [poId, r.status === "approved" ? "approved" : "pending_approval"]);
     await audit(c, ctx, "purchase_order", poId, "submitted", { total: po.grand_total, result: r.status }, po.branch_id);
     return r.status;
-  });
+  }
 }
 
 registerHandler("purchase_order", {
@@ -186,31 +267,39 @@ export async function raiseReorderPo(ctx: Ctx, itemId: string, qty: unknown, sup
   });
 }
 
-export async function listPos(ctx: Ctx, status = "") {
+export async function listPos(ctx: Ctx, status = "", offset = 0) {
   assertCan(ctx, "purchasing", "view");
-  return withTx(ctx, async (c) => {
+  return toChunk(await withTx(ctx, async (c) => {
     const rows = (await c.query(
       `SELECT p.*, s.name_en supplier_name, b.code branch_code,
               (SELECT coalesce(sum(qty),0) FROM po_line WHERE po_id = p.id) ordered, (SELECT coalesce(sum(received_qty),0) FROM po_line WHERE po_id = p.id) received
          FROM purchase_order p JOIN supplier s ON s.id = p.supplier_id JOIN branch b ON b.id = p.branch_id
-        WHERE ($1 = '' OR p.status = $1) ORDER BY p.created_at DESC LIMIT 200`, [status])).rows;
+        WHERE ($1 = '' OR p.status = $1) ORDER BY p.created_at DESC ${blockSql(offset)}`, [status])).rows;
     return redact(ctx, rows, PO_COST, (r) => r.branch_id as string);
-  });
+  }), offset);
 }
 
 export async function getPo(ctx: Ctx, id: string) {
   assertCan(ctx, "purchasing", "view");
   return withTx(ctx, async (c) => {
-    const po = (await c.query("SELECT p.*, s.name_en supplier_name, s.code supplier_code, b.code branch_code FROM purchase_order p JOIN supplier s ON s.id = p.supplier_id JOIN branch b ON b.id = p.branch_id WHERE p.id = $1", [id])).rows[0];
+    const po = (await c.query("SELECT p.*, s.name_en supplier_name, s.code supplier_code, s.country_code supplier_country, s.reverse_charge supplier_rc, b.code branch_code FROM purchase_order p JOIN supplier s ON s.id = p.supplier_id JOIN branch b ON b.id = p.branch_id WHERE p.id = $1", [id])).rows[0];
     if (!po) throw notFound("Purchase order");
     const lines = (await c.query(
-      `SELECT pl.*, i.part_no, i.item_type, j.doc_no job_no, j.id job_id FROM po_line pl LEFT JOIN item i ON i.id = pl.item_id
+      `SELECT pl.*, i.part_no, i.item_type, i.category, j.doc_no job_no, j.id job_id FROM po_line pl LEFT JOIN item i ON i.id = pl.item_id
          LEFT JOIN job_line jl ON jl.id = pl.job_line_id LEFT JOIN job_card j ON j.id = jl.job_card_id WHERE pl.po_id = $1 ORDER BY pl.line_no`, [id])).rows;
     const grns = (await c.query("SELECT g.*, u.full_name FROM grn g LEFT JOIN app_user u ON u.id = g.received_by WHERE g.po_id = $1 ORDER BY g.received_at", [id])).rows;
+    const grnLines = (await c.query(
+      `SELECT gl.id, gl.grn_id, i.part_no, i.description, gl.qty, gl.billed_qty, gl.returned_qty, gl.qty - gl.billed_qty - gl.returned_qty returnable
+         FROM grn_line gl JOIN grn g ON g.id = gl.grn_id JOIN item i ON i.id = gl.item_id WHERE g.po_id = $1 ORDER BY i.part_no`, [id])).rows;
+    const returns = (await c.query(
+      `SELECT r.*, g.doc_no grn_no, lv.name_en reason_name, u.full_name FROM supplier_return r JOIN grn g ON g.id = r.grn_id
+         LEFT JOIN lookup_value lv ON lv.list = 'supplier_return_reason' AND lv.code = r.reason LEFT JOIN app_user u ON u.id = r.created_by
+        WHERE g.po_id = $1 ORDER BY r.created_at`, [id])).rows;
+    const returnReasons = (await c.query("SELECT code, name_en FROM lookup_value WHERE list = 'supplier_return_reason' AND active ORDER BY sort")).rows;
     const approvals = (await c.query(
       `SELECT a.*, u.full_name, t.step_name FROM approval_action a JOIN approval_request r ON r.id = a.request_id LEFT JOIN app_user u ON u.id = a.user_id
          LEFT JOIN approval_task t ON t.id = a.task_id WHERE r.doc_type = 'purchase_order' AND r.doc_id = $1 ORDER BY a.at`, [id])).rows;
-    return { po: redact(ctx, [po], PO_COST, () => po.branch_id)[0], lines: redact(ctx, lines, LINE_COST, () => po.branch_id), grns, approvals };
+    return { po: redact(ctx, [po], PO_COST, () => po.branch_id)[0], lines: redact(ctx, lines, LINE_COST, () => po.branch_id), grns, grnLines, returns, returnReasons, approvals, needsApproval: await poNeedsApproval(c, po.branch_id) };
   });
 }
 
@@ -218,13 +307,26 @@ export async function getPo(ctx: Ctx, id: string) {
 // Goods received (PU-04) — stock at the order's unit cost; job-linked lines are committed first (PC-08)
 // =====================================================================================
 
-export async function receiveGoods(ctx: Ctx, poId: string, f: { delivery_note?: string; qty: Record<string, unknown>; damaged?: Record<string, unknown> }) {
-  return withTx(ctx, async (c) => {
+export async function receiveGoods(ctx: Ctx, poId: string, f: { delivery_note?: string; qty: Record<string, unknown>; damaged?: Record<string, unknown>; dot?: Record<string, unknown>; request_key?: string }) {
+  type Out = { id: string; docNo: string };
+  return withTx(ctx, async (c): Promise<Out> => {
+    // A double press or a resend of the same receipt form receives the goods once (a part receipt would otherwise be booked twice).
+    if (f.request_key) {
+      const replay = await claimRequest<Out>(c, ctx, f.request_key, "grn", { poId, qty: f.qty, damaged: f.damaged ?? {}, dot: f.dot ?? {}, note: f.delivery_note ?? "" });
+      if (replay) return replay;
+      return finishRequest<Out>(c, f.request_key, await receiveGoodsIn(c, ctx, poId, f));
+    }
+    return receiveGoodsIn(c, ctx, poId, f);
+  });
+}
+
+async function receiveGoodsIn(c: PoolClient, ctx: Ctx, poId: string, f: { delivery_note?: string; qty: Record<string, unknown>; damaged?: Record<string, unknown>; dot?: Record<string, unknown> }) {
+  {
     const po = (await c.query("SELECT * FROM purchase_order WHERE id = $1 FOR UPDATE", [poId])).rows[0];
     if (!po) throw notFound("Purchase order");
     if (!can(ctx, "stock", "create", po.branch_id) && !can(ctx, "purchasing", "edit", po.branch_id)) throw forbidden();
     if (!["approved", "partly_received"].includes(po.status)) throw invalid("Goods can be received only on an approved order.");
-    const lines = (await c.query("SELECT pl.*, i.item_type FROM po_line pl JOIN item i ON i.id = pl.item_id WHERE pl.po_id = $1 AND pl.item_id IS NOT NULL ORDER BY line_no FOR UPDATE OF pl", [poId])).rows;
+    const lines = (await c.query("SELECT pl.*, i.item_type, i.category FROM po_line pl JOIN item i ON i.id = pl.item_id WHERE pl.po_id = $1 AND pl.item_id IS NOT NULL ORDER BY line_no FOR UPDATE OF pl", [poId])).rows;
     const docNo = await nextDocNo(c, po.branch_id, "grn");
     const g = (await c.query("INSERT INTO grn (branch_id, doc_no, po_id, supplier_id, delivery_note, received_by) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
       [po.branch_id, docNo, poId, po.supplier_id, optStr(f.delivery_note), ctx.userId])).rows[0];
@@ -241,8 +343,11 @@ export async function receiveGoods(ctx: Ctx, poId: string, f: { delivery_note?: 
         any = true;
         const r = await stockIn(c, ctx, { branchId: po.branch_id, itemId: l.item_id, qty: q, unitCost, moveType: "receipt", ref: docNo, preferLineIds: l.job_line_id ? [l.job_line_id] : [] });
         total = total.plus(r.value);
-        await c.query("INSERT INTO grn_line (grn_id, branch_id, po_line_id, item_id, qty, damaged_qty, unit_cost, value) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
-          [g.id, po.branch_id, l.id, l.item_id, q.toFixed(3), dmg.toFixed(3), unitCost.toFixed(4), r.value.toFixed(2)]);
+        const dot = str(f.dot?.[l.id]) || null;
+        if (dot) await addDot(c, po.branch_id, l.item_id, dot, q);
+        else if (l.category === "tyres" && await getSetting(c, "tyres.dot_required", po.branch_id, false) === true) throw invalid(`Line ${l.line_no}: enter the tyres' DOT (week and year made).`);
+        await c.query("INSERT INTO grn_line (grn_id, branch_id, po_line_id, item_id, qty, damaged_qty, unit_cost, value, dot_code) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+          [g.id, po.branch_id, l.id, l.item_id, q.toFixed(3), dmg.toFixed(3), unitCost.toFixed(4), r.value.toFixed(2), dot]);
         await c.query("UPDATE po_line SET received_qty = received_qty + $2 WHERE id = $1", [l.id, q.toFixed(3)]);
       }
     }
@@ -252,7 +357,60 @@ export async function receiveGoods(ctx: Ctx, poId: string, f: { delivery_note?: 
     const open = (await c.query("SELECT count(*) n FROM po_line WHERE po_id = $1 AND item_id IS NOT NULL AND received_qty < qty", [poId])).rows[0].n;
     await c.query("UPDATE purchase_order SET status = $2, version = version + 1 WHERE id = $1", [poId, Number(open) ? "partly_received" : "received"]);
     await audit(c, ctx, "grn", g.id, "received", { po: po.doc_no, value: total.toFixed(2) }, po.branch_id);
-    return { id: g.id as string, docNo };
+    return { id: g.id as string, docNo: docNo as string };
+  }
+}
+
+// =====================================================================================
+// Returns to the supplier (PU-04): received parts that are not billed yet go back
+// =====================================================================================
+
+/**
+ * Sends received parts back to the supplier before they are billed. The parts leave free stock at
+ * average cost; the goods-received clearing is reversed at the received cost, and any difference
+ * between the two goes to stock write-off. The order line opens again so a replacement can be
+ * received, and the returned quantity can no longer be billed. Parts already billed go back through a
+ * debit note voucher to the supplier instead.
+ */
+export async function returnToSupplier(ctx: Ctx, grnId: string, f: { reason?: string; note?: string; qty: Record<string, unknown> }) {
+  return withTx(ctx, async (c) => {
+    const g = (await c.query("SELECT g.*, p.doc_no po_no, p.status po_status FROM grn g JOIN purchase_order p ON p.id = g.po_id WHERE g.id = $1 FOR UPDATE OF g", [grnId])).rows[0];
+    if (!g) throw notFound("Goods received note");
+    if (!can(ctx, "stock", "create", g.branch_id) && !can(ctx, "purchasing", "edit", g.branch_id)) throw forbidden();
+    const reason = str(f.reason);
+    if (!reason || !(await c.query("SELECT 1 FROM lookup_value WHERE list = 'supplier_return_reason' AND code = $1 AND active", [reason])).rowCount) throw invalid("Choose why the parts go back.");
+    if (reason === "other" && !optStr(f.note)) throw invalid("Write a note when the reason is Other.");
+    const lines = (await c.query("SELECT gl.*, i.part_no FROM grn_line gl JOIN item i ON i.id = gl.item_id WHERE gl.grn_id = $1 ORDER BY i.part_no FOR UPDATE OF gl", [grnId])).rows;
+    const docNo = await nextDocNo(c, g.branch_id, "supplier_return");
+    const r = (await c.query("INSERT INTO supplier_return (branch_id, doc_no, grn_id, supplier_id, reason, note, value, created_by) VALUES ($1,$2,$3,$4,$5,$6,0,$7) RETURNING id",
+      [g.branch_id, docNo, grnId, g.supplier_id, reason, optStr(f.note), ctx.userId])).rows[0];
+    let received = D(0), stockValue = D(0);
+    for (const l of lines) {
+      if (!str(f.qty[l.id])) continue;
+      const q = parseDec(f.qty[l.id], "Quantity to return", { min: 0, dp: 3 });
+      if (q.eq(0)) continue;
+      const open = D(l.qty).minus(l.billed_qty).minus(l.returned_qty);
+      if (q.gt(open)) throw invalid(`${l.part_no}: only ${open.toString()} can go back (the rest is billed or already returned). For billed parts, raise a debit note to the supplier.`);
+      const out = await stockOut(c, ctx, { branchId: g.branch_id, itemId: l.item_id, qty: q, moveType: "supplier_return", ref: docNo });
+      const value = r2(q.mul(l.unit_cost));
+      received = received.plus(value); stockValue = stockValue.plus(out.value);
+      await c.query("INSERT INTO supplier_return_line (return_id, branch_id, grn_line_id, item_id, qty, unit_cost, value) VALUES ($1,$2,$3,$4,$5,$6,$7)",
+        [r.id, g.branch_id, l.id, l.item_id, q.toFixed(3), D(l.unit_cost).toFixed(4), value.toFixed(2)]);
+      await c.query("UPDATE grn_line SET returned_qty = returned_qty + $2 WHERE id = $1", [l.id, q.toFixed(3)]);
+      await c.query("UPDATE po_line SET received_qty = received_qty - $2 WHERE id = $1", [l.po_line_id, q.toFixed(3)]);
+    }
+    if (received.eq(0)) throw invalid("Enter the quantity to send back on at least one line.");
+    const diff = received.minus(stockValue);
+    await postJournal(c, ctx, { branchId: g.branch_id, date: today(), sourceType: "supplier_return", sourceId: r.id, narration: `${docNo}: return to supplier against ${g.doc_no}`,
+      lines: [{ event: "goods_received_clearing", debit: received }, { event: "inventory", credit: stockValue },
+        ...(diff.gt(0) ? [{ event: "stock_writeoff", credit: diff }] : diff.lt(0) ? [{ event: "stock_writeoff", debit: diff.neg() }] : [])] });
+    await c.query("UPDATE supplier_return SET value = $2 WHERE id = $1", [r.id, received.toFixed(2)]);
+    if (["received", "partly_received"].includes(g.po_status)) {
+      const open = (await c.query("SELECT count(*) n FROM po_line WHERE po_id = $1 AND item_id IS NOT NULL AND received_qty < qty", [g.po_id])).rows[0].n;
+      await c.query("UPDATE purchase_order SET status = $2, version = version + 1 WHERE id = $1", [g.po_id, Number(open) ? "partly_received" : "received"]);
+    }
+    await audit(c, ctx, "grn", grnId, "returned_to_supplier", { doc_no: docNo, reason, value: received.toFixed(2) }, g.branch_id);
+    return { id: r.id as string, docNo };
   });
 }
 
@@ -262,7 +420,7 @@ export async function receiveGoods(ctx: Ctx, poId: string, f: { delivery_note?: 
 
 type BillLineIn = { grn_line_id?: string; description?: string; expense_type?: string; qty: unknown; unit_price: unknown; vat_code?: string };
 
-export async function createBill(ctx: Ctx, f: { supplier_id: string; supplier_invoice_no: string; invoice_date: string; lines: BillLineIn[] }) {
+export async function createBill(ctx: Ctx, f: { supplier_id: string; supplier_invoice_no: string; invoice_date: string; lines: BillLineIn[]; import_declaration_no?: string }) {
   let b = here(ctx);
   const invNo = required(f.supplier_invoice_no, "Supplier invoice no.");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(str(f.invoice_date))) throw invalid("Invoice date is required.");
@@ -271,6 +429,7 @@ export async function createBill(ctx: Ctx, f: { supplier_id: string; supplier_in
   return withTx(ctx, async (c) => {
     const sup = (await c.query("SELECT * FROM supplier WHERE id = $1", [f.supplier_id])).rows[0];
     if (!sup) throw invalid("Choose a supplier.");
+    let decl = importDeclarationNo(f.import_declaration_no, sup);
     // A bill against goods received belongs to the branch that received them, so the receipt clearing account nets off there.
     const grnIds = lines.map((l) => l.grn_line_id).filter(Boolean);
     if (grnIds.length) {
@@ -297,7 +456,7 @@ export async function createBill(ctx: Ctx, f: { supplier_id: string; supplier_in
             WHERE gl.id = $1 FOR UPDATE OF gl`, [l.grn_line_id])).rows[0];
         if (!gl || gl.supplier_id !== f.supplier_id) throw invalid("A received line does not belong to this supplier.");
         code = gl.vat_code; desc = desc || `${gl.description} (${gl.grn_no})`;
-        const open = D(gl.qty).minus(gl.billed_qty);
+        const open = D(gl.qty).minus(gl.billed_qty).minus(gl.returned_qty);
         recv = r2(q.mul(gl.unit_cost));
         const diff = net.minus(recv).abs();
         const allowed = Decimal.max(r2(recv.mul(tolPct).div(100)), tolAmt);
@@ -313,13 +472,17 @@ export async function createBill(ctx: Ctx, f: { supplier_id: string; supplier_in
     const vatT = prepared.reduce((s, x) => s.plus(x.vat), D(0));
     // Reverse charge (imports, AC-07): the supplier does not charge the VAT; we account for it ourselves, so it is not owed to the supplier.
     const rcVat = prepared.filter((x) => x.code === "RC").reduce((s, x) => s.plus(x.vat), D(0));
+    // Not typed: the number already on the purchase order of the goods billed.
+    if (!decl && isImportSupplier(sup) && grnIds.length)
+      decl = (await c.query(`SELECT p.import_declaration_no FROM grn_line gl JOIN grn g ON g.id = gl.grn_id JOIN purchase_order p ON p.id = g.po_id
+                               WHERE gl.id = ANY($1::uuid[]) AND p.import_declaration_no IS NOT NULL ORDER BY p.created_at LIMIT 1`, [grnIds])).rows[0]?.import_declaration_no ?? null;
     const docNo = await nextDocNo(c, b, "supplier_bill");
     const due = new Date(f.invoice_date + "T00:00:00Z"); due.setUTCDate(due.getUTCDate() + Number(sup.payment_terms_days));
     const match = mismatch ? "mismatch" : anyGrn ? "matched" : "no_po";
     const bill = (await c.query(
-      `INSERT INTO supplier_bill (branch_id, doc_no, supplier_id, supplier_invoice_no, invoice_date, due_date, match_status, net_total, vat_total, grand_total, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
-      [b, docNo, f.supplier_id, invNo, f.invoice_date, due.toISOString().slice(0, 10), match, netT.toFixed(2), vatT.toFixed(2), netT.plus(vatT).minus(rcVat).toFixed(2), ctx.userId])).rows[0];
+      `INSERT INTO supplier_bill (branch_id, doc_no, supplier_id, supplier_invoice_no, invoice_date, due_date, match_status, net_total, vat_total, grand_total, created_by, import_declaration_no)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+      [b, docNo, f.supplier_id, invNo, f.invoice_date, due.toISOString().slice(0, 10), match, netT.toFixed(2), vatT.toFixed(2), netT.plus(vatT).minus(rcVat).toFixed(2), ctx.userId, decl])).rows[0];
     for (const x of prepared) {
       await c.query(
         `INSERT INTO supplier_bill_line (bill_id, branch_id, grn_line_id, description, expense_type, qty, unit_price, vat_code, net_amount, vat_amount, received_value, match_note)
@@ -330,7 +493,8 @@ export async function createBill(ctx: Ctx, f: { supplier_id: string; supplier_in
     await audit(c, ctx, "supplier_bill", bill.id, "entered", { invoice: invNo, match }, b);
     // A matched bill (or one with no PO, e.g. a service invoice) posts at once; a mismatch goes for approval.
     if (mismatch) {
-      const r = await submitForApproval(c, ctx, { docType: "supplier_bill", docId: bill.id, docRef: docNo, branchId: b, amount: netT.plus(vatT).toFixed(2), summary: { supplier: sup.name_en } });
+      const r = await submitForApproval(c, ctx, { docType: "supplier_bill", docId: bill.id, docRef: docNo, branchId: b, amount: netT.plus(vatT).toFixed(2), summary: { supplier: sup.name_en }, supplierId: f.supplier_id,
+        itemCategories: await categoriesOf(c, (await c.query("SELECT gl.item_id FROM supplier_bill_line bl JOIN grn_line gl ON gl.id = bl.grn_line_id WHERE bl.bill_id = $1", [bill.id])).rows.map((r) => r.item_id)) });
       if (r.status === "approved") await postBill(c, ctx, bill.id);
     } else await postBill(c, ctx, bill.id);
     return { id: bill.id as string, docNo, match };
@@ -370,32 +534,43 @@ registerHandler("supplier_bill", {
   },
 });
 
+/** Whether a supplier's purchases are imports, and the Import Declaration Number on the order being billed. */
+export async function supplierImportInfo(ctx: Ctx, supplierId: string, poNo?: string) {
+  assertCan(ctx, "purchasing", "view");
+  return withTx(ctx, async (c) => {
+    const s = (await c.query("SELECT country_code, reverse_charge FROM supplier WHERE id = $1", [supplierId])).rows[0];
+    if (!s) return { isImport: false, declarationNo: null as string | null };
+    const po = poNo ? (await c.query("SELECT import_declaration_no FROM purchase_order WHERE doc_no = $1 AND supplier_id = $2", [poNo, supplierId])).rows[0] : null;
+    return { isImport: isImportSupplier(s), declarationNo: (po?.import_declaration_no as string | null) ?? null };
+  });
+}
+
 /** Received lines of a supplier that are not fully billed, for the bill form. */
 export async function unbilledLines(ctx: Ctx, supplierId: string) {
   assertCan(ctx, "purchasing", "view");
   return withTx(ctx, async (c) => {
     const rows = (await c.query(
-      `SELECT gl.id, g.doc_no grn_no, p.doc_no po_no, i.part_no, pl.description, gl.qty - gl.billed_qty open_qty, gl.unit_cost, gl.branch_id
+      `SELECT gl.id, g.doc_no grn_no, p.doc_no po_no, i.part_no, pl.description, gl.qty - gl.billed_qty - gl.returned_qty open_qty, gl.unit_cost, gl.branch_id
          FROM grn_line gl JOIN grn g ON g.id = gl.grn_id JOIN purchase_order p ON p.id = g.po_id JOIN po_line pl ON pl.id = gl.po_line_id JOIN item i ON i.id = gl.item_id
-        WHERE g.supplier_id = $1 AND gl.billed_qty < gl.qty ORDER BY g.received_at, i.part_no`, [supplierId])).rows;
+        WHERE g.supplier_id = $1 AND gl.billed_qty + gl.returned_qty < gl.qty ORDER BY g.received_at, i.part_no`, [supplierId])).rows;
     return redact(ctx, rows, LINE_COST, (r) => r.branch_id as string);
   });
 }
 
-export async function listBills(ctx: Ctx) {
+export async function listBills(ctx: Ctx, offset = 0) {
   assertCan(ctx, "purchasing", "view");
-  return withTx(ctx, async (c) => {
+  return toChunk(await withTx(ctx, async (c) => {
     const rows = (await c.query(
       `SELECT sb.*, s.name_en supplier_name, b.code branch_code FROM supplier_bill sb JOIN supplier s ON s.id = sb.supplier_id JOIN branch b ON b.id = sb.branch_id
-        ORDER BY sb.created_at DESC LIMIT 200`)).rows;
+        ORDER BY sb.created_at DESC ${blockSql(offset)}`)).rows;
     return redact(ctx, rows, PO_COST, (r) => r.branch_id as string);
-  });
+  }), offset);
 }
 
 export async function getBill(ctx: Ctx, id: string) {
   assertCan(ctx, "purchasing", "view");
   return withTx(ctx, async (c) => {
-    const bill = (await c.query("SELECT sb.*, s.name_en supplier_name FROM supplier_bill sb JOIN supplier s ON s.id = sb.supplier_id WHERE sb.id = $1", [id])).rows[0];
+    const bill = (await c.query("SELECT sb.*, s.name_en supplier_name, s.country_code supplier_country, s.reverse_charge supplier_rc FROM supplier_bill sb JOIN supplier s ON s.id = sb.supplier_id WHERE sb.id = $1", [id])).rows[0];
     if (!bill) throw notFound("Supplier bill");
     const lines = (await c.query("SELECT * FROM supplier_bill_line WHERE bill_id = $1 ORDER BY id", [id])).rows;
     return { bill: redact(ctx, [bill], PO_COST, () => bill.branch_id)[0], lines: redact(ctx, lines, LINE_COST, () => bill.branch_id) };
@@ -488,7 +663,7 @@ export async function pettyCashSpend(ctx: Ctx, f: Record<string, unknown>, photo
   assertCan(ctx, "purchasing", "create", b);
   const net = parseDec(f.net_amount, "Amount before VAT", { min: "0.01", dp: 2 });
   const vat = str(f.vat_amount) ? parseDec(f.vat_amount, "VAT", { min: 0, dp: 2 }) : D(0);
-  const trn = normaliseTrn(f.supplier_trn);
+  const trn = normaliseTrn(f.supplier_trn, "supplier_trn");
   if (vat.gt(0) && !trn) throw invalid("VAT can be claimed only with the supplier's TRN from the tax invoice. Enter the TRN or set VAT to 0.");
   if (vat.gt(r2(net.mul("0.05")).plus("0.01"))) throw invalid("VAT is more than 5% of the amount.");
   const type = required(f.expense_type, "Expense type");
@@ -538,7 +713,7 @@ export async function directPurchase(ctx: Ctx, f: Record<string, unknown>, photo
   assertCan(ctx, "purchasing", "create", b);
   const net = parseDec(f.net_amount, "Cost before VAT", { min: "0.01", dp: 2 });
   const vat = str(f.vat_amount) ? parseDec(f.vat_amount, "VAT", { min: 0, dp: 2 }) : D(0);
-  const trn = normaliseTrn(f.supplier_trn);
+  const trn = normaliseTrn(f.supplier_trn, "supplier_trn");
   if (vat.gt(0) && !trn) throw invalid("VAT can be claimed only with the shop's TRN from the tax invoice. Enter the TRN or set VAT to 0.");
   if (vat.gt(r2(net.mul("0.05")).plus("0.01"))) throw invalid("VAT is more than 5% of the cost.");
   const what = required(f.description, "Part bought");

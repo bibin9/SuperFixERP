@@ -1,11 +1,12 @@
 // Phase 2 workshop flow in the browser: switch prompt, pause, clock out, issue parts, QC fail then pass, clock correction, delivery with signature.
 // Needs the app on :3000 and a fresh demo database (npm run db:reset). Run: node tests/uat/phase2-workshop.mjs
 import { createRequire } from "node:module"; const require = createRequire(import.meta.url);
+import { inlinePopups } from "./inline-popups.mjs";
 const { chromium } = require("playwright");
 const B = "http://localhost:3000", PW = "Superfix@2026", EV = process.env.EVIDENCE_DIR || "uat-evidence"; (await import("node:fs")).mkdirSync(EV, { recursive: true });
 const browser = await chromium.launch();
 async function as(user, vp = { width: 1366, height: 900 }) {
-  const c = await browser.newContext({ viewport: vp }); const p = await c.newPage(); p.setDefaultTimeout(10000);
+  const c = await browser.newContext({ viewport: vp }); await c.addInitScript(inlinePopups); const p = await c.newPage(); p.setDefaultTimeout(10000);
   p.on("dialog", (d) => d.accept());
   await p.goto(`${B}/login`); await p.fill("input[name=username]", user); await p.fill("input[name=password]", PW);
   await Promise.all([p.waitForURL(`${B}/`), p.click("button:has-text('Sign in')")]); return p;
@@ -13,7 +14,9 @@ async function as(user, vp = { width: 1366, height: 900 }) {
 const settle = async (p) => { await p.waitForTimeout(1200); await p.waitForLoadState("networkidle"); };
 const flash = async (p) => (await p.locator(".flash").allInnerTexts()).join(" | ");
 const step = async (name, fn) => { try { const r = await fn(); console.log("PASS", name, r ?? ""); } catch (e) { console.log("FAIL", name, String(e.message).split("\n")[0]); } };
-const card = (p, text) => p.locator(".techjob", { hasText: text });
+// Match the work line itself, case-sensitive: since 29 Nov every tile also shows the customer's request
+// ("AC weak, battery weak"), so a plain "Battery" would match the AC gas tile as well.
+const card = (p, text) => p.locator(".techjob", { hasText: new RegExp(text) });
 
 const arjun = await as("arjun", { width: 390, height: 844 });
 await step("switch prompt", async () => {
@@ -42,7 +45,7 @@ const priya = await as("priya");
 await priya.goto(B + "/jobs"); await priya.click("a:has-text('YAS-1484')"); await settle(priya); const jobUrl = priya.url();
 const anil = await as("anil");
 await step("issue parts", async () => { await anil.goto(jobUrl); const btns = anil.locator("button:has-text('Issue')"); const n = await btns.count(); for (let i = 0; i < n; i++) { await anil.locator("button:has-text('Issue')").first().click(); await settle(anil); } return `${n} issue buttons; ${await flash(anil)}`; });
-await step("ready/delivered not manual", async () => { await priya.goto(jobUrl); const t = await priya.locator(".card", { hasText: "Move job" }).innerText(); if (/\bReady\b|Delivered/.test(t)) throw new Error(t); return t.replace(/\n/g, " "); });
+await step("ready/delivered not manual", async () => { await priya.goto(jobUrl); const t = (await priya.locator(".nextstep button[name=to]").allInnerTexts()).join(", "); if (/\bReady\b|Delivered/.test(t)) throw new Error(t); return t.replace(/\n/g, " "); });
 await step("to QC", async () => { await priya.locator("button:has-text('Quality check')").first().click(); await settle(priya); return await flash(priya); });
 const khalid = await as("khalid");
 await step("QC fail", async () => {

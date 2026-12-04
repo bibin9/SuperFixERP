@@ -559,7 +559,7 @@ export async function markPaid(ctx: Ctx, id: string, bankAccountId: string) {
 
 /** Owner only: reopens an approved or posted payroll before the WPS file goes; posted journals are reversed. */
 export async function reopenRun(ctx: Ctx, id: string, reason: string) {
-  if (!ctx.grants.some((g) => g.roleCode === "owner")) throw forbidden("Only the owner can reopen an approved payroll.");
+  if (!ctx.grants.some((g) => g.roleCode === "owner" || g.isAdmin)) throw forbidden("Only the owner or the Admin can reopen an approved payroll.");
   if (!str(reason)) throw invalid("Reason is required.", { field: "reason" });
   return withTx(ctx, async (c) => {
     const r = await lockRun(c, id);

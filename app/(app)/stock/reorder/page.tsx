@@ -1,3 +1,4 @@
+import { ScanBox } from "@/components/ScanBox";
 import { requireCtx } from "@/lib/session";
 import { reorderList } from "@/lib/services/stock-ops";
 import { suppliers } from "@/lib/services/purchasing";
@@ -20,7 +21,7 @@ export default async function Reorder({ searchParams }: { searchParams: Promise<
   const fresh = low.filter((r) => D(r.onOrder).lte(0));
   return (
     <>
-      <PageHead title="Low stock" sub="Parts at or below their reorder level at this branch. Ask another branch or raise a purchase order in one click.">
+      <PageHead title="Low stock" sub="Parts at or below their reorder level at this branch. Press Replenish to ask another branch or buy from a supplier.">
         <Link className="btn ghost sm" href={all ? "/stock/reorder" : "/stock/reorder?all=1"}>{all ? "Show low stock only" : "Reorder levels"}</Link>
       </PageHead>
       <Flash sp={sp} />
@@ -46,25 +47,34 @@ export default async function Reorder({ searchParams }: { searchParams: Promise<
                       <input name="reorder_qty" defaultValue={D(r.reorder_qty).toString()} aria-label={`Reorder quantity for ${r.part_no}`} style={{ width: 80 }} />
                       <button className="btn ghost sm shrink">Save</button></form>
                   )}
-                  {!all && <>
-                    {canTr && (r.elsewhere as { id: string; code: string; free: string }[]).length > 0 && (
-                      <form action={reorderTransferAction} className="row" style={{ margin: "0 0 6px" }}><input type="hidden" name="item_id" value={r.item_id} />
-                        <select name="from_branch_id" aria-label="Ask which branch">{(r.elsewhere as { id: string; code: string; free: string }[]).map((o) => <option key={o.id} value={o.id}>{o.code} ({D(o.free).toString()} free)</option>)}</select>
-                        <input name="qty" defaultValue={r.suggest} style={{ width: 70 }} aria-label="Quantity to ask for" /><button className="btn ghost sm shrink">Ask branch</button></form>
-                    )}
-                    {canPo && (
-                      <form action={reorderPoAction} className="row" style={{ margin: 0 }}><input type="hidden" name="item_id" value={r.item_id} />
-                        <select name="supplier_id" defaultValue={r.preferred_supplier_id ?? ""} aria-label="Supplier"><option value="" disabled>Supplier</option>{sups.map((s: { id: string; name_en: string }) => <option key={s.id} value={s.id}>{s.name_en}</option>)}</select>
-                        <input name="qty" defaultValue={r.suggest} style={{ width: 70 }} aria-label="Quantity to order" /><button className="btn sm shrink">Raise PO</button></form>
-                    )}
-                  </>}
+                  {/* UAT, 3 Dec: one Replenish button per part, then the choice: another branch or a supplier. */}
+                  {!all && (canTr || canPo) && (
+                    <details className="moreacts"><summary className="btn sm">Replenish</summary>
+                      <div className="moremenu wide">
+                        {canTr && (r.elsewhere as unknown[]).length > 0 && (
+                          <form action={reorderTransferAction} className="rp"><h4>Transfer from another branch</h4><input type="hidden" name="item_id" value={r.item_id} />
+                            <div className="row" style={{ margin: 0 }}>
+                              <select name="from_branch_id" aria-label="From which branch">{(r.elsewhere as { id: string; code: string; free: string }[]).map((o) => <option key={o.id} value={o.id}>{o.code} ({D(o.free).toString()} free)</option>)}</select>
+                              <input name="qty" defaultValue={r.suggest} style={{ width: 70 }} aria-label="Quantity to ask for" /><button className="btn ghost sm shrink">Ask branch</button></div></form>
+                        )}
+                        {canPo && (
+                          <form action={reorderPoAction} className="rp"><h4>Purchase from a supplier</h4><input type="hidden" name="item_id" value={r.item_id} />
+                            <div className="row" style={{ margin: 0 }}>
+                              <select name="supplier_id" defaultValue={r.preferred_supplier_id ?? ""} required data-add="off" aria-label="Supplier"><option value="" disabled>Supplier</option>{sups.map((s: { id: string; name_en: string }) => <option key={s.id} value={s.id}>{s.name_en}</option>)}</select>
+                              <input name="qty" defaultValue={r.suggest} style={{ width: 70 }} aria-label="Quantity to order" /><button className="btn sm shrink">Raise PO</button></div></form>
+                        )}
+                        {!(canTr && (r.elsewhere as unknown[]).length > 0) && <p className="small muted" style={{ margin: 0 }}>No other branch has this part free, so buy it.</p>}
+                      </div>
+                    </details>
+                  )}
                 </td>
               </tr>
             ))}</tbody>
           </table>
           {all && canSet && m && (
             <form action={reorderLevelAction} className="row" style={{ marginTop: 14, alignItems: "flex-end" }}>
-              <div className="field"><label>Another part</label><select name="item_id" required defaultValue=""><option value="" disabled>Choose the part</option>{m.items.filter((i) => !rows.some((r) => r.item_id === i.id)).map((i) => <option key={i.id} value={i.id}>{i.part_no} · {i.description}</option>)}</select></div>
+              <div className="field"><label>Scan</label><ScanBox /></div>
+              <div className="field"><label>Another part</label><select name="item_id" required defaultValue=""><option value="" disabled>Choose the part</option>{m.items.filter((i) => !rows.some((r) => r.item_id === i.id)).map((i) => <option key={i.id} value={i.id} data-codes={i.codes}>{i.part_no} · {i.description}</option>)}</select></div>
               <div className="field"><label>Reorder level</label><input name="reorder_level" required inputMode="decimal" /></div>
               <div className="field"><label>Reorder quantity</label><input name="reorder_qty" required inputMode="decimal" /></div>
               <button className="btn ghost shrink">Add</button>

@@ -2,7 +2,8 @@ import type { PoolClient } from "pg";
 import { Ctx, assertCan, can, canAnywhere, canSee, fieldLevel, roleAt } from "../access";
 import { withTx } from "../db";
 import { forbidden, invalid, notFound } from "../errors";
-import { str, optStr } from "../validate";
+import { str, optStr, keptRule, optRule, rule } from "../validate";
+import { isIsoDate, ruleForIdType, defaultLabel, yearsBetween } from "../rules";
 import { audit, diff } from "./audit";
 import { getSetting } from "./settings";
 import { nextDocNo } from "./numbering";
@@ -14,7 +15,7 @@ import { addDays, daysBetween } from "./payroll-calc";
 /** M13 HR (FSD 4.13): employee file, custom fields, records, checklists, transfers, organisation, letters, recruitment, dashboard. */
 
 export const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dubai" });
-const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
+const isDate = isIsoDate;
 const optDate = (v: unknown, label: string, field?: string) => { const s = str(v); if (!s) return null; if (!isDate(s)) throw invalid(`${label} is not a valid date.`, { field }); return s; };
 const reqDate = (v: unknown, label: string, field?: string) => { const s = optDate(v, label, field); if (!s) throw invalid(`${label} is required.`, { field }); return s; };
 export const empName = (e: { first_name?: string; last_name?: string } | Record<string, any>) => `${e.first_name} ${e.last_name}`.trim();
@@ -30,12 +31,33 @@ export async function myEmployee(c: PoolClient, ctx: Ctx) {
       WHERE e.user_id = $1`, [ctx.userId])).rows[0] ?? null;
 }
 
+/**
+ * Every HR employee gets a login automatically (migration 048): the role comes from the designation's login
+ * role (Technician, Branch user at the HR branch, or Procurement for all branches; none for the rest), and the
+ * name, mobile, e-mail and branch from the HR file. The Admin only sets a password or PIN. Runs after every
+ * save and transfer.
+ */
+async function ensureEmployeeLogin(c: PoolClient, ctx: Ctx | null, employeeId: string, branchId: string) {
+  const had = (await c.query("SELECT user_id FROM employee WHERE id = $1", [employeeId])).rows[0]?.user_id ?? null;
+  const u = (await c.query("SELECT ensure_employee_login($1, $2) id", [employeeId, ctx?.userId ?? null])).rows[0].id as string | null;
+  if (u && !had) {
+    const role = (await c.query("SELECT d.login_role FROM employee e JOIN designation d ON d.id = e.designation_id WHERE e.id = $1", [employeeId])).rows[0]?.login_role ?? null;
+    await audit(c, ctx, "app_user", u, "create", { from_employee: employeeId, role }, branchId);
+  }
+}
+
 /** Applies transfers whose effective date has arrived (HR-05). Runs whenever HR or payroll screens load. */
 export async function applyDueTransfers(c: PoolClient, ctx: Ctx | null) {
   const due = (await c.query("SELECT * FROM staff_transfer WHERE NOT applied AND effective_date <= $1 ORDER BY effective_date", [today()])).rows;
   for (const t of due) {
     await c.query("UPDATE employee SET branch_id = $2, updated_at = now(), version = version + 1 WHERE id = $1", [t.employee_id, t.to_branch_id]);
     await c.query("UPDATE staff_transfer SET applied = true WHERE id = $1", [t.id]);
+    // The login moves with the transfer: the branch role at the old branch goes, the new branch's is added.
+    if ((await c.query("SELECT 1 FROM employee e JOIN designation d ON d.id = e.designation_id WHERE e.id = $1 AND coalesce(d.login_role, 'none') <> 'none'", [t.employee_id])).rowCount) {
+      await c.query(`DELETE FROM user_branch_role ubr USING employee e, role r WHERE e.id = $1 AND ubr.user_id = e.user_id AND ubr.branch_id = $2
+                      AND r.id = ubr.role_id AND r.code IN ('technician','branch_user')`, [t.employee_id, t.from_branch_id]);
+      await ensureEmployeeLogin(c, ctx, t.employee_id, t.to_branch_id);
+    }
     await audit(c, ctx, "employee", t.employee_id, "transferred", { from_branch_id: t.from_branch_id, to_branch_id: t.to_branch_id, effective_date: t.effective_date }, t.to_branch_id);
   }
 }
@@ -115,9 +137,11 @@ const EMP_FIELDS = ["first_name", "last_name", "name_ar", "nationality", "date_o
   "department_id", "designation_id", "grade", "line_manager_id", "joining_date", "contract_type", "contract_end", "probation_end", "mohre_person_code",
   "labour_card_no", "wps_agent_id", "pay_method", "iban", "wps_card_no", "shift_id", "weekly_off", "user_id"] as const;
 
-/** `fromHire`: a hired applicant starts as a partial file that HR completes; the full-file checks apply on the next save. */
-function cleanEmployee(f: Record<string, unknown>, fromHire = false) {
+/** `fromHire`: a hired applicant or an imported employee starts as a partial file that HR completes; the full-file checks apply on the next save. */
+function cleanEmployee(f: Record<string, unknown>, fromHire = false, before: Record<string, unknown> = {}) {
   const o: Record<string, unknown> = {};
+  // A value saved before these checks existed (UAT loads) is kept while nobody changes it; scripts/check-data.ts lists them.
+  const kept = (r: Parameters<typeof keptRule>[0], k: string, label?: string) => keptRule(r, f[k], before[k], k, label);
   o.first_name = str(f.first_name); o.last_name = str(f.last_name);
   if (!o.first_name) throw invalid("First name is required.", { field: "first_name" });
   if (!o.last_name) throw invalid("Last name is required.", { field: "last_name" });
@@ -126,30 +150,34 @@ function cleanEmployee(f: Record<string, unknown>, fromHire = false) {
   o.date_of_birth = fromHire ? optDate(f.date_of_birth, "Date of birth", "date_of_birth") : reqDate(f.date_of_birth, "Date of birth", "date_of_birth");
   o.gender = optStr(f.gender); if (!fromHire && !o.gender) throw invalid("Gender is required.", { field: "gender" });
   o.marital_status = optStr(f.marital_status);
-  o.mobile = optStr(f.mobile); if (!fromHire && !o.mobile) throw invalid("Mobile is required.", { field: "mobile" });
-  o.email = optStr(f.email); o.emergency_contact = optStr(f.emergency_contact);
-  if (o.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(o.email))) throw invalid("Email is not valid.", { field: "email" });
+  if (o.date_of_birth) {
+    const dob = String(o.date_of_birth), now = today();
+    if (dob > now) throw invalid("Date of birth cannot be in the future.", { field: "date_of_birth" });
+    if (yearsBetween(dob, now) > 80) throw invalid("Date of birth is more than 80 years ago. Please check the year.", { field: "date_of_birth" });
+  }
+  o.mobile = kept("mobile", "mobile"); if (!fromHire && !o.mobile) throw invalid("Mobile is required.", { field: "mobile" });
+  o.email = kept("email", "email"); o.emergency_contact = optStr(f.emergency_contact);
   o.department_id = optStr(f.department_id); o.designation_id = optStr(f.designation_id);
   if (!fromHire && !o.department_id) throw invalid("Department is required.", { field: "department_id" });
   if (!fromHire && !o.designation_id) throw invalid("Designation is required.", { field: "designation_id" }); o.grade = optStr(f.grade);
   o.line_manager_id = optStr(f.line_manager_id);
   o.joining_date = reqDate(f.joining_date, "Joining date", "joining_date");
+  if (o.date_of_birth && yearsBetween(String(o.date_of_birth), String(o.joining_date)) < 15)
+    throw invalid("The employee must be at least 15 years old on the joining date (UAE Labour Law). Check the date of birth and the joining date.", { field: "date_of_birth" });
   o.contract_type = str(f.contract_type) || "limited";
   o.contract_end = optDate(f.contract_end, "Contract end", "contract_end");
   o.probation_end = optDate(f.probation_end, "Probation end", "probation_end");
   if (o.contract_end && String(o.contract_end) < String(o.joining_date)) throw invalid("Contract end cannot be before the joining date.", { field: "contract_end" });
   if (o.probation_end && String(o.probation_end) < String(o.joining_date)) throw invalid("Probation end cannot be before the joining date.", { field: "probation_end" });
   if (o.probation_end && daysBetween(String(o.joining_date), String(o.probation_end)) > 183) throw invalid("Probation can be at most six months (UAE Labour Law).", { field: "probation_end" });
-  o.mohre_person_code = optStr(f.mohre_person_code);
-  if (o.mohre_person_code && !/^\d{14}$/.test(String(o.mohre_person_code))) throw invalid("MOHRE person code must be 14 digits.", { field: "mohre_person_code" });
-  o.labour_card_no = optStr(f.labour_card_no);
+  o.mohre_person_code = kept("mohre_person_code", "mohre_person_code");
+  o.labour_card_no = kept("labour_card", "labour_card_no");
   o.wps_agent_id = optStr(f.wps_agent_id);
   if (o.wps_agent_id && !o.mohre_person_code) throw invalid("MOHRE person code is required for WPS.", { field: "mohre_person_code" });
   if (o.wps_agent_id && !o.labour_card_no) throw invalid("Labour card no. is required for WPS.", { field: "labour_card_no" });
   o.pay_method = str(f.pay_method) || "iban";
-  o.iban = optStr(String(f.iban ?? "").replace(/\s/g, "").toUpperCase());
-  if (o.iban && !/^AE\d{21}$/.test(String(o.iban))) throw invalid("IBAN must be AE followed by 21 digits.", { field: "iban" });
-  o.wps_card_no = optStr(f.wps_card_no);
+  o.iban = kept("iban", "iban");
+  o.wps_card_no = kept("wps_card", "wps_card_no");
   if (o.pay_method === "iban" && !o.iban && o.wps_agent_id) throw invalid("Enter the IBAN, or choose payment by WPS card.", { field: "iban" });
   if (o.pay_method === "wps_card" && !o.wps_card_no) throw invalid("Enter the WPS card number.", { field: "wps_card_no" });
   o.shift_id = optStr(f.shift_id);
@@ -190,6 +218,7 @@ export async function createEmployee(ctx: Ctx, f: Record<string, unknown>, files
     // Joining checklist from the template (HR-15).
     await c.query(`INSERT INTO employee_checklist (branch_id, employee_id, kind, item, sort) SELECT $1, $2, 'joining', item, sort FROM checklist_template WHERE kind = 'joining' AND active`, [branchId, id]);
     await audit(c, ctx, "employee", id, "created", { emp_no: empNo, ...o }, branchId);
+    await ensureEmployeeLogin(c, ctx, id, branchId);
     return { id, empNo };
   });
 }
@@ -201,7 +230,7 @@ export async function updateEmployee(ctx: Ctx, id: string, f: Record<string, unk
     if (!isHr(ctx, before.branch_id)) throw forbidden("Only HR can change the employee file.");
     if (Number(f.version) && Number(f.version) !== before.version) throw invalid("Someone else changed this employee. Reload to see their change.");
     // Bank details are not on the form for roles that cannot see them: keep what is stored.
-    const o = cleanEmployee({ ...f, iban: f.iban ?? before.iban, wps_card_no: f.wps_card_no ?? before.wps_card_no });
+    const o = cleanEmployee({ ...f, iban: f.iban ?? before.iban, wps_card_no: f.wps_card_no ?? before.wps_card_no }, false, before);
     if (o.line_manager_id === id) throw invalid("An employee cannot report to themselves.", { field: "line_manager_id" });
     if (o.line_manager_id) {
       // No loops in the reporting line.
@@ -215,6 +244,8 @@ export async function updateEmployee(ctx: Ctx, id: string, f: Record<string, unk
       .catch((e) => { if (e.code === "23505") throw invalid("That user is already linked to another employee."); throw e; });
     const ch = diff(before, { ...before, ...o, custom });
     if (Object.keys(ch).length) await audit(c, ctx, "employee", id, "updated", ch, before.branch_id);
+    // HR unlinking the sign-in on purpose is kept: no new login is made then.
+    if (!(before.user_id && !o.user_id)) await ensureEmployeeLogin(c, ctx, id, before.branch_id);
   });
 }
 
@@ -284,8 +315,16 @@ export async function saveRecord(ctx: Ctx, employeeId: string, kind: string, f: 
       if (fd.role === "amount") amount = v;
       if (fd.role === "month") month = v;
     }
+    if (kind === "document" && data.number) {
+      const r = ruleForIdType(data.doc_type);
+      if (r) data.number = rule(r, data.number, "number", defaultLabel(r));
+    }
+    // Issued / completed dates are in the past; an insurance policy may start later.
+    const issuedField = ["issue_date", "completed_on", "start_date"].find((n) => data[n]);
+    const issued = issuedField ? data[issuedField] : null;
+    if (issuedField && issuedField !== "start_date" && issued! > today()) throw invalid(`${k.fields.find((x) => x.name === issuedField)!.label} cannot be in the future.`, { field: issuedField });
+    if (expiry && issued && expiry <= issued) throw invalid("The expiry date must be after the issue date.", { field: "expiry_date" });
     if (kind === "disciplinary" && amount && Number(amount) > 0 && !month) throw invalid("Choose the month to deduct in.", { field: "deduct_month" });
-    if (kind === "insurance" && expiry && data.start_date && expiry < data.start_date) throw invalid("Expiry is before the start date.", { field: "expiry_date" });
     if (kind === "air_ticket") await c.query("UPDATE employee_record SET status = 'closed', updated_at = now() WHERE employee_id = $1 AND kind = 'air_ticket' AND status = 'active'", [employeeId]);
     const att = file && file.bytes.length ? await saveAttachment(c, ctx, e.branch_id, `employee_${kind}`, employeeId, file) : null;
     const r = await c.query(
@@ -541,7 +580,7 @@ export async function addApplicant(ctx: Ctx, f: Record<string, string>) {
     if (o.status !== "open") throw invalid("This opening is closed.");
     if (!str(f.full_name)) throw invalid("Applicant name is required.", { field: "full_name" });
     await c.query("INSERT INTO applicant (branch_id, opening_id, full_name, mobile, email, nationality, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7)",
-      [o.branch_id, o.id, str(f.full_name), optStr(f.mobile), optStr(f.email), optStr(f.nationality), ctx.userId]);
+      [o.branch_id, o.id, str(f.full_name), optRule("mobile", f.mobile, "mobile"), optRule("email", f.email, "email"), optStr(f.nationality), ctx.userId]);
   });
 }
 export async function moveApplicant(ctx: Ctx, id: string, f: Record<string, string>) {

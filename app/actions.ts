@@ -2,18 +2,22 @@
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { AppError } from "@/lib/errors";
+import { AppError, invalid } from "@/lib/errors";
+import { safePath } from "@/lib/safe-path";
+import { siteOrigin } from "@/lib/origin";
+import { allow } from "@/lib/rate-limit";
 import { COOKIE, requireCtx, requestMeta } from "@/lib/session";
 import { login, logout, switchBranch, disableUser } from "@/lib/services/auth";
-import { createCustomer, updateCustomer, createVehicle } from "@/lib/services/customers";
-import { addJobLine, addEnquiryLine, removeLine, changeStatus, assignTechnician, setNewTime, saveCheckin, addCheckinPhoto } from "@/lib/services/jobs";
+import { createCustomer, updateCustomer, createVehicle, addDriver, setDriverActive } from "@/lib/services/customers";
+import { addJobLine, addEnquiryLine, removeLine, removeBundleGroup, changeStatus, assignTechnician, setNewTime, saveCheckin, addCheckinPhoto, withdrawLine } from "@/lib/services/jobs";
 import { createEnquiry, updateEnquiry, markEnquiryLost, createJobCard } from "@/lib/services/enquiries";
 import { saveQuotation, sendQuotation, recordDecisionsByStaff, submitPublicDecisions, type StaffChannel } from "@/lib/services/quotations";
 import { act } from "@/lib/services/workflow";
-import { receiveStock, issueToJobLine } from "@/lib/services/stock";
+import { receiveStock, issueToJobLine, returnFromJobLine } from "@/lib/services/stock";
 import { prepareMessage, confirmMessageSent } from "@/lib/services/messaging";
-import { addBundle, saveBundle, addServices } from "@/lib/services/bundles";
+import { addBundle, saveBundle, addServices, setBundleActive } from "@/lib/services/bundles";
 import * as admin from "@/lib/services/admin";
+import { saveStyle } from "@/lib/services/style";
 import * as tablets from "@/lib/services/tablets";
 import { saveMaster, setMasterActive } from "@/lib/services/master-forms";
 
@@ -26,13 +30,15 @@ async function run(back: string, fn: () => Promise<string | void>, okMsg?: strin
   try {
     const r = await fn();
     target = typeof r === "string" ? r : okMsg ? withQ(back, "ok", okMsg) : back;
+    // Saved: the page goes back to the top (UAT, 2 Dec), unless it was asked to show a part of the page (#…).
+    if (!target.includes("#")) target = withQ(target, "done", Date.now().toString(36));
   } catch (e) {
     if (e instanceof AppError) target = withQ(back, "err", e.message);
     else if (e instanceof Error && /must be|allows at most|cannot exceed/.test(e.message)) target = withQ(back, "err", e.message);
     else throw e;
   }
   revalidatePath("/", "layout");
-  redirect(target);
+  redirect(safePath(target));
 }
 
 // ---------- session ----------
@@ -84,10 +90,28 @@ export async function addVehicleAction(fd: FormData) {
   });
 }
 
+export async function driverAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const back = String(fd.get("$back"));
+  await run(back, async () => {
+    if (fd.get("driver_id")) { await setDriverActive(ctx, String(fd.get("driver_id")), fd.get("active") === "1"); return withQ(back, "ok", fd.get("active") === "1" ? "Driver put back on the list" : "Driver taken off the list"); }
+    await addDriver(ctx, String(fd.get("customer_id")), obj(fd));
+    return withQ(back, "ok", "Driver added");
+  });
+}
+
 export async function createEnquiryAction(fd: FormData) {
   const ctx = await requireCtx();
   await run(String(fd.get("$back") || "/enquiries/new"), async () => {
+    if (fd.get("$quote") === "1" && !fd.get("vehicle_id")) throw invalid("Choose the car to quote for.");
     const r = await createEnquiry(ctx, obj(fd));
+    // New quotation (UAT, 2 Dec): the enquiry is made in the background and the quotation opens, already filled
+    // with the standard work for the complaints.
+    if (fd.get("$quote") === "1") {
+      const { createQuotation } = await import("@/lib/services/quote-flow");
+      const q = await createQuotation(ctx, r.id);
+      return `/quotations/${q.id}?ok=${encodeURIComponent(`Quotation ${q.docNo} created from the complaints. Check the work and prices, then save it`)}`;
+    }
     return `/enquiries/${r.id}?ok=${encodeURIComponent(`Enquiry ${r.docNo} saved`)}`;
   });
 }
@@ -98,9 +122,15 @@ export async function updateEnquiryAction(fd: FormData) {
   await run(`/enquiries/${id}`, () => updateEnquiry(ctx, id, obj(fd)), "Enquiry saved");
 }
 
+/** The reason from the pick list, with the optional note after it. */
+function withNote(fd: FormData) {
+  const r = String(fd.get("reason") || "").trim(), n = String(fd.get("note") || "").trim();
+  return r && n ? `${r}: ${n}` : r || n;
+}
+
 export async function lostEnquiryAction(fd: FormData) {
   const ctx = await requireCtx();
-  await run(String(fd.get("$back") || "/enquiries"), () => markEnquiryLost(ctx, String(fd.get("id")), String(fd.get("reason") || "")), "Marked lost");
+  await run(String(fd.get("$back") || "/enquiries"), () => markEnquiryLost(ctx, String(fd.get("id")), withNote(fd)), String(fd.get("$done") || "Enquiry cancelled"));
 }
 
 // ---------- work lines and quotations (enquiry first, job card for extra work) ----------
@@ -136,21 +166,56 @@ export async function addSuggestedAction(fd: FormData) {
 export async function saveBundleAction(fd: FormData) {
   const ctx = await requireCtx();
   const f = obj(fd);
-  const lines = fd.getAll("l_kind").map((k, i) => ({ kind: String(k), ref: String(fd.getAll("l_ref")[i] ?? ""), qty: String(fd.getAll("l_qty")[i] ?? "") }));
+  const lines = fd.getAll("l_kind").map((k, i) => ({ kind: String(k), ref: String(fd.getAll("l_ref")[i] ?? ""), qty: String(fd.getAll("l_qty")[i] ?? ""), price: String(fd.getAll("l_price")[i] ?? "") }));
   await run("/admin/bundles" + (f.id ? `?id=${f.id}` : "?new=1"), async () => { await saveBundle(ctx, f, lines); return withQ("/admin/bundles", "ok", "Bundle saved"); });
+}
+
+export async function bundleActiveAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const on = fd.get("active") === "1";
+  await run("/admin/bundles", async () => { const n = await setBundleActive(ctx, String(fd.get("id")), on); return withQ("/admin/bundles", "ok", `${n} switched ${on ? "on" : "off"}`); });
 }
 
 export async function removeLineAction(fd: FormData) {
   const ctx = await requireCtx();
-  await run(String(fd.get("$back")), () => removeLine(ctx, String(fd.get("line_id"))), "Line removed");
+  const back = String(fd.get("$back"));
+  await run(back, async () => {
+    // Changes typed in the other lines are saved first, so removing a line does not lose them (UAT, 3 Dec).
+    if ([...fd.keys()].some((k) => k.startsWith("ln."))) {
+      const { updateLinesFromForm } = await import("@/lib/services/quote-flow");
+      const lineId = String(fd.get("line_id"));
+      await updateLinesFromForm(ctx, Object.fromEntries([...fd.entries()].filter(([k]) => k.startsWith("ln.") && !k.startsWith(`ln.${lineId}.`)).map(([k, v]) => [k, String(v)])));
+    }
+    const r = await removeLine(ctx, String(fd.get("line_id")));
+    return withQ(back, "ok", `Line removed${quoteNote(r.cancelled)}`);
+  });
+}
+
+/** Tells the advisor when a removal cancelled an open quotation, so a new revision is saved and sent. */
+const quoteNote = (cancelled: string[]) => cancelled.length
+  ? `. Quotation ${cancelled.join(", ")} was cancelled because it listed this work: save a new revision and send it to the customer again`
+  : "";
+
+export async function removeBundleAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const back = String(fd.get("$back"));
+  await run(back, async () => {
+    const r = await removeBundleGroup(ctx, String(fd.get("bundle_group")));
+    return withQ(back, "ok", `Bundle removed: ${r.count} lines${quoteNote(r.cancelled)}`);
+  });
 }
 
 export async function saveQuotationAction(fd: FormData) {
   const ctx = await requireCtx();
   const back = String(fd.get("$back"));
   await run(back, async () => {
+    // The lines are edited in the table and saved with the quotation (no Save button on each line).
+    const { updateLinesFromForm } = await import("@/lib/services/quote-flow");
+    await updateLinesFromForm(ctx, obj(fd));
     const r = await saveQuotation(ctx, String(fd.get("enquiry_id")), obj(fd));
-    return withQ(back, "ok", r.status === "pending_internal_approval" ? `Quotation ${r.docNo} saved and sent for manager approval: ${r.reasons.join("; ")}` : `Quotation ${r.docNo} saved and ready to send`);
+    // A new revision opens its own page, not the earlier one the Save was pressed on.
+    const to = back.startsWith("/quotations/") ? `/quotations/${r.id}` : back;
+    return withQ(to, "ok", r.status === "pending_internal_approval" ? `Quotation ${r.docNo} saved and sent for manager approval: ${r.reasons.join("; ")}` : `Quotation ${r.docNo} saved and ready to send`);
   });
 }
 
@@ -158,11 +223,13 @@ export async function saveQuotationAction(fd: FormData) {
 export async function sendQuotationAction(fd: FormData) {
   const ctx = await requireCtx();
   const back = String(fd.get("$back"));
-  const base = String(fd.get("$origin") || "http://localhost:3000");
+  const base = await siteOrigin();
   await run(back, async () => {
-    const { token, enquiryId, jobId } = await sendQuotation(ctx, String(fd.get("quotation_id")));
-    const msg = await prepareMessage(ctx, jobId ? { jobId } : { enquiryId }, "quotation_for_approval",
-      { link: `${base}/q/${token}`, doc_no: String(fd.get("doc_no")), amount: String(fd.get("amount") || "") });
+    const { token, enquiryId, jobId, pendingTotal, pendingItems } = await sendQuotation(ctx, String(fd.get("quotation_id")));
+    // Extra work on a running job: the message names only the extra work and its cost (UAT, 2 Dec).
+    const msg = jobId
+      ? await prepareMessage(ctx, { jobId }, "extra_work_for_approval", { link: `${base}/q/${token}`, doc_no: String(fd.get("doc_no")), amount: pendingTotal, items: pendingItems })
+      : await prepareMessage(ctx, { enquiryId }, "quotation_for_approval", { link: `${base}/q/${token}`, doc_no: String(fd.get("doc_no")), amount: String(fd.get("amount") || "") });
     return withQ(back, "msg", msg.id);
   });
 }
@@ -171,7 +238,11 @@ export async function staffDecisionAction(fd: FormData) {
   const ctx = await requireCtx();
   const f = obj(fd);
   const decisions = Object.fromEntries(Object.entries(f).filter(([k]) => k.startsWith("d_")).map(([k, v]) => [k.slice(2), v as "approved" | "declined"]));
-  await run(String(fd.get("$back")), async () => { await recordDecisionsByStaff(ctx, f.quotation_id, decisions, f.channel as StaffChannel, f.note || null); }, "Customer decision recorded");
+  await run(String(fd.get("$back")), async () => {
+    const r = await recordDecisionsByStaff(ctx, f.quotation_id, decisions, f.channel as StaffChannel, f.note || null);
+    // The approval made the job card (UAT, 2 Dec): open it.
+    if (r.jobCreated) return `/jobs/${r.jobCreated.id}?ok=${encodeURIComponent(`Customer's answer recorded. Job card ${r.jobCreated.docNo} created as a draft with the approved work${r.jobCreated.backOrdered ? ". A part is not in stock: find it from its line" : ""}. Complete it when the car arrives`)}`;
+  }, "Customer decision recorded");
 }
 
 export async function publicDecisionAction(fd: FormData) {
@@ -180,9 +251,10 @@ export async function publicDecisionAction(fd: FormData) {
     [...fd.entries()].filter(([k]) => k.startsWith("line_")).map(([k]) => [k.slice(5), "approved" as const]),
   );
   for (const k of String(fd.get("all_lines")).split(",")) if (!decisions[k]) (decisions as Record<string, string>)[k] = "declined";
-  let target = `/q/${token}?done=1`;
+  let target = `/q/${encodeURIComponent(token)}?done=1`;
+  if (!await allow("quote", (await requestMeta()).ip, 20, 60 * 60_000)) redirect(`/q/${encodeURIComponent(token)}?err=${encodeURIComponent("Too many tries. Please try again later.")}`);
   try { await submitPublicDecisions(token, decisions as Record<string, "approved" | "declined">); }
-  catch (e) { if (e instanceof AppError) target = `/q/${token}?err=${encodeURIComponent(e.message)}`; else throw e; }
+  catch (e) { if (e instanceof AppError) target = `/q/${encodeURIComponent(token)}?err=${encodeURIComponent(e.message)}`; else throw e; }
   redirect(target);
 }
 
@@ -192,6 +264,7 @@ export async function createJobAction(fd: FormData) {
   const enquiryId = String(fd.get("enquiry_id"));
   await run(`/enquiries/${enquiryId}`, async () => {
     const r = await createJobCard(ctx, enquiryId, obj(fd));
+    if (r.existing) return `/jobs/${r.id}?ok=${encodeURIComponent(`Job card ${r.docNo} was already created from this quotation`)}`;
     return `/jobs/${r.id}?ok=${encodeURIComponent(`Job card ${r.docNo} created from the approved quotation${r.backOrdered ? ". A part is back-ordered" : ""}`)}`;
   });
 }
@@ -199,7 +272,8 @@ export async function createJobAction(fd: FormData) {
 export async function statusAction(fd: FormData) {
   const ctx = await requireCtx();
   const f = obj(fd);
-  await run(`/jobs/${f.job_id}`, () => changeStatus(ctx, f.job_id, f.to, f), "Status updated");
+  if (f.to === "cancelled") f.reason = withNote(fd);
+  await run(`/jobs/${f.job_id}`, () => changeStatus(ctx, f.job_id, f.to, f), f.to === "cancelled" ? "Job card cancelled" : "Status updated");
 }
 
 // ---------- manual messages ----------
@@ -230,15 +304,30 @@ export async function newTimeAction(fd: FormData) {
 export async function checkinAction(fd: FormData) {
   const ctx = await requireCtx();
   const jobId = String(fd.get("job_id"));
-  await run(`/jobs/${jobId}`, () => saveCheckin(ctx, jobId, obj(fd)), "Check-in saved");
+  const draft = fd.get("$draft") === "1";
+  // One press on a draft job card (UAT, 2 Dec): odometer, fuel, vehicle details, damage, signature and the photos
+  // taken now are saved together, and the job card becomes active.
+  const photos: { label: string; file: { name: string; type: string; bytes: Buffer } }[] = [];
+  for (const [k, v] of fd.entries()) {
+    if (!k.startsWith("photo_") || !(v instanceof File) || !v.size) continue;
+    photos.push({ label: k.slice(6).replace(/_/g, " "), file: { name: v.name, type: v.type, bytes: Buffer.from(await v.arrayBuffer()) } });
+  }
+  await run(`/jobs/${jobId}`, async () => {
+    await saveCheckin(ctx, jobId, obj(fd));
+    for (const p of photos) await addCheckinPhoto(ctx, jobId, p.label, p.file);
+  }, draft ? `Job card saved${photos.length ? ` with ${photos.length} photo${photos.length === 1 ? "" : "s"}` : ""}. The car is checked in and work can start` : "Check-in saved");
 }
 
 export async function checkinPhotoAction(fd: FormData) {
   const ctx = await requireCtx();
   const jobId = String(fd.get("job_id"));
-  const f = fd.get("photo");
-  const file = f instanceof File && f.size ? { name: f.name, type: f.type, bytes: Buffer.from(await f.arrayBuffer()) } : undefined;
-  await run(`/jobs/${jobId}`, async () => { await addCheckinPhoto(ctx, jobId, String(fd.get("label") || ""), file); }, "Photo added");
+  // Several photos can be chosen at once; each is saved with the same label.
+  const files = await Promise.all(fd.getAll("photo").filter((f): f is File => f instanceof File && f.size > 0)
+    .map(async (f) => ({ name: f.name, type: f.type, bytes: Buffer.from(await f.arrayBuffer()) })));
+  await run(`/jobs/${jobId}`, async () => {
+    if (!files.length) await addCheckinPhoto(ctx, jobId, String(fd.get("label") || ""), undefined);
+    for (const file of files) await addCheckinPhoto(ctx, jobId, String(fd.get("label") || ""), file);
+  }, files.length > 1 ? `${files.length} photos added` : "Photo added");
 }
 
 export async function confirmMessageAction(fd: FormData) {
@@ -273,6 +362,34 @@ export async function issueAction(fd: FormData) {
   }, "Parts issued to the job");
 }
 
+/** Issue every approved part listed on the job card's next step (UAT, 3 Dec). Each line has its own retry key. */
+export async function issueAllAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const back = String(fd.get("$back") || `/jobs/${fd.get("job_id")}`);
+  const key = String(fd.get("request_key") ?? "");
+  const lines = [...fd.keys()].filter((k) => k.startsWith("qty.")).map((k) => [k.slice(4), String(fd.get(k))] as const);
+  await run(back, async () => {
+    let done = 0;
+    for (const [lineId, qty] of lines) if (!(await issueToJobLine(ctx, lineId, qty, key ? `${key}:${lineId}` : undefined)).duplicate) done++;
+    if (!done) return withQ(back, "ok", "Already issued: this was a repeat of the same request, nothing was issued twice");
+    return withQ(back, "ok", `${done} part line${done === 1 ? "" : "s"} issued to the job`);
+  });
+}
+
+export async function returnToStoreAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const back = String(fd.get("$back") || `/jobs/${fd.get("job_id")}`);
+  await run(back, async () => {
+    const r = await returnFromJobLine(ctx, String(fd.get("line_id")), String(fd.get("qty")), String(fd.get("request_key") ?? "") || undefined);
+    if (r.duplicate) return withQ(back, "ok", "Already returned: this was a repeat of the same request");
+  }, "Parts returned to the store");
+}
+
+export async function withdrawLineAction(fd: FormData) {
+  const ctx = await requireCtx();
+  await run(String(fd.get("$back")), async () => { await withdrawLine(ctx, String(fd.get("line_id")), String(fd.get("reason") ?? "")); }, "Line withdrawn and saved as deferred work");
+}
+
 // ---------- admin ----------
 export async function saveBranchAction(fd: FormData) {
   const ctx = await requireCtx();
@@ -284,12 +401,20 @@ export async function branchActiveAction(fd: FormData) {
 }
 export async function createUserAction(fd: FormData) {
   const ctx = await requireCtx();
-  await run("/admin/users", async () => { await admin.createUser(ctx, obj(fd)); }, "User created");
+  await run("/admin/users", async () => { await admin.createUser(ctx, { ...obj(fd), branch_ids: fd.getAll("branch_ids").map(String) }); }, "User created");
 }
 export async function userRoleAction(fd: FormData) {
   const ctx = await requireCtx();
   const b = String(fd.get("branch_id"));
   await run("/admin/users", () => admin.setUserBranchRole(ctx, String(fd.get("user_id")), b === "ALL" ? null : b, String(fd.get("role_id")) || null), "Access updated");
+}
+export async function userAccessAction(fd: FormData) {
+  const ctx = await requireCtx();
+  await run("/admin/users", () => admin.setUserAccess(ctx, String(fd.get("user_id")), fd.get("role_id"), fd.getAll("branch_ids").map(String)), "Access updated");
+}
+export async function userPinAction(fd: FormData) {
+  const ctx = await requireCtx();
+  await run("/admin/users", () => admin.setUserPin(ctx, String(fd.get("user_id")), String(fd.get("pin") ?? "")), "PIN set");
 }
 export async function disableUserAction(fd: FormData) {
   const ctx = await requireCtx();
@@ -371,7 +496,7 @@ export async function clearPinAction(fd: FormData) {
 
 export async function setPinAction(fd: FormData) {
   const ctx = await requireCtx();
-  await run("/my-jobs", () => tablets.setPin(ctx, String(fd.get("pin") ?? ""), String(fd.get("pin2") ?? "")), "PIN saved. Use it on the bay tablet.");
+  await run("/me/pin", () => tablets.setPin(ctx, String(fd.get("pin") ?? ""), String(fd.get("pin2") ?? "")), "PIN saved. Use it on the bay tablet.");
 }
 
 export async function pinLoginAction(fd: FormData) {
@@ -391,4 +516,12 @@ export async function tabletLockAction() {
   await logout(jar.get(COOKIE)?.value);
   jar.delete(COOKIE);
   redirect("/tablet");
+}
+
+// ---------- look and night mode ----------
+export async function saveStyleAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const logo = fd.get("logo");
+  const fields = Object.fromEntries([...fd.entries()].filter(([k, v]) => !k.startsWith("$") && typeof v === "string"));
+  await run("/admin/style", () => saveStyle(ctx, fields, logo instanceof File ? logo : null), "Style saved. Everyone sees it on their next page.");
 }

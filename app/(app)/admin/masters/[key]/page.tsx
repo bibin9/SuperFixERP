@@ -1,5 +1,7 @@
 import { requireCtx } from "@/lib/session";
 import { getMaster, masterModule } from "@/lib/services/master-forms";
+import { MasterTabs, masterTabs } from "@/components/MasterTabs";
+import { Popup } from "@/components/Popup";
 import { can } from "@/lib/access";
 import { saveMasterAction, masterActiveAction } from "@/app/actions";
 import { ConfirmButton } from "@/components/ConfirmButton";
@@ -34,9 +36,9 @@ export default async function MasterPage({ params, searchParams }: { params: Pro
               {locked ? <input value={label(f, v)} disabled />
                 : f.type === "bool" ? <input type="checkbox" name={f.name} defaultChecked={!!v} style={{ width: "auto", minHeight: 0 }} />
                 : f.type === "textarea" ? <textarea name={f.name} defaultValue={show(v)} required={f.required} />
-                : f.type === "select" ? <select name={f.name} defaultValue={v ?? ""} required={f.required}><option value="">—</option>{(options[f.name] ?? []).map(([o, l]) => <option key={o} value={o}>{l}</option>)}</select>
+                : f.type === "select" ? <select name={f.name} data-add={f.lookup ? `list:${f.lookup}` : undefined} defaultValue={v ?? ""} required={f.required}><option value="">—</option>{(options[f.name] ?? []).map(([o, l]) => <option key={o} value={o}>{l}</option>)}</select>
                 : f.type === "date" || f.type === "time" ? <input type={f.type} name={f.name} defaultValue={f.type === "time" ? show(v).slice(0, 5) : show(v)} required={f.required} />
-                : <input name={f.name} defaultValue={show(v)} required={f.required} inputMode={f.type === "number" ? "decimal" : undefined} title={f.hint} />}
+                : <input name={f.name} defaultValue={show(v)} required={f.required} inputMode={f.type === "number" ? "decimal" : undefined} title={f.hint} data-rule={f.rule} />}
             </div>
           );
         })}
@@ -46,10 +48,12 @@ export default async function MasterPage({ params, searchParams }: { params: Pro
   );
   return (
     <>
-      <PageHead title={def.title} sub={def.note}><Link className="btn ghost sm" href="/admin/masters">All master forms</Link></PageHead>
+      <PageHead title="Masters" sub={`${def.title}: ${def.note}`}>
+        {!editing && canCreate && <Popup id="add-master" wide title={`Add to ${def.title}`} label="+ Add new" className="btn sm">{form(null)}</Popup>}
+      </PageHead>
+      <MasterTabs list={masterTabs(ctx)} at={key} />
       <Flash sp={sp} />
       {editing && canEdit && <div className="card"><h2>Edit</h2>{form(editing)}</div>}
-      {!editing && canCreate && <div className="card"><h2>Add</h2>{form(null)}</div>}
       <div className="card">
         <table>
           <thead><tr>{def.fields.map((f) => <th key={f.name}>{f.label}</th>)}{def.hasActive && <th>Active</th>}<th><span className="vh">Actions</span></th></tr></thead>
@@ -69,3 +73,4 @@ export default async function MasterPage({ params, searchParams }: { params: Pro
     </>
   );
 }
+

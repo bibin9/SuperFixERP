@@ -3,6 +3,8 @@ import { withTx } from "../db";
 import { AppError, invalid, notFound } from "../errors";
 import { audit, diff } from "./audit";
 import { parseDec } from "../money";
+import { keptRule } from "../validate";
+import type { RuleName } from "../rules";
 
 /**
  * Master forms (FSD v0.10, section 3.10): every list of business values that the system uses has an
@@ -16,6 +18,8 @@ export type MField = {
   name: string; label: string;
   type: "text" | "number" | "bool" | "textarea" | "select" | "list" | "date" | "time";
   required?: boolean; pattern?: string; dp?: number; min?: number; max?: number; hint?: string;
+  /** A shared field rule (lib/rules.ts): checked and cleaned up the same way on the screen and here. */
+  rule?: RuleName;
   /** select options: from an admin list (lookup_value), from fixed system values, or from SQL returning (value, label). */
   lookup?: string; values?: [string, string][]; sql?: string;
 };
@@ -32,7 +36,7 @@ export const MASTERS: MDef[] = [
   { key: "services", title: "Services and labour rates", group: "Front office", table: "service", pk: ["id"], autoId: true, hasActive: true, order: "code",
     note: "Labour operations with standard time and labour rate. A job line copies these when it is added; later changes do not alter open work.",
     fields: [
-      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9-]{2,20}$", hint: "Capitals, digits and dashes" },
+      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9\\-]{2,20}$", hint: "Capitals, digits and dashes" },
       { name: "name_en", label: "Name (English)", type: "text", required: true }, { name: "name_ar", label: "Name (Arabic)", type: "text" },
       { name: "category", label: "Category", type: "select", lookup: "service_category", required: true },
       { name: "standard_hours", label: "Standard hours", type: "number", dp: 4, min: 0, required: true },
@@ -47,6 +51,13 @@ export const MASTERS: MDef[] = [
       { name: "service_id", label: "Suggested service", type: "select", sql: "SELECT id::text, code || ' · ' || name_en FROM service WHERE active ORDER BY code" },
       { name: "sort", label: "Order in the list", type: "number", dp: 0, min: 0 },
     ] },
+  { key: "complaint-parts", title: "Standard parts for a complaint", group: "Front office", table: "complaint_part", pk: ["id"], autoId: true, hasActive: true, order: "complaint_id, item_id",
+    note: "Picking a complaint on the quotation adds its suggested service (set on the complaint) and these parts, each marked as for that complaint. The advisor can change or remove them.",
+    fields: [
+      { name: "complaint_id", label: "Complaint", type: "select", required: true, sql: "SELECT id::text, group_name || ' · ' || name_en FROM customer_complaint WHERE active ORDER BY group_name, sort, name_en" },
+      { name: "item_id", label: "Part", type: "select", required: true, sql: "SELECT id::text, part_no || ' · ' || description FROM item WHERE active ORDER BY part_no" },
+      { name: "qty", label: "Quantity", type: "number", required: true, dp: 3, min: 0.001 },
+    ] },
   { key: "items", title: "Parts and items", group: "Stock", table: "item", pk: ["id"], autoId: true, hasActive: true, order: "part_no",
     note: "Item master shared by all branches. Cost is kept per branch by the stock ledger and is not edited here.",
     fields: [
@@ -58,6 +69,14 @@ export const MASTERS: MDef[] = [
       { name: "vat_code", label: "Tax code", type: "select", sql: TAX, required: true },
       { name: "item_type", label: "Item type", type: "select", required: true, values: [["stock", "Stock item"], ["consumable", "Consumable"], ["non_stock", "Non-stock"], ["service", "Service item"]] },
       { name: "preferred_supplier_id", label: "Preferred supplier", type: "select", sql: "SELECT id::text, code || ' · ' || name_en FROM supplier WHERE active ORDER BY code", hint: "Used when a back order raises a purchase order" },
+      { name: "barcode", label: "Barcode", type: "text", pattern: "^[A-Za-z0-9.\\-]{3,40}$", hint: "What the scanner reads: letters, digits, dots and dashes. Each barcode belongs to one part only" },
+      { name: "oem_part_no", label: "OEM part no.", type: "text", hint: "The car maker's number for this part" },
+      { name: "alt_part_nos", label: "Aftermarket and other part nos.", type: "text", hint: "Separate with commas, for example Bosch 0986AF0123, Mann C 1780" },
+      { name: "tyre_size", label: "Tyre size", type: "text", pattern: "^[0-9]{3}/[0-9]{2}Z?R[0-9]{2}(\\.5)?C?$", hint: "Tyres only, for example 265/65R17" },
+      { name: "load_index", label: "Load index", type: "text", pattern: "^[0-9]{2,3}(/[0-9]{2,3})?$", hint: "Tyres only, for example 112" },
+      { name: "speed_index", label: "Speed rating", type: "text", pattern: "^[A-Z]{1,2}$", hint: "Tyres only, for example S, H, V" },
+      { name: "warranty_months", label: "Warranty (months)", type: "number", dp: 0, min: 0, max: 120, hint: "Batteries and tyres: the serial number is recorded when fitted" },
+      { name: "fits_vehicles", label: "Fits vehicles", type: "textarea", hint: "Makes, models and years, for example Toyota Corolla 2014-2019, Toyota Yaris 2016-2020" },
     ] },
   { key: "price-lists", title: "Price lists by price level", group: "Stock", table: "price_list_line", pk: ["id"], autoId: true, hasActive: true, order: "price_level, item_id",
     note: "Selling price of an item for a price level (retail, trade, fleet and any level added under Pick lists). Without a line here the item's list price is used.",
@@ -72,15 +91,15 @@ export const MASTERS: MDef[] = [
   { key: "suppliers", title: "Suppliers", group: "Stock", table: "supplier", pk: ["id"], autoId: true, hasActive: true, order: "code",
     note: "Suppliers for purchase orders and bills. A supplier with a TRN can be charged VAT; a supplier without one cannot.",
     fields: [
-      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9-]{2,20}$", hint: "Capitals, digits and dashes" },
+      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9\\-]{2,20}$", hint: "Capitals, digits and dashes" },
       { name: "name_en", label: "Name (English)", type: "text", required: true }, { name: "name_ar", label: "Name (Arabic)", type: "text" },
-      { name: "trn", label: "TRN", type: "text", pattern: "^[0-9]{15}$", hint: "15 digits" },
+      { name: "trn", label: "TRN", type: "text", rule: "trn", hint: "15 digits starting 100" },
       { name: "trade_licence", label: "Trade licence", type: "text" },
       { name: "country_code", label: "Country", type: "select", required: true, sql: "SELECT code, name FROM country WHERE active ORDER BY name" },
-      { name: "phone", label: "Phone", type: "text" }, { name: "email", label: "Email", type: "text" },
-      { name: "payment_terms_days", label: "Payment terms (days)", type: "number", dp: 0, min: 0, required: true },
+      { name: "phone", label: "Phone", type: "text", rule: "phone" }, { name: "email", label: "Email", type: "text", rule: "email" },
+      { name: "payment_terms_days", label: "Payment terms", type: "select", required: true, sql: "SELECT days::text, name FROM payment_term WHERE active ORDER BY days" },
       { name: "credit_limit", label: "Credit limit (AED)", type: "number", dp: 2, min: 0, required: true },
-      { name: "iban", label: "IBAN", type: "text" }, { name: "brands", label: "Brands supplied", type: "text" },
+      { name: "iban", label: "IBAN", type: "text", rule: "iban", hint: "AE followed by 21 digits" }, { name: "brands", label: "Brands supplied", type: "text" },
     ] },
   { key: "tax-codes", title: "Tax codes and VAT rates", group: "Accounts", table: "tax_code", pk: ["code"], hasActive: true, order: "code",
     note: "VAT rate as a fraction (0.05 = 5%). A quotation or invoice keeps the rate it was made with.",
@@ -126,10 +145,38 @@ export const MASTERS: MDef[] = [
     note: "Text for the WhatsApp messages staff send themselves. Placeholders: {title} {name} {plate} {job_no} {doc_no} {amount} {link} {branch}.",
     fields: [
       { name: "event", label: "Event", type: "select", required: true,
-        values: [["enquiry_reply", "Reply to enquiry"], ["quotation_for_approval", "Quotation for approval"], ["approved", "Work approved"], ["car_ready", "Car ready"], ["invoice", "Invoice"], ["service_due", "Service due"], ["feedback", "Feedback request"]] },
+        values: [["enquiry_reply", "Reply to enquiry"], ["quotation_for_approval", "Quotation for approval"], ["extra_work_for_approval", "Extra work for approval"], ["approved", "Work approved"], ["car_ready", "Car ready"], ["invoice", "Invoice"], ["service_due", "Service due"], ["feedback", "Feedback request"]] },
       { name: "language", label: "Language", type: "select", required: true, values: [["en", "English"], ["ar", "Arabic"]] },
       { name: "body", label: "Text", type: "textarea", required: true },
     ] },
+  { key: "vehicle-makes", title: "Vehicle makes", group: "Front office", table: "vehicle_make", pk: ["id"], autoId: true, hasActive: true, order: "sort, name",
+    note: "The makes offered when a car is added. The car keeps the name picked, so renaming a make does not change old cars.",
+    fields: [{ name: "name", label: "Make", type: "text", required: true }, { name: "sort", label: "Order in the list", type: "number", dp: 0, min: 0 }] },
+  { key: "vehicle-models", title: "Vehicle models", group: "Front office", table: "vehicle_model", pk: ["id"], autoId: true, hasActive: true, order: "make_id, name",
+    note: "The models of each make. Picking a make on a car shows only its models.",
+    fields: [
+      { name: "make_id", label: "Make", type: "select", required: true, sql: "SELECT id::text, name FROM vehicle_make WHERE active ORDER BY sort, name" },
+      { name: "name", label: "Model", type: "text", required: true },
+    ] },
+  { key: "vehicle-colours", title: "Vehicle colours", group: "Front office", table: "vehicle_colour", pk: ["id"], autoId: true, hasActive: true, order: "sort, name",
+    note: "Colours offered on the car and at check-in.",
+    fields: [{ name: "name", label: "Colour", type: "text", required: true }, { name: "name_ar", label: "Colour (Arabic)", type: "text" }, { name: "sort", label: "Order in the list", type: "number", dp: 0, min: 0 }] },
+  { key: "insurance-companies", title: "Insurance companies", group: "Front office", table: "insurance_company", pk: ["id"], autoId: true, hasActive: true, order: "name",
+    note: "The car's insurer, picked on the car.",
+    fields: [{ name: "name", label: "Company", type: "text", required: true }, { name: "phone", label: "Phone", type: "text" }, { name: "email", label: "Email", type: "text" }] },
+  { key: "skills", title: "Technician skills", group: "Workshop", table: "skill", pk: ["id"], autoId: true, hasActive: true, order: "name",
+    note: "Skills such as A/C, electrical, body and paint. Give each technician their skills under Skills per technician.",
+    fields: [{ name: "name", label: "Skill", type: "text", required: true }] },
+  { key: "technician-skills", title: "Skills per technician", group: "Workshop", table: "technician_skill", pk: ["id"], autoId: true, hasActive: true, order: "user_id, skill_id",
+    note: "What each technician can do. Shown beside their name when a technician is chosen for a job line.",
+    fields: [
+      { name: "user_id", label: "Technician", type: "select", required: true,
+        sql: "SELECT DISTINCT u.id::text, u.full_name FROM app_user u JOIN user_branch_role ubr ON ubr.user_id = u.id JOIN role r ON r.id = ubr.role_id WHERE r.code IN ('technician','foreman') AND u.status = 'active' ORDER BY 2" },
+      { name: "skill_id", label: "Skill", type: "select", required: true, sql: "SELECT id::text, name FROM skill WHERE active ORDER BY name" },
+    ] },
+  { key: "payment-terms", title: "Payment terms", group: "Accounts", table: "payment_term", pk: ["id"], autoId: true, hasActive: true, order: "days",
+    note: "Credit terms offered on customers and suppliers, for example Cash, 30 days, 60 days.",
+    fields: [{ name: "name", label: "Name", type: "text", required: true }, { name: "days", label: "Days", type: "number", dp: 0, min: 0, max: 365, required: true }] },
   { key: "bays", title: "Bays", group: "Workshop", table: "bay", pk: ["id"], autoId: true, hasActive: true, order: "branch_id, code",
     note: "Workshop bays per branch.",
     fields: [
@@ -160,7 +207,7 @@ export const MASTERS: MDef[] = [
     note: "Bank accounts for payments, card settlements and statement reconciliation. Each one posts to its own bank ledger.",
     fields: [
       { name: "name", label: "Name", type: "text", required: true }, { name: "bank_name", label: "Bank", type: "text", required: true },
-      { name: "account_no", label: "Account no.", type: "text" }, { name: "iban", label: "IBAN", type: "text", pattern: "^AE[0-9]{21}$", hint: "AE followed by 21 digits" },
+      { name: "account_no", label: "Account no.", type: "text" }, { name: "iban", label: "IBAN", type: "text", rule: "iban", hint: "AE followed by 21 digits" },
       { name: "currency", label: "Currency", type: "text", required: true, pattern: "^[A-Z]{3}$" },
       { name: "account_id", label: "Bank ledger", type: "select", required: true, sql: "SELECT id::text, code || ' · ' || name FROM account WHERE active AND sub_type = 'bank' ORDER BY code" },
     ] },
@@ -175,27 +222,29 @@ export const MASTERS: MDef[] = [
   { key: "departments", title: "Departments", group: "HR and payroll", module: "hr", table: "department", pk: ["id"], autoId: true, hasActive: true, order: "code",
     note: "Departments for the employee file, the org chart and payroll reports.",
     fields: [
-      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9-]{2,20}$", hint: "Capital letters, digits or -, 2 to 20" },
+      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9\\-]{2,20}$", hint: "Capital letters, digits or -, 2 to 20" },
       { name: "name_en", label: "Name", type: "text", required: true }, { name: "name_ar", label: "Name (Arabic)", type: "text" },
       { name: "head_employee_id", label: "Head of department", type: "select", sql: "SELECT id::text, emp_no || ' · ' || first_name || ' ' || last_name FROM employee WHERE status = 'active' ORDER BY first_name" },
     ] },
   { key: "designations", title: "Designations", group: "HR and payroll", module: "hr", table: "designation", pk: ["id"], autoId: true, hasActive: true, order: "code",
-    note: "Job titles printed on letters and the WPS file.",
+    note: "Job titles printed on letters and the WPS file. Login role: the login each employee with this job title gets automatically (Admin is never given automatically).",
     fields: [
-      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9-]{2,20}$", hint: "Capital letters, digits or -, 2 to 20" },
+      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9\\-]{2,20}$", hint: "Capital letters, digits or -, 2 to 20" },
       { name: "name_en", label: "Name", type: "text", required: true }, { name: "name_ar", label: "Name (Arabic)", type: "text" },
+      { name: "login_role", label: "Login role", type: "select", required: true,
+        values: [["technician", "Technician"], ["branch_user", "Branch user"], ["procurement", "Procurement (head office)"], ["none", "No login"]] },
     ] },
   { key: "wps-agents", title: "WPS agents (banks and exchange houses)", group: "HR and payroll", module: "hr", table: "wps_agent", pk: ["id"], autoId: true, hasActive: true, order: "code",
     note: "The bank or exchange house that pays each employee. One salary file (SIF) is made per agent.",
     fields: [
-      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9-]{2,20}$", hint: "Capital letters, digits or -, 2 to 20" },
+      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9\\-]{2,20}$", hint: "Capital letters, digits or -, 2 to 20" },
       { name: "name", label: "Name", type: "text", required: true },
       { name: "routing_code", label: "Routing code", type: "text", required: true, pattern: "^[0-9]{9}$", hint: "9 digits, from the bank" },
     ] },
   { key: "shifts", title: "Shifts", group: "HR and payroll", module: "hr", table: "shift", pk: ["id"], autoId: true, hasActive: true, order: "code",
     note: "Working hours used by the roster and attendance (late and early marks after the grace minutes).",
     fields: [
-      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9-]{1,20}$", hint: "Capital letters, digits or -" },
+      { name: "code", label: "Code", type: "text", required: true, pattern: "^[A-Z0-9\\-]{1,20}$", hint: "Capital letters, digits or -" },
       { name: "name", label: "Name", type: "text", required: true },
       { name: "start_time", label: "Starts", type: "time", required: true }, { name: "end_time", label: "Ends", type: "time", required: true },
       { name: "break_minutes", label: "Break (minutes)", type: "number", required: true, dp: 0, min: 0, max: 240 },
@@ -285,7 +334,7 @@ export async function getMaster(ctx: Ctx, key: string) {
   });
 }
 
-function parse(_d: MDef, f: MField, raw: unknown) {
+function parse(_d: MDef, f: MField, raw: unknown, stored?: unknown) {
   const s = raw === undefined || raw === null ? "" : String(raw).trim();
   const bad = (msg: string) => invalid(msg, { field: f.name });
   if (f.type === "bool") return s === "on" || s === "true";
@@ -301,21 +350,26 @@ function parse(_d: MDef, f: MField, raw: unknown) {
   if (f.type === "date" && (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(`${s}T00:00:00Z`)))) throw bad(`${f.label}: pick a date.`);
   if (f.type === "time" && !/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(s)) throw bad(`${f.label}: give a time like 08:00.`);
   if (f.type === "list") return s.split(",").map((x) => x.trim()).filter(Boolean);
+  if (f.rule) return keptRule(f.rule, s, stored, f.name, f.label);
   if (f.pattern && !new RegExp(f.pattern).test(s)) throw bad(`${f.label} is not in the right format.${f.hint ? ` ${f.hint}.` : ""}`);
   if (f.name.endsWith("_regex")) { try { new RegExp(s); } catch { throw bad(`${f.label} is not a valid pattern.`); } }
   return s;
 }
 
 /** Adds or edits a master record. `key` is the JSON of the primary key when editing. */
-export async function saveMaster(ctx: Ctx, mkey: string, form: Record<string, unknown>, editKey?: string | null) {
+export async function saveMaster(ctx: Ctx, mkey: string, form: Record<string, unknown>, editKey?: string | null, opts: { addFrom?: Screen } = {}) {
   const d = masterDef(mkey);
-  assertCan(ctx, masterModule(d), editKey ? "edit" : "create");
+  // "+ Add new" beside a dropdown: adding (never changing) is allowed to whoever may create the documents that use the list.
+  if (opts.addFrom && !editKey) assertCan(ctx, opts.addFrom, "create");
+  else assertCan(ctx, masterModule(d), editKey ? "edit" : "create");
   if (!editKey && d.noCreate) throw invalid(`New ${d.title.toLowerCase()} are added by the system, not here.`);
   return withTx(ctx, async (c) => {
     const values: Record<string, unknown> = {};
+    const where0 = d.pk.map((k, i) => `${q(k)} = $${i + 1}`).join(" AND ");
+    const stored = editKey ? (await c.query(`SELECT * FROM ${q(d.table)} WHERE ${where0}`, JSON.parse(editKey))).rows[0] ?? {} : {};
     for (const f of d.fields) {
       if (editKey && d.pk.includes(f.name)) continue; // keys are fixed once created
-      const v = parse(d, f, form[f.name]);
+      const v = parse(d, f, form[f.name], stored[f.name]);
       const opts = f.values ?? null;
       if (opts && v !== null && !opts.some(([o]) => o === v)) throw invalid(`Choose a valid ${f.label.toLowerCase()}.`, { field: f.name });
       if (f.lookup && v !== null && !(await c.query("SELECT 1 FROM lookup_value WHERE list = $1 AND code = $2 AND active", [f.lookup, v])).rowCount) throw invalid(`Choose a valid ${f.label.toLowerCase()}.`, { field: f.name });
@@ -341,6 +395,7 @@ export async function saveMaster(ctx: Ctx, mkey: string, form: Record<string, un
       return { key: JSON.stringify(keyVals) };
     } catch (e) {
       const code = (e as { code?: string }).code;
+      if (code === "23505" && (e as { constraint?: string }).constraint === "item_barcode_key") throw new AppError("conflict", "Another part already has this barcode.");
       if (code === "23505") throw new AppError("conflict", `A record with this ${d.fields.find((f) => d.pk.includes(f.name) || f.name === "code" || f.name === "part_no")?.label.toLowerCase() ?? "key"} already exists.`);
       if (code === "23503" || code === "23514") throw invalid("That value is not allowed here.");
       throw e;

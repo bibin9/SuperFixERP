@@ -1,14 +1,14 @@
 import { requireCtx } from "@/lib/session";
 import { listRoles } from "@/lib/services/admin";
 import { SCREENS, ACTIONS } from "@/lib/access";
-import { saveMatrixAction, createRoleAction } from "@/app/actions";
+import { saveMatrixAction } from "@/app/actions";
 import { Flash, Link, PageHead } from "@/components/ui";
 
 export default async function Roles({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
   const sp = await searchParams;
   const { roles, perms, fields, groups } = await listRoles(ctx);
-  const role = roles.find((r) => r.id === sp.role) ?? roles.find((r) => r.code === "advisor")!;
+  const role = roles.find((r) => r.id === sp.role) ?? roles.find((r) => r.code === "branch_user") ?? roles.find((r) => r.code === "advisor") ?? roles[0];
   const granted = new Set(perms.filter((p) => p.role_id === role.id).map((p) => `${p.screen}:${p.action}`));
   const lvl = Object.fromEntries(fields.filter((f) => f.role_id === role.id).map((f) => [f.field_group, f.level]));
   return (
@@ -41,10 +41,6 @@ export default async function Roles({ searchParams }: { searchParams: Promise<Re
         </div>
         <button className="btn">Save {role.name}</button>
       </form>
-      <div className="card" style={{ marginTop: 16 }}><h2>Add role</h2>
-        <form action={createRoleAction} className="row"><div className="field"><label>Role code</label><input name="code" placeholder="e.g. cashier" required /></div><div className="field"><label>Role name</label><input name="name" required /></div><button className="btn shrink">Add role</button></form>
-        <p className="small muted">New roles start with no screens and every sensitive field hidden.</p>
-      </div>
     </>
   );
 }

@@ -181,6 +181,17 @@ INSERT INTO item (part_no, description, brand, category, uom, list_price, item_t
  ('BAT-70AH','Battery 70Ah AC Delco','AC Delco','batteries','EA',450.00,'stock','Exide Gulf'),
  ('WPR-24','Wiper blade 24 in','Bosch','accessories','EA',60.00,'stock','Bosch'),
  ('CLT-L','Coolant (litre)','Prestone','oils','L',25.00,'stock','Prestone');
+-- IN-03: tyre and battery details.
+UPDATE item SET tyre_size = '265/65R17', load_index = '112', speed_index = 'S', warranty_months = 60 WHERE part_no = 'TYR-2656517';
+UPDATE item SET warranty_months = 18 WHERE part_no = 'BAT-70AH';
+-- IN-01: barcodes, OEM and aftermarket numbers, and the vehicles a part fits.
+UPDATE item SET barcode = v.barcode, oem_part_no = v.oem, alt_part_nos = v.alt, fits_vehicles = v.fits
+  FROM (VALUES ('FLT-OIL-90915','4987654321012','90915-YZZE1','Denso 150-1017, Bosch 0986AF0123','Toyota Corolla 2008-2019, Toyota Camry 2007-2017, Toyota Yaris 2006-2020'),
+               ('FLT-AIR-17801','4987654321029','17801-0T030','Mann C 26003','Toyota Corolla 2014-2019'),
+               ('BRK-PAD-FR-LC','4987654321036','04465-60320','Akebono AN-747WK, Brembo P83152','Toyota Land Cruiser 200 2008-2021, Lexus LX570 2008-2021'),
+               ('WPR-24','4047024123458',NULL,'Bosch 3397008538','Most cars with hook-type arms'),
+               ('OIL-5W30-L','5055107430041',NULL,NULL,NULL)) v(part_no, barcode, oem, alt, fits)
+ WHERE item.part_no = v.part_no;
 
 -- Chart of accounts (Tally-style groups) and the posting mapping (AC-01, AC-02)
 INSERT INTO account (code, name, account_group, account_type, sub_type) VALUES
@@ -262,7 +273,7 @@ SELECT w.id, 1, 'Accountant', (SELECT id FROM role WHERE code = 'accountant'), '
 
 INSERT INTO doc_series (branch_id, doc_type, prefix, next_number, padding, year_part)
 SELECT b.id, t.doc_type, b.code || t.suffix, 1, 5, true FROM branch b
-CROSS JOIN (VALUES ('transfer','-TR-'),('stock_adjustment','-ADJ-'),('stock_count','-CNT-'),('purchase_order','-PO-'),('grn','-GRN-'),('supplier_bill','-PB-'),('petty_cash','-PC-')) t(doc_type, suffix)
+CROSS JOIN (VALUES ('transfer','-TR-'),('stock_adjustment','-ADJ-'),('stock_count','-CNT-'),('purchase_order','-PO-'),('grn','-GRN-'),('supplier_bill','-PB-'),('petty_cash','-PC-'),('supplier_return','-SR-'),('complaint','-CMP-'),('rfq','-RFQ-'),('supplier_claim','-SWC-'),('sales_order','-SO-'),('delivery_note','-DN-')) t(doc_type, suffix)
 ;
 
 INSERT INTO lookup_value (list, code, name_en, sort) VALUES
@@ -501,6 +512,8 @@ INSERT INTO setting (key, value, grp, description) VALUES
 ON CONFLICT DO NOTHING;
 UPDATE branch SET latitude = 24.4877, longitude = 54.6036 WHERE code = 'YAS';
 UPDATE branch SET latitude = 25.2697, longitude = 55.3769 WHERE code = 'QUS';
+UPDATE branch SET name_ar = 'ياس', address = 'Yas Island, Abu Dhabi' WHERE code = 'YAS';
+UPDATE branch SET name_ar = 'القصيص', address = 'Al Qusais Industrial Area 2, Dubai' WHERE code = 'QUS';
 UPDATE branch SET latitude = 24.4539, longitude = 54.3773 WHERE code = 'HQ';
 
 INSERT INTO workflow (doc_type, name, enabled) VALUES
@@ -521,7 +534,7 @@ FROM (VALUES
 ) s(doc, seq, name, role, mn, mx, scope) JOIN workflow w ON w.doc_type = s.doc;
 INSERT INTO doc_series (branch_id, doc_type, prefix, next_number, padding, year_part)
 SELECT b.id, t.doc_type, b.code || t.suffix, 1, 5, true FROM branch b
-CROSS JOIN (VALUES ('leave_request','-LV-'),('hr_letter','-HRL-'),('loan','-LN-'),('salary_revision','-SR-'),('final_settlement','-FS-')) t(doc_type, suffix)
+CROSS JOIN (VALUES ('refund','-RF-'),('leave_request','-LV-'),('hr_letter','-HRL-'),('loan','-LN-'),('salary_revision','-SR-'),('final_settlement','-FS-')) t(doc_type, suffix)
 ON CONFLICT (branch_id, doc_type) DO NOTHING;
 -- Foremen approve their team's leave and overtime as line managers; branch managers and the owner see HR for their branches.
 INSERT INTO permission (role_id, screen, action)
@@ -576,9 +589,19 @@ INSERT INTO customer_complaint (group_name, name_en, name_ar, service_id, sort)
 SELECT x.g, x.n, x.a, s.id, x.o FROM (VALUES
  ('Service','Periodic service due','موعد الصيانة الدورية','SVC-10K',1),('Service','Oil change due','موعد تغيير الزيت','OIL-QK',2),
  ('Brakes','Squeaking or grinding noise when braking','صوت عند الفرملة','BRK-FR',3),('Brakes','Brake pedal soft or vibrating','دواسة الفرامل لينة أو تهتز','BRK-FR',4),
- ('A/C','A/C not cooling','المكيف لا يبرد','AC-REGAS',5),('A/C','Bad smell from the A/C','رائحة من المكيف',NULL,6),
+ ('A/C','A/C not cooling','المكيف لا يبرد','AC-REGAS',5),('A/C','Bad smell from the A/C','رائحة من المكيف','AC-CLEAN',6),
  ('Engine','Check engine light on','لمبة المحرك مضاءة','DIAG',7),('Engine','Engine overheating','ارتفاع حرارة المحرك','DIAG',8),('Engine','Rough idle or misfire','المحرك غير مستقر','DIAG',9),
  ('Electrical','Battery weak or car not starting','البطارية ضعيفة','BATT-FIT',10),('Electrical','Lights or electrical fault','عطل كهربائي','DIAG',11),
  ('Tyres','Tyre puncture or worn tyres','إطار مثقوب أو مستهلك','TYRE-FIT',12),('Tyres','Car pulling to one side','السيارة تنحرف','ALIGN',13),
- ('Body','Body damage or scratches','أضرار في الهيكل',NULL,14)
+ ('Body','Body damage or scratches','أضرار في الهيكل','BODY-EST',14)
 ) x(g, n, a, svc, o) LEFT JOIN service s ON s.code = x.svc;
+
+-- Standard parts for a complaint (UAT, 2 Dec): picking the complaint on a quotation adds its service and these parts.
+INSERT INTO complaint_part (complaint_id, item_id, qty)
+SELECT cc.id, i.id, x.q FROM (VALUES
+ ('Periodic service due','FLT-OIL-90915',1),('Periodic service due','OIL-5W30-L',5),('Periodic service due','FLT-AIR-17801',1),
+ ('Oil change due','FLT-OIL-90915',1),('Oil change due','OIL-5W30-L',5),
+ ('Squeaking or grinding noise when braking','BRK-PAD-FR-LC',1),
+ ('Battery weak or car not starting','BAT-70AH',1),
+ ('Engine overheating','CLT-L',4)
+) x(c, p, q) JOIN customer_complaint cc ON cc.name_en = x.c JOIN item i ON i.part_no = x.p;

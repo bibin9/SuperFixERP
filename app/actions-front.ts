@@ -52,7 +52,7 @@ export async function askFeedbackAction(fd: FormData) {
   const back = `/jobs/${jobId}`;
   await run(back, async () => {
     const { askFeedback } = await import("@/lib/services/feedback");
-    const msg = await askFeedback(ctx, jobId, String(fd.get("$origin") || "http://localhost:3000"));
+    const msg = await askFeedback(ctx, jobId, await (await import("@/lib/origin")).siteOrigin());
     return withQ(back, "msg", msg.id);
   });
 }
@@ -62,9 +62,11 @@ export async function publicFeedbackAction(fd: FormData) {
   const { AppError } = await import("@/lib/errors");
   const { redirect } = await import("next/navigation");
   const token = String(fd.get("token"));
-  let target = `/f/${token}`;
+  let target = `/f/${encodeURIComponent(token)}`;
+  const { allow } = await import("@/lib/rate-limit"); const { requestMeta } = await import("@/lib/session");
+  if (!await allow("feedback", (await requestMeta()).ip, 20, 60 * 60_000)) redirect(`${target}?err=${encodeURIComponent("Too many tries. Please try again later.")}`);
   try { await submitFeedback(token, fd.get("rating"), fd.get("comment")); }
-  catch (e) { if (e instanceof AppError) target = `/f/${token}?err=${encodeURIComponent(e.message)}`; else throw e; }
+  catch (e) { if (e instanceof AppError) target = `/f/${encodeURIComponent(token)}?err=${encodeURIComponent(e.message)}`; else throw e; }
   redirect(target);
 }
 
@@ -80,6 +82,9 @@ export async function keyDropSubmitAction(fd: FormData): Promise<{ ok?: { docNo:
   const { submitKeyDrop } = await import("@/lib/services/keydrop");
   const { AppError } = await import("@/lib/errors");
   const photos = fd.getAll("photos").filter((f): f is File => f instanceof File && f.size > 0);
+  const { allow } = await import("@/lib/rate-limit"); const { requestMeta } = await import("@/lib/session");
+  if (!await allow("keydrop", (await requestMeta()).ip, 6, 60 * 60_000)) return { err: "Too many key drops from this phone in the last hour. Please call the branch." };
+  if (photos.length > 6) return { err: "Attach up to 6 photos.", field: "photos" };
   try {
     const files = await Promise.all(photos.map(async (f) => ({ name: f.name, type: f.type, bytes: Buffer.from(await f.arrayBuffer()) })));
     const f = Object.fromEntries([...fd.entries()].filter(([, v]) => typeof v === "string"));
@@ -110,4 +115,20 @@ export async function newKeydropCodeAction() {
   const ctx = await requireCtx();
   const { newKeydropCode } = await import("@/lib/services/keydrop");
   await run("/workshop/keys", () => newKeydropCode(ctx), "New QR code made. Print it and replace the one on the key box.");
+}
+
+// ---------- complaints register (OT-03) ----------
+export async function openComplaintAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const { openComplaint } = await import("@/lib/services/complaints");
+  const back = String(fd.get("$back") || "/complaints");
+  await run(back, async () => { const r = await openComplaint(ctx, obj(fd)); return `/complaints/${r.id}?ok=${encodeURIComponent(`${r.docNo} opened`)}`; });
+}
+export async function workComplaintAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const { workComplaint } = await import("@/lib/services/complaints");
+  const id = String(fd.get("id"));
+  const step = String(fd.get("step"));
+  await run(`/complaints/${id}`, () => workComplaint(ctx, id, { step, note: fd.get("note"), owner_id: fd.get("owner_id") }),
+    step === "close" ? "Complaint closed" : step === "reopen" ? "Complaint reopened" : step === "owner" ? "Owner changed" : "Action added");
 }

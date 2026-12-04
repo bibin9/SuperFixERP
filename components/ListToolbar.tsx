@@ -4,10 +4,10 @@ import { Icon } from "@/components/Icon";
 type Chip = [key: string, label: string, count?: number];
 
 /** Toolbar over a list: search, List/Cards switch and status chips with counts, all kept in the address. */
-export function ListToolbar({ base, sp, chips, placeholder, shown, total, cards = true }: {
-  base: string; sp: Record<string, string>; chips: Chip[]; placeholder: string; shown: number; total?: number; cards?: boolean;
+export function ListToolbar({ base, sp, chips, placeholder, shown, total, cards = true, current }: {
+  base: string; sp: Record<string, string>; chips: Chip[]; placeholder: string; shown: number; total?: number; cards?: boolean; current?: string;
 }) {
-  const status = sp.status ?? "";
+  const status = current ?? sp.status ?? "";
   const view = sp.view === "cards" ? "cards" : "list";
   const href = (p: Record<string, string | undefined>) => {
     const u = new URLSearchParams();

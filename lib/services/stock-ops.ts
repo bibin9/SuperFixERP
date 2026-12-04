@@ -1,3 +1,4 @@
+import { PR_STAGE_SQL, JOB_GONE_SQL } from "./workshop";
 import type { PoolClient } from "pg";
 import Decimal from "decimal.js";
 import { Ctx, assertCan, can, canSee, redact } from "../access";
@@ -9,7 +10,7 @@ import { postJournal } from "./ledger";
 import { D, r2, parseDec } from "../money";
 import { optStr, required, str } from "../validate";
 import { freeQty, lockBalance, stockIn, stockOut, today } from "./stock";
-import { registerHandler, submitForApproval, type ApprovalRequestRow } from "./workflow";
+import { registerHandler, submitForApproval, categoriesOf, type ApprovalRequestRow } from "./workflow";
 import { getSetting } from "./settings";
 
 /** M07 transfers, adjustments and counts; M06 planning screen and store queue. */
@@ -50,7 +51,7 @@ async function createTransfer(c: PoolClient, ctx: Ctx, to: string, from: string,
   }
   await c.query("INSERT INTO transfer_event (transfer_id, status, user_id, note) VALUES ($1,'requested',$2,$3)", [t.id, ctx.userId, note]);
   await audit(c, ctx, "transfer", t.id, "requested", { from: fromB.code, lines: lines.length }, to);
-  const r = await submitForApproval(c, ctx, { docType: "stock_transfer", docId: t.id, docRef: docNo, branchId: to, approverBranchId: from, summary: { from: fromB.code } });
+  const r = await submitForApproval(c, ctx, { docType: "stock_transfer", docId: t.id, docRef: docNo, branchId: to, approverBranchId: from, summary: { from: fromB.code }, itemCategories: await categoriesOf(c, lines.map((l) => l.item_id)) });
   // Workflow switched off: approved at once, so the supplying branch's stock is reserved now.
   if (r.status === "approved") await reserveTransfer(c, ctx, t.id);
   return { id: t.id as string, docNo, status: r.status === "approved" ? "approved" : "requested" };
@@ -229,7 +230,7 @@ async function insertAdjustment(c: PoolClient, ctx: Ctx, b: string, reason: stri
     await c.query("INSERT INTO stock_adjustment_line (adjustment_id, branch_id, item_id, qty_change) VALUES ($1,$2,$3,$4)", [a.id, b, l.item_id, l.q.toFixed(3)]);
   }
   await audit(c, ctx, "stock_adjustment", a.id, "submitted", { reason, lines: lines.length }, b);
-  const r = await submitForApproval(c, ctx, { docType: "stock_adjustment", docId: a.id, docRef: docNo, branchId: b, amount: value.toFixed(2), summary: { reason } });
+  const r = await submitForApproval(c, ctx, { docType: "stock_adjustment", docId: a.id, docRef: docNo, branchId: b, amount: value.toFixed(2), summary: { reason }, itemCategories: await categoriesOf(c, lines.map((l) => l.item_id)) });
   if (r.status === "approved") await postAdjustment(c, ctx, a.id);
   return { id: a.id as string, docNo, status: r.status };
 }
@@ -303,7 +304,7 @@ export async function getCount(ctx: Ctx, id: string) {
     const cnt = (await c.query("SELECT sc.*, b.code branch_code FROM stock_count sc JOIN branch b ON b.id = sc.branch_id WHERE sc.id = $1", [id])).rows[0];
     if (!cnt) throw notFound("Stock count");
     const lines = (await c.query(
-      `SELECT l.*, i.part_no, i.description, i.uom, sb.avg_cost FROM stock_count_line l JOIN item i ON i.id = l.item_id
+      `SELECT l.*, i.part_no, i.description, i.uom, i.search_codes codes, sb.avg_cost FROM stock_count_line l JOIN item i ON i.id = l.item_id
          LEFT JOIN stock_balance sb ON sb.item_id = l.item_id AND sb.branch_id = l.branch_id WHERE l.count_id = $1 ORDER BY i.category, i.part_no`, [id])).rows;
     // Blind count: the book quantity is shown only once the count is submitted, and only to approvers.
     const showBook = cnt.status !== "open" && (can(ctx, "stock", "approve", cnt.branch_id) || can(ctx, "approvals", "approve", cnt.branch_id));
@@ -407,18 +408,24 @@ export async function storeQueue(ctx: Ctx) {
   const b = here(ctx);
   assertCan(ctx, "stock", "view", b);
   return withTx(ctx, async (c) => {
-    const requests = (await c.query(
-      `SELECT pr.*, j.doc_no job_no, i.part_no, coalesce(i.description, pr.description) item_desc, u.full_name requested_name, l.qty line_qty, l.issued_qty
+    // UAT, 3 Dec: a request on a job whose car has already gone is not store work. It is listed apart, for a decision,
+    // and a request kept for a follow-up is listed apart with its owner; neither counts as a part to hand out.
+    const all = (await c.query(
+      `SELECT pr.*, ${PR_STAGE_SQL} stage, j.doc_no job_no, j.status job_status, j.delivered_at, i.part_no, coalesce(i.description, pr.description) item_desc,
+              u.full_name requested_name, fu.full_name follow_up_name, l.qty line_qty, l.issued_qty, ${JOB_GONE_SQL} job_gone
          FROM part_request pr JOIN job_card j ON j.id = pr.job_card_id LEFT JOIN item i ON i.id = pr.item_id
-         LEFT JOIN app_user u ON u.id = pr.requested_by LEFT JOIN job_line l ON l.id = pr.job_line_id
-        WHERE pr.branch_id = $1 AND pr.status IN ('open','needs_quote') ORDER BY pr.requested_at`, [b])).rows;
+         LEFT JOIN app_user u ON u.id = pr.requested_by LEFT JOIN app_user fu ON fu.id = pr.follow_up_by LEFT JOIN job_line l ON l.id = pr.job_line_id
+        WHERE pr.branch_id = $1 AND pr.status IN ('open','needs_quote','follow_up') ORDER BY pr.requested_at`, [b])).rows;
+    const requests = all.filter((r) => r.status !== "follow_up" && !r.job_gone);
+    const leftOnClosed = all.filter((r) => r.status !== "follow_up" && r.job_gone);
+    const followUps = all.filter((r) => r.status === "follow_up");
     const toIssue = (await c.query(
       `SELECT l.id job_line_id, l.description, l.qty, l.issued_qty, sc.qty committed, sc.back_ordered, i.part_no, j.id job_id, j.doc_no job_no, j.status job_status
          FROM job_line l JOIN job_card j ON j.id = l.job_card_id JOIN item i ON i.id = l.item_id
          LEFT JOIN stock_commitment sc ON sc.job_line_id = l.id AND sc.status = 'active'
-        WHERE l.branch_id = $1 AND NOT l.removed AND l.approval_status = 'approved' AND l.issued_qty < l.qty
+        WHERE l.branch_id = $1 AND NOT l.removed AND l.approval_status = 'approved' AND l.issued_qty < l.qty AND i.item_type <> 'service'
           AND j.status IN ('approved','awaiting_parts','in_progress','quality_check') ORDER BY j.doc_no, l.line_no`, [b])).rows;
-    return { requests, toIssue };
+    return { requests, toIssue, leftOnClosed, followUps };
   });
 }
 
@@ -427,6 +434,8 @@ export async function closePartRequest(ctx: Ctx, id: string, status: "issued" | 
     const pr = (await c.query("SELECT * FROM part_request WHERE id = $1 FOR UPDATE", [id])).rows[0];
     if (!pr) throw notFound("Part request");
     if (!can(ctx, "stock", "edit", pr.branch_id) && !can(ctx, "jobs", "edit", pr.branch_id)) throw forbidden();
+    // A second press, or an old page, must not turn a cancelled request into an issued one (or back).
+    if (!["open", "needs_quote"].includes(pr.status)) throw invalid("This part request is already closed.");
     await c.query("UPDATE part_request SET status = $2, closed_by = $3, closed_at = now() WHERE id = $1", [id, status, ctx.userId]);
   });
 }

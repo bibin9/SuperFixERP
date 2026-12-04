@@ -5,6 +5,7 @@
 // Run: node tests/uat/phase4-accounting.mjs
 import { createRequire } from "node:module"; const require = createRequire(import.meta.url);
 import fs from "node:fs";
+import { inlinePopups } from "./inline-popups.mjs";
 const { chromium } = require("playwright");
 const B = "http://localhost:3000", PW = "Superfix@2026", EV = process.env.EVIDENCE_DIR || "uat-evidence"; fs.mkdirSync(EV, { recursive: true });
 const { Client } = require("pg");
@@ -14,7 +15,7 @@ const db = new Client({ connectionString: dbUrl }); await db.connect();
 const sql = async (q) => { const r = await db.query(q); const v = r.rows[0] ? Object.values(r.rows[0])[0] : ""; return v === null ? "" : String(v); };
 const browser = await chromium.launch();
 async function as(user) {
-  const c = await browser.newContext({ viewport: { width: 1366, height: 900 } }); const p = await c.newPage(); p.setDefaultTimeout(15000);
+  const c = await browser.newContext({ viewport: { width: 1366, height: 900 } }); await c.addInitScript(inlinePopups); const p = await c.newPage(); p.setDefaultTimeout(15000);
   p.on("dialog", (d) => d.accept());
   await p.goto(`${B}/login`); await p.fill("input[name=username]", user); await p.fill("input[name=password]", PW);
   await Promise.all([p.waitForURL(`${B}/`), p.click("button:has-text('Sign in')")]); return p;
@@ -65,7 +66,10 @@ await step("TC-AC01-02", "bank accounts are a master form with IBAN check", asyn
   await goto(admin, "/admin/masters/bank-accounts"); const t = await body(admin); must(/Main current account/.test(t) && /Second account/.test(t), "bank accounts missing"); return "2 bank accounts";
 });
 await step("TC-AC02-02", "posting rules list the accounting events", async () => {
-  await goto(admin, "/admin/masters/posting"); const t = await body(admin); must(/pdc_issued/.test(t) && /depreciation/.test(t) && /interbranch/.test(t), "events missing"); return "events listed";
+  await goto(admin, "/admin/masters/posting");
+  // the list is paged: show every rule on one page first, as a user would
+  if (await admin.locator(".pgbar select").count()) await admin.locator(".pgbar select").first().selectOption("200");
+  const t = await body(admin); must(/pdc_issued/.test(t) && /depreciation/.test(t) && /interbranch/.test(t), "events missing"); return "events listed";
 });
 await step("TC-TM01-01", "Tally masters import: suppliers added, a repeat import skips them", async () => {
   await goto(admin, "/accounts/opening");
