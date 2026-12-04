@@ -61,6 +61,12 @@ async function createTransfer(c: PoolClient, ctx: Ctx, to: string, from: string,
 async function reserveTransfer(c: PoolClient, ctx: Ctx, id: string) {
   const t = (await c.query("SELECT * FROM transfer WHERE id = $1 FOR UPDATE", [id])).rows[0];
   if (!t || t.status !== "requested") throw conflict("This transfer is no longer waiting for approval.");
+  // UAT, 4 Dec: approving sets the parts aside at the supplying branch, so the approver must work there too. Without
+  // this the database refused the change and the Approvals screen crashed; now the approver gets a plain message.
+  if (!ctx.allBranches && !ctx.branchIds.includes(t.from_branch_id)) {
+    const from = (await c.query("SELECT code FROM branch WHERE id = $1", [t.from_branch_id])).rows[0]?.code ?? "the supplying branch";
+    throw forbidden(`You cannot approve this transfer: you have no access to ${from}, where the parts are set aside. Ask the Admin to give you ${from} (Procurement normally works in all branches).`);
+  }
   const lines = (await c.query("SELECT tl.*, i.part_no FROM transfer_line tl JOIN item i ON i.id = tl.item_id WHERE transfer_id = $1", [id])).rows;
   for (const l of lines) {
     const bal = await lockBalance(c, l.item_id, t.from_branch_id);
