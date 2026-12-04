@@ -99,7 +99,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       ["/accounts", "Financial statements", can("accounting")],
       ["/accounts/ledger", "Ledgers and vouchers", can("accounting")],
       // Client, 4 Dec: the Chart of accounts (a master form under Settings, Masters) is here too, and so in Find a feature.
-      ["/admin/masters/accounts", "Chart of accounts", can("settings")],
+      // Second round: it opens on its own screen in Accounting (same list and forms), not in Settings.
+      ["/accounts/chart", "Chart of accounts", can("settings")],
       ["/accounts/receivables", "Receivables", can("accounting")],
       ["/accounts/payables", "Payables and payments", can("accounting")],
       ["/accounts/bank", "Bank & reconciliation", can("accounting")],

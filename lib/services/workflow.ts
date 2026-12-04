@@ -270,3 +270,58 @@ export async function act(ctx: Ctx, taskId: string, action: "approved" | "reject
     return { status: action };
   });
 }
+
+// =====================================================================================
+// Client, 4 Dec (Section A #10): the transfer order page shows who it waits for and lets the approver (and the
+// Admin) approve or reject it there, so Approve and Dispatch are found on the order itself.
+// =====================================================================================
+
+/** Admin may approve a transfer order they raised themselves (client, 4 Dec). Other documents keep rule 4. */
+export const ADMIN_APPROVES_OWN_TRANSFER = true;
+const isAdmin = (ctx: Ctx) => ctx.grants.some((g) => g.isAdmin);
+
+/** The pending approval of a document, who it waits for, and what this user can do about it. */
+export async function pendingApproval(ctx: Ctx, docType: string, docId: string) {
+  return withTx(ctx, async (c) => {
+    const t = (await c.query(
+      `SELECT t.id task_id, t.step_name, t.approver_user_id, t.approver_role_id, t.approver_branch_id, r.requested_by, r.approver_branch_id req_branch,
+              ro.name role_name, au.full_name user_name, ($1::uuid IS NOT NULL AND ${ELIGIBLE_SQL.replace(/\$1/g, "$1::uuid")}) eligible
+         FROM approval_request r JOIN approval_task t ON t.request_id = r.id AND t.seq = r.current_seq AND t.status = 'pending'
+         LEFT JOIN role ro ON ro.id = t.approver_role_id LEFT JOIN app_user au ON au.id = t.approver_user_id
+        WHERE r.doc_type = $2 AND r.doc_id = $3 AND r.status = 'pending' ORDER BY t.created_at DESC LIMIT 1`, [ctx.userId, docType, docId])).rows[0];
+    if (!t) return null;
+    const names = t.approver_role_id ? (await c.query(
+      `SELECT DISTINCT u.full_name FROM user_branch_role ubr JOIN app_user u ON u.id = ubr.user_id
+        WHERE ubr.role_id = $1 AND (ubr.branch_id = $2 OR ubr.branch_id IS NULL) AND u.status = 'active' AND u.id <> $3 ORDER BY 1 LIMIT 5`,
+      [t.approver_role_id, t.approver_branch_id, t.requested_by])).rows.map((r) => r.full_name as string) : [];
+    const own = t.requested_by === ctx.userId;
+    const supplyOk = docType !== "stock_transfer" || ctx.allBranches || ctx.branchIds.includes(t.req_branch);
+    const canAct = !!t.eligible && !own && supplyOk;
+    const asAdmin = !canAct && isAdmin(ctx) && docType === "stock_transfer" && (!own || ADMIN_APPROVES_OWN_TRANSFER);
+    return { taskId: t.task_id as string, step: t.step_name as string, waitingFor: t.user_name ?? t.role_name ?? "the approver", names, own, canAct, asAdmin };
+  });
+}
+
+/**
+ * The Admin approves or rejects a waiting transfer order from the order itself (client, 4 Dec), also one they raised.
+ * The remaining approval steps are settled by this decision, and it is logged as the Admin's.
+ */
+export async function adminDecideTransfer(ctx: Ctx, transferId: string, action: "approved" | "rejected", comment = "") {
+  if (!isAdmin(ctx)) throw forbidden("Only the Admin can do this here. Approvers use the Approvals screen.");
+  if (action === "rejected" && !comment.trim()) throw invalid("A reason is required to reject.");
+  await import("./workflow-handlers");
+  return withTx(ctx, async (c) => {
+    const req = (await c.query("SELECT * FROM approval_request WHERE doc_type = 'stock_transfer' AND doc_id = $1 AND status = 'pending' FOR UPDATE", [transferId])).rows[0];
+    if (!req) throw conflict("This transfer order is not waiting for approval.");
+    if (req.requested_by === ctx.userId && !ADMIN_APPROVES_OWN_TRANSFER) throw forbidden("You cannot approve your own document.");
+    const task = (await c.query("SELECT * FROM approval_task WHERE request_id = $1 AND seq = $2 AND status = 'pending' FOR UPDATE", [req.id, req.current_seq])).rows[0];
+    if (task) await c.query("UPDATE approval_task SET status = $2, acted_at = now() WHERE id = $1", [task.id, action]);
+    const note = `${action === "approved" ? "Approved" : "Rejected"} by the Admin on the transfer order${req.requested_by === ctx.userId ? " (raised by the Admin)" : ""}${comment.trim() ? `: ${comment.trim()}` : ""}`;
+    await c.query("INSERT INTO approval_action (request_id, branch_id, task_id, user_id, action, comment, channel) VALUES ($1,$2,$3,$4,$5,$6,'web')",
+      [req.id, req.branch_id, task?.id ?? null, ctx.userId, action, note]);
+    await c.query("UPDATE approval_request SET status = $2, decided_at = now(), version = version + 1 WHERE id = $1", [req.id, action]);
+    const h = handlers.get("stock_transfer");
+    if (h) { if (action === "approved") await h.onApproved(c, ctx, req); else await h.onRejected(c, ctx, req, comment.trim() || note); }
+    await audit(c, ctx, "approval_request", req.id, action, { doc_type: req.doc_type, doc_ref: req.doc_ref, comment: note, by_admin: true }, req.branch_id);
+  });
+}

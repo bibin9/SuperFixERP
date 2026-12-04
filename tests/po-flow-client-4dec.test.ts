@@ -210,7 +210,7 @@ test("the screens carry the client's asks: Home outside the menu, Recent documen
   assert.equal((layout.match(/className="homebtn/g) ?? []).length, 2, "a Home button in the top bar and in the header of the left-menu layout");
   assert.ok(layout.includes('["/", "Home", true]'), "Home is still in the Workshop menu too");
   assert.equal((layout.match(/<RecentDocs user=/g) ?? []).length, 2);
-  assert.ok(layout.includes('["/admin/masters/accounts", "Chart of accounts", can("settings")]'), "Chart of accounts in the Accounting menu (and so in Find a feature)");
+  assert.ok(layout.includes('["/accounts/chart", "Chart of accounts", can("settings")]'), "Chart of accounts in the Accounting menu (and so in Find a feature)");
   const po = fs.readFileSync("app/(app)/purchasing/[id]/page.tsx", "utf8");
   assert.ok(po.includes('href="#receive">Receive into stock') && po.includes(">Pending receipt</Link>") && po.includes('id="receive"'));
   assert.ok(po.includes("Pay advance to supplier") && po.includes("Ledger effect (GL impact)"));

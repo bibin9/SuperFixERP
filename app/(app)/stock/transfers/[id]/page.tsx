@@ -3,7 +3,9 @@ import { docHistory } from "@/lib/services/history";
 import { requireCtx } from "@/lib/session";
 import { getTransfer } from "@/lib/services/stock-ops";
 import { can } from "@/lib/access";
-import { transferStepAction } from "@/app/actions-ops";
+import { transferStepAction, transferDecideAction } from "@/app/actions-ops";
+import { pendingApproval } from "@/lib/services/workflow";
+import { Popup } from "@/components/Popup";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Flash, Link, Money, PageHead, Status, dt, label } from "@/components/ui";
 import { D } from "@/lib/money";
@@ -17,11 +19,28 @@ export default async function TransferPage({ params, searchParams }: { params: P
   const canDispatch = side.supplier && can(ctx, "stock", "edit", t.from_branch_id) && t.status === "approved";
   const canReceive = side.requester && can(ctx, "stock", "edit", t.to_branch_id) && t.status === "dispatched";
   const canCancel = (t.status === "requested" && side.requester) || (t.status === "approved" && side.supplier);
+  // Client, 4 Dec (Section A #10): who the order waits for, and Approve / Reject here for the approver or the Admin.
+  const ap = t.status === "requested" ? await pendingApproval(ctx, "stock_transfer", id) : null;
+  const decide = ap && (ap.canAct || ap.asAdmin);
   return (
     <>
       <PageHead title={`Transfer order ${t.doc_no}`} sub={`From ${t.from_code} · ${t.from_name} to ${t.to_code} · ${t.to_name}${t.note ? ` · ${t.note}` : ""}`}><Status s={t.status} /></PageHead>
       <Flash sp={sp} />
-      {t.status === "requested" && <div className="flash warn">Waiting for approval (Approvals screen) before {t.from_code} sends the parts. Nothing has moved yet.</div>}
+      {t.status === "requested" && <div className="flash warn">Waiting for approval{ap ? <> by <b>{ap.waitingFor}</b>{ap.names.length > 0 && ` (${ap.names.join(", ")})`}</> : ""} before {t.from_code} sends the parts. Nothing has moved yet.
+        {ap?.own && !ap.asAdmin && " You raised it, so someone else approves it."}</div>}
+      {decide && (
+        <div className="card row" id="decide" style={{ alignItems: "center" }}>
+          <div><b>Approve this transfer order?</b><div className="small muted">Approving sets the parts aside at {t.from_code}; then {t.from_code} dispatches them{ap!.asAdmin ? ". You are approving as the Admin" + (ap!.own ? ", for an order you raised" : "") : ""}.</div></div>
+          <form action={transferDecideAction} className="shrink"><input type="hidden" name="id" value={id} /><input type="hidden" name="task_id" value={ap!.taskId} />{ap!.asAdmin && <input type="hidden" name="as" value="admin" />}
+            <button className="btn green" name="decision" value="approved">Approve</button></form>
+          <div className="shrink"><Popup id="reject-transfer" title={`Reject ${t.doc_no}`} label="Reject" className="btn ghost red-text">
+            <form action={transferDecideAction}><input type="hidden" name="id" value={id} /><input type="hidden" name="task_id" value={ap!.taskId} />{ap!.asAdmin && <input type="hidden" name="as" value="admin" />}
+              <div className="field"><label htmlFor="reject-why">Reason</label><input id="reject-why" name="comment" required /></div>
+              <button className="btn red" name="decision" value="rejected">Reject</button></form>
+          </Popup></div>
+        </div>
+      )}
+      {canDispatch && <div className="flash">Approved. {t.from_code} can now dispatch (fulfil) the parts below.</div>}
       {t.reason && <div className="flash warn">{label(t.status)}: {t.reason}</div>}
       <form action={transferStepAction} className="card">
         <input type="hidden" name="id" value={id} />
@@ -36,7 +55,7 @@ export default async function TransferPage({ params, searchParams }: { params: P
           ))}</tbody>
         </table>
         <div className="row" style={{ marginTop: 12 }}>
-          {canDispatch && <div className="shrink"><ConfirmButton className="btn" name="step" value="dispatch" message="Dispatch these parts? They leave your stock now.">Dispatch</ConfirmButton></div>}
+          {canDispatch && <div className="shrink"><ConfirmButton className="btn" name="step" value="dispatch" message="Dispatch these parts? They leave your stock now.">Dispatch (fulfil)</ConfirmButton></div>}
           {canReceive && <div className="shrink"><button className="btn green" name="step" value="receive">Receive into stock</button></div>}
         </div>
       </form>

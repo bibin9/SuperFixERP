@@ -72,11 +72,26 @@ export async function newPo(c: PoolClient, ctx: Ctx, b: string, supplierId: stri
   const decl = importDeclarationNo(f.import_declaration_no, s);
   const delivery = optStr(f.delivery_date);
   if (delivery && !/^\d{4}-\d{2}-\d{2}$/.test(delivery)) throw invalid("Delivery date is not valid.");
+  const docDate = txDate(f.doc_date, "Order date");
   const docNo = await nextDocNo(c, b, "purchase_order");
-  const po = (await c.query("INSERT INTO purchase_order (branch_id, doc_no, supplier_id, delivery_date, terms, note, created_by, import_declaration_no) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",
-    [b, docNo, supplierId, delivery, optStr(f.terms), optStr(f.note), ctx.userId, decl])).rows[0];
+  const po = (await c.query("INSERT INTO purchase_order (branch_id, doc_no, supplier_id, delivery_date, terms, note, created_by, import_declaration_no, doc_date) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
+    [b, docNo, supplierId, delivery, optStr(f.terms), optStr(f.note), ctx.userId, decl, docDate])).rows[0];
   await audit(c, ctx, "purchase_order", po.id, "created", { doc_no: docNo }, b);
   return { id: po.id as string, docNo };
+}
+
+/** PO second list, 4 Dec: the order date can be changed (backdated) until goods are received against it. */
+export async function setPoDate(ctx: Ctx, poId: string, value: unknown) {
+  const date = txDate(value, "Order date");
+  return withTx(ctx, async (c) => {
+    const po = (await c.query("SELECT * FROM purchase_order WHERE id = $1 FOR UPDATE", [poId])).rows[0];
+    if (!po) throw notFound("Purchase order");
+    if (!can(ctx, "purchasing", "create", po.branch_id) && !can(ctx, "purchasing", "edit", po.branch_id)) throw forbidden();
+    if (["cancelled", "received", "partly_received"].includes(po.status)) throw invalid("The order date can no longer be changed: goods are received, or the order is cancelled.");
+    if (ymd(po.doc_date) === date) return;
+    await c.query("UPDATE purchase_order SET doc_date = $2, version = version + 1 WHERE id = $1", [poId, date]);
+    await audit(c, ctx, "purchase_order", poId, "order_date", { to: date }, po.branch_id);
+  });
 }
 
 /** UAT, 3 Dec: purchase orders need no approval unless the setting purchasing.po_approval is switched on. */
@@ -268,7 +283,7 @@ export async function raiseReorderPo(ctx: Ctx, itemId: string, qty: unknown, sup
   });
 }
 
-export async function listPos(ctx: Ctx, status = "", offset = 0) {
+export async function listPos(ctx: Ctx, status = "", offset = 0, supplierId = "") {
   assertCan(ctx, "purchasing", "view");
   return toChunk(await withTx(ctx, async (c) => {
     // Client, 4 Dec: the stage (Pending receipt, Pending billing, Billed) and the payment status come with each order.
@@ -279,7 +294,8 @@ export async function listPos(ctx: Ctx, status = "", offset = 0) {
               ${PO_STAGE_COLS}
          FROM purchase_order p JOIN supplier s ON s.id = p.supplier_id JOIN branch b ON b.id = p.branch_id ${PO_STAGE_JOINS}) x
         WHERE ($1 = '' OR x.status = $1 OR x.stage = $1 OR ($1 = 'pending_receipt' AND x.status = 'partly_received'))
-        ORDER BY x.created_at DESC ${blockSql(offset)}`, [status])).rows;
+          AND ($2 = '' OR x.supplier_id::text = $2)
+        ORDER BY x.created_at DESC ${blockSql(offset)}`, [status, /^[0-9a-f-]{36}$/i.test(supplierId) ? supplierId : ""])).rows;
     return redact(ctx, rows, { ...PO_COST, ...PO_PAY_COST }, (r) => r.branch_id as string);
   }), offset);
 }
@@ -388,8 +404,9 @@ export async function getPo(ctx: Ctx, id: string) {
          LEFT JOIN job_line jl ON jl.id = pl.job_line_id LEFT JOIN job_card j ON j.id = jl.job_card_id WHERE pl.po_id = $1 ORDER BY pl.line_no`, [id])).rows;
     const grns = (await c.query("SELECT g.*, u.full_name FROM grn g LEFT JOIN app_user u ON u.id = g.received_by WHERE g.po_id = $1 ORDER BY g.received_at", [id])).rows;
     const grnLines = (await c.query(
-      `SELECT gl.id, gl.grn_id, i.part_no, i.description, gl.qty, gl.billed_qty, gl.returned_qty, gl.qty - gl.billed_qty - gl.returned_qty returnable
-         FROM grn_line gl JOIN grn g ON g.id = gl.grn_id JOIN item i ON i.id = gl.item_id WHERE g.po_id = $1 ORDER BY i.part_no`, [id])).rows;
+      `SELECT gl.id, gl.grn_id, coalesce(i.part_no, '—') part_no, coalesce(gl.description, i.description) description, gl.qty, gl.billed_qty, gl.returned_qty,
+              CASE WHEN gl.description IS NULL THEN gl.qty - gl.billed_qty - gl.returned_qty ELSE 0 END returnable
+         FROM grn_line gl JOIN grn g ON g.id = gl.grn_id LEFT JOIN item i ON i.id = gl.item_id WHERE g.po_id = $1 ORDER BY i.part_no NULLS LAST`, [id])).rows;
     const returns = (await c.query(
       `SELECT r.*, g.doc_no grn_no, lv.name_en reason_name, u.full_name FROM supplier_return r JOIN grn g ON g.id = r.grn_id
          LEFT JOIN lookup_value lv ON lv.list = 'supplier_return_reason' AND lv.code = r.reason LEFT JOIN app_user u ON u.id = r.created_by
@@ -402,16 +419,32 @@ export async function getPo(ctx: Ctx, id: string) {
   });
 }
 
+/** A purchase line that is not stock (PO second list, 4 Dec): no item (a described purchase), or a non-stock or service item. */
+const ymd = (v: unknown) => (v instanceof Date ? `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, "0")}-${String(v.getDate()).padStart(2, "0")}` : String(v ?? "").slice(0, 10));
+export const isNonStockLine = (l: { item_id?: string | null; item_type?: string | null }) => !l.item_id || ["non_stock", "service"].includes(l.item_type ?? "");
+
+/**
+ * The transaction date of a purchase document (PO second list, 4 Dec: backdated transactions). Empty is today; it
+ * cannot be in the future. A closed month refuses it when the journal is posted.
+ */
+export function txDate(v: unknown, label = "Date") {
+  const s = str(v);
+  if (!s) return today();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(`${s}T00:00:00Z`))) throw invalid(`${label} is not a valid date.`);
+  if (s > today()) throw invalid(`${label} cannot be in the future.`);
+  return s;
+}
+
 // =====================================================================================
 // Goods received (PU-04) — stock at the order's unit cost; job-linked lines are committed first (PC-08)
 // =====================================================================================
 
-export async function receiveGoods(ctx: Ctx, poId: string, f: { delivery_note?: string; qty: Record<string, unknown>; damaged?: Record<string, unknown>; dot?: Record<string, unknown>; request_key?: string }) {
+export async function receiveGoods(ctx: Ctx, poId: string, f: { delivery_note?: string; qty: Record<string, unknown>; damaged?: Record<string, unknown>; dot?: Record<string, unknown>; request_key?: string; received_date?: string }) {
   type Out = { id: string; docNo: string };
   return withTx(ctx, async (c): Promise<Out> => {
     // A double press or a resend of the same receipt form receives the goods once (a part receipt would otherwise be booked twice).
     if (f.request_key) {
-      const replay = await claimRequest<Out>(c, ctx, f.request_key, "grn", { poId, qty: f.qty, damaged: f.damaged ?? {}, dot: f.dot ?? {}, note: f.delivery_note ?? "" });
+      const replay = await claimRequest<Out>(c, ctx, f.request_key, "grn", { poId, qty: f.qty, damaged: f.damaged ?? {}, dot: f.dot ?? {}, note: f.delivery_note ?? "", ...(f.received_date ? { date: f.received_date } : {}) });
       if (replay) return replay;
       return finishRequest<Out>(c, f.request_key, await receiveGoodsIn(c, ctx, poId, f));
     }
@@ -419,17 +452,22 @@ export async function receiveGoods(ctx: Ctx, poId: string, f: { delivery_note?: 
   });
 }
 
-async function receiveGoodsIn(c: PoolClient, ctx: Ctx, poId: string, f: { delivery_note?: string; qty: Record<string, unknown>; damaged?: Record<string, unknown>; dot?: Record<string, unknown> }) {
+async function receiveGoodsIn(c: PoolClient, ctx: Ctx, poId: string, f: { delivery_note?: string; qty: Record<string, unknown>; damaged?: Record<string, unknown>; dot?: Record<string, unknown>; received_date?: string }) {
   {
     const po = (await c.query("SELECT * FROM purchase_order WHERE id = $1 FOR UPDATE", [poId])).rows[0];
     if (!po) throw notFound("Purchase order");
     if (!can(ctx, "stock", "create", po.branch_id) && !can(ctx, "purchasing", "edit", po.branch_id)) throw forbidden();
     if (!["approved", "partly_received"].includes(po.status)) throw invalid("Goods can be received only on an approved order.");
-    const lines = (await c.query("SELECT pl.*, i.item_type, i.category FROM po_line pl JOIN item i ON i.id = pl.item_id WHERE pl.po_id = $1 AND pl.item_id IS NOT NULL ORDER BY line_no FOR UPDATE OF pl", [poId])).rows;
+    // PO second list, 4 Dec: the date the goods arrived can be an earlier day (backdated); the journal takes it.
+    const date = txDate(f.received_date, "Date received");
+    // Every line is received, non-stock lines too (PO second list): a described line with no item, or a non-stock or
+    // service item, is received without a stock movement, so it can be billed against the order.
+    const lines = (await c.query("SELECT pl.*, i.item_type, i.category FROM po_line pl LEFT JOIN item i ON i.id = pl.item_id WHERE pl.po_id = $1 ORDER BY line_no FOR UPDATE OF pl", [poId])).rows;
     const docNo = await nextDocNo(c, po.branch_id, "grn");
-    const g = (await c.query("INSERT INTO grn (branch_id, doc_no, po_id, supplier_id, delivery_note, received_by) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
-      [po.branch_id, docNo, poId, po.supplier_id, optStr(f.delivery_note), ctx.userId])).rows[0];
+    const g = (await c.query("INSERT INTO grn (branch_id, doc_no, po_id, supplier_id, delivery_note, received_by, received_at) VALUES ($1,$2,$3,$4,$5,$6, CASE WHEN $7::date >= (now() AT TIME ZONE 'Asia/Dubai')::date THEN now() ELSE ($7::date + time '12:00') AT TIME ZONE 'Asia/Dubai' END) RETURNING id",
+      [po.branch_id, docNo, poId, po.supplier_id, optStr(f.delivery_note), ctx.userId, date])).rows[0];
     let total = D(0);
+    let expense = D(0), jobCost = D(0);
     let any = false;
     for (const l of lines) {
       if (!str(f.qty[l.id])) continue;
@@ -438,7 +476,15 @@ async function receiveGoodsIn(c: PoolClient, ctx: Ctx, poId: string, f: { delive
       if (q.eq(0) && dmg.eq(0)) continue;
       if (D(l.received_qty).plus(q).gt(l.qty)) throw invalid(`More than ordered on line ${l.line_no}. Order the extra quantity first.`);
       const unitCost = D(l.net_amount).div(l.qty).toDecimalPlaces(4);
-      if (q.gt(0)) {
+      if (q.gt(0) && isNonStockLine(l)) {
+        any = true;
+        const value = r2(q.mul(unitCost));
+        // No stock: the cost is an expense (or the job's cost of sales when bought for a job) until the bill clears it.
+        if (l.job_line_id) jobCost = jobCost.plus(value); else expense = expense.plus(value);
+        await c.query("INSERT INTO grn_line (grn_id, branch_id, po_line_id, item_id, qty, damaged_qty, unit_cost, value, description) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+          [g.id, po.branch_id, l.id, l.item_id ?? null, q.toFixed(3), dmg.toFixed(3), unitCost.toFixed(4), value.toFixed(2), l.description]);
+        await c.query("UPDATE po_line SET received_qty = received_qty + $2 WHERE id = $1", [l.id, q.toFixed(3)]);
+      } else if (q.gt(0)) {
         any = true;
         const r = await stockIn(c, ctx, { branchId: po.branch_id, itemId: l.item_id, qty: q, unitCost, moveType: "receipt", ref: docNo, preferLineIds: l.job_line_id ? [l.job_line_id] : [] });
         total = total.plus(r.value);
@@ -451,9 +497,10 @@ async function receiveGoodsIn(c: PoolClient, ctx: Ctx, poId: string, f: { delive
       }
     }
     if (!any) throw invalid("Enter the quantity received on at least one line.");
-    await postJournal(c, ctx, { branchId: po.branch_id, date: today(), sourceType: "grn", sourceId: g.id, narration: `${docNo} against ${po.doc_no}`,
-      lines: [{ event: "inventory", debit: total }, { event: "goods_received_clearing", credit: total }] });
-    const open = (await c.query("SELECT count(*) n FROM po_line WHERE po_id = $1 AND item_id IS NOT NULL AND received_qty < qty", [poId])).rows[0].n;
+    await postJournal(c, ctx, { branchId: po.branch_id, date, sourceType: "grn", sourceId: g.id, narration: `${docNo} against ${po.doc_no}`,
+      lines: [{ event: "inventory", debit: total }, { event: "general_expense", debit: expense, narration: "Non-stock lines received" }, { event: "cost_of_sales", debit: jobCost, narration: "Non-stock lines bought for a job" },
+        { event: "goods_received_clearing", credit: total.plus(expense).plus(jobCost) }] });
+    const open = (await c.query("SELECT count(*) n FROM po_line WHERE po_id = $1 AND received_qty < qty", [poId])).rows[0].n;
     await c.query("UPDATE purchase_order SET status = $2, version = version + 1 WHERE id = $1", [poId, Number(open) ? "partly_received" : "received"]);
     await audit(c, ctx, "grn", g.id, "received", { po: po.doc_no, value: total.toFixed(2) }, po.branch_id);
     return { id: g.id as string, docNo: docNo as string };
@@ -479,7 +526,8 @@ export async function returnToSupplier(ctx: Ctx, grnId: string, f: { reason?: st
     const reason = str(f.reason);
     if (!reason || !(await c.query("SELECT 1 FROM lookup_value WHERE list = 'supplier_return_reason' AND code = $1 AND active", [reason])).rowCount) throw invalid("Choose why the parts go back.");
     if (reason === "other" && !optStr(f.note)) throw invalid("Write a note when the reason is Other.");
-    const lines = (await c.query("SELECT gl.*, i.part_no FROM grn_line gl JOIN item i ON i.id = gl.item_id WHERE gl.grn_id = $1 ORDER BY i.part_no FOR UPDATE OF gl", [grnId])).rows;
+    // Only parts that went into stock go back this way (a non-stock line has no stock to send back).
+    const lines = (await c.query("SELECT gl.*, i.part_no FROM grn_line gl JOIN item i ON i.id = gl.item_id WHERE gl.grn_id = $1 AND gl.description IS NULL ORDER BY i.part_no FOR UPDATE OF gl", [grnId])).rows;
     const docNo = await nextDocNo(c, g.branch_id, "supplier_return");
     const r = (await c.query("INSERT INTO supplier_return (branch_id, doc_no, grn_id, supplier_id, reason, note, value, created_by) VALUES ($1,$2,$3,$4,$5,$6,0,$7) RETURNING id",
       [g.branch_id, docNo, grnId, g.supplier_id, reason, optStr(f.note), ctx.userId])).rows[0];
@@ -505,7 +553,7 @@ export async function returnToSupplier(ctx: Ctx, grnId: string, f: { reason?: st
         ...(diff.gt(0) ? [{ event: "stock_writeoff", credit: diff }] : diff.lt(0) ? [{ event: "stock_writeoff", debit: diff.neg() }] : [])] });
     await c.query("UPDATE supplier_return SET value = $2 WHERE id = $1", [r.id, received.toFixed(2)]);
     if (["received", "partly_received"].includes(g.po_status)) {
-      const open = (await c.query("SELECT count(*) n FROM po_line WHERE po_id = $1 AND item_id IS NOT NULL AND received_qty < qty", [g.po_id])).rows[0].n;
+      const open = (await c.query("SELECT count(*) n FROM po_line WHERE po_id = $1 AND received_qty < qty", [g.po_id])).rows[0].n;
       await c.query("UPDATE purchase_order SET status = $2, version = version + 1 WHERE id = $1", [g.po_id, Number(open) ? "partly_received" : "received"]);
     }
     await audit(c, ctx, "grn", grnId, "returned_to_supplier", { doc_no: docNo, reason, value: received.toFixed(2) }, g.branch_id);
@@ -649,9 +697,9 @@ export async function unbilledLines(ctx: Ctx, supplierId: string) {
   assertCan(ctx, "purchasing", "view");
   return withTx(ctx, async (c) => {
     const rows = (await c.query(
-      `SELECT gl.id, g.doc_no grn_no, p.doc_no po_no, i.part_no, pl.description, gl.qty - gl.billed_qty - gl.returned_qty open_qty, gl.unit_cost, gl.branch_id
-         FROM grn_line gl JOIN grn g ON g.id = gl.grn_id JOIN purchase_order p ON p.id = g.po_id JOIN po_line pl ON pl.id = gl.po_line_id JOIN item i ON i.id = gl.item_id
-        WHERE g.supplier_id = $1 AND gl.billed_qty + gl.returned_qty < gl.qty ORDER BY g.received_at, i.part_no`, [supplierId])).rows;
+      `SELECT gl.id, g.doc_no grn_no, p.doc_no po_no, coalesce(i.part_no, 'Non-stock') part_no, pl.description, gl.qty - gl.billed_qty - gl.returned_qty open_qty, gl.unit_cost, gl.branch_id
+         FROM grn_line gl JOIN grn g ON g.id = gl.grn_id JOIN purchase_order p ON p.id = g.po_id JOIN po_line pl ON pl.id = gl.po_line_id LEFT JOIN item i ON i.id = gl.item_id
+        WHERE g.supplier_id = $1 AND gl.billed_qty + gl.returned_qty < gl.qty ORDER BY g.received_at, i.part_no NULLS LAST`, [supplierId])).rows;
     return redact(ctx, rows, LINE_COST, (r) => r.branch_id as string);
   });
 }

@@ -1081,3 +1081,9 @@ html:has(.savebar.sticky),html:has(.main > .nextact){scroll-padding-bottom:150px
 @media(max-width:900px){.backbar{margin:-4px 0 8px}.backbtn{height:36px}}
 @media print{.backbar{display:none!important}}
 @media(max-width:900px){.top>form:not(.search){flex:1 1 100%;order:4}}
+/* Client, 4 Dec: customer Finance figures, Filter button and sortable column heads */
+.card .kpis{gap:10px}.card .kpis .kpi{flex:1 1 170px;box-shadow:none;border:1px solid var(--line,#e5e7eb)}
+.late-text{color:var(--late)}
+a.sorthead{color:inherit;text-decoration:none;white-space:nowrap}a.sorthead:hover{text-decoration:underline}
+details.filterbox>summary{list-style:none;display:inline-flex}details.filterbox>summary::-webkit-details-marker{display:none}
+details.filterbox[open]{flex-basis:100%}

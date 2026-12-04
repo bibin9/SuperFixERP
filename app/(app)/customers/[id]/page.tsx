@@ -7,7 +7,7 @@ import { can } from "@/lib/access";
 import { CustomerForm } from "@/components/CustomerForm";
 import { addVehicleAction, driverAction } from "@/app/actions";
 import { Flash, Link, PageHead, custName, plate, Plate, dt, label, Money, Status, d } from "@/components/ui";
-import { customerTransactions } from "@/lib/services/profile-history";
+import { customerTransactions, customerFinance, sortHistory } from "@/lib/services/profile-history";
 
 export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
@@ -16,8 +16,23 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const { customer: c, vehicles, consents, drivers } = await getCustomer(ctx, id);
   const m = await masters(ctx);
   const tx = await customerTransactions(ctx, id);
+  const fin = await customerFinance(ctx, id);
   const kinds = [...new Set(tx.map((t) => t.kind))];
-  const shown = sp.tx ? tx.filter((t) => t.kind === sp.tx) : tx;
+  // Client, 4 Dec (Section A #5): the type is chosen with a Filter button (with dates), and every column sorts.
+  const dOk = (v?: string) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : "");
+  const from = dOk(sp.from), to = dOk(sp.to);
+  const filtered = tx.filter((t) => (!sp.tx || t.kind === sp.tx) && (!from || t.date >= from) && (!to || t.date <= to));
+  const shown = sortHistory(filtered, sp.sort, sp.dir);
+  const txq = (extra: Record<string, string>) => {
+    const q = new URLSearchParams(Object.entries({ tx: sp.tx ?? "", from, to, sort: sp.sort ?? "", dir: sp.dir ?? "", ...extra }).filter(([, v]) => v));
+    return `${`/customers/${id}`}${q.size ? `?${q}` : ""}#transactions`;
+  };
+  const th = (k: string, text: string, num = false) => {
+    const on = sp.sort === k; const next = on && sp.dir === "asc" ? "desc" : on ? "asc" : k === "date" || k === "amount" ? "desc" : "asc";
+    return <th className={num ? "num" : ""} aria-sort={on ? (sp.dir === "asc" ? "ascending" : "descending") : undefined}>
+      <Link className="sorthead" href={txq({ sort: k, dir: next })} title={`Sort by ${text.toLowerCase()}`}>{text}{on ? (sp.dir === "asc" ? " ▲" : " ▼") : " ↕"}</Link></th>;
+  };
+  const filtering = !!(sp.tx || from || to);
   const back = `/customers/${id}`;
   const vdups = sp.vdups ? JSON.parse(sp.vdups) : null;
   const vf = sp.vform ? JSON.parse(sp.vform) : {};
@@ -68,18 +83,43 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           </details>
         )}
       </div>
+      {/* Client, 4 Dec (Section A #5): the customer's balance (Dr or Cr) and orders not billed yet. */}
+      {fin && <div className="card" id="finance">
+        <h2>Finance</h2>
+        <div className="row kpis">
+          <div className="kpi"><div className="small muted">Balance</div><b className="num">{fin.side ? <><Money v={fin.balance} /> {fin.side}</> : "Nil"}</b>
+            <div className="small muted">{fin.side === "Dr" ? "The customer owes us" : fin.side === "Cr" ? "We hold this for the customer" : "Nothing owed either way"}</div></div>
+          <div className="kpi"><div className="small muted">Open invoices ({fin.openCount})</div><b className="num"><Money v={fin.openInvoices} /></b>
+            {Number(fin.overdue) > 0 && <div className="small late-text">Overdue <Money v={fin.overdue} /></div>}</div>
+          <div className="kpi"><div className="small muted">Held for the customer (Cr)</div><b className="num"><Money v={fin.held} /></b><div className="small muted">Deposits, overpayments and credits</div></div>
+          <div className="kpi"><div className="small muted">Unbilled order value</div><b className="num"><Money v={fin.unbilled} /></b>
+            <div className="small muted">Job cards ({fin.unbilledJobCount}) <Money v={fin.unbilledJobs} /> · Trade orders ({fin.unbilledTradeCount}) <Money v={fin.unbilledTrade} /></div></div>
+          <div className="kpi"><div className="small muted">Credit limit</div><b className="num">{fin.terms > 0 ? <Money v={fin.creditLimit} /> : "Cash customer"}</b>
+            {fin.creditLeft !== null && <div className={`small ${Number(fin.creditLeft) < 0 ? "late-text" : "muted"}`}>Left <Money v={fin.creditLeft} /> ({fin.terms} days)</div>}</div>
+        </div>
+        {can(ctx, "accounting", "view") && <p className="small" style={{ marginTop: 8 }}><Link href={`/accounts/statement?party=customer&id=${id}`}>Open the customer statement</Link></p>}
+      </div>}
       {/* Client list, 4 Dec: every transaction of the customer, each opening its own screen. */}
       <div className="card" id="transactions">
-        <h2>Transactions</h2>
-        {tx.length > 0 && <div className="tabs">
-          <Link className={!sp.tx ? "on" : ""} href={`${back}#transactions`}>All ({tx.length})</Link>
-          {kinds.map((k) => <Link key={k} className={sp.tx === k ? "on" : ""} href={`${back}?tx=${encodeURIComponent(k)}#transactions`}>{k} ({tx.filter((t) => t.kind === k).length})</Link>)}
-        </div>}
+        <div className="row" style={{ alignItems: "center" }}>
+          <h2 style={{ margin: 0 }}>Transactions</h2>
+          {tx.length > 0 && <details className="shrink filterbox" open={false}>
+            <summary className="btn ghost sm">Filter{filtering ? " (on)" : ""}</summary>
+            <form method="get" action={`${back}#transactions`} className="row" style={{ marginTop: 8, alignItems: "flex-end" }}>
+              <div className="field"><label htmlFor="tx-type">Transaction type</label><select id="tx-type" name="tx" defaultValue={sp.tx ?? ""} data-add="off"><option value="">All types ({tx.length})</option>{kinds.map((k) => <option key={k} value={k}>{k} ({tx.filter((t) => t.kind === k).length})</option>)}</select></div>
+              <div className="field"><label htmlFor="tx-from">From</label><input id="tx-from" type="date" name="from" defaultValue={from} /></div>
+              <div className="field"><label htmlFor="tx-to">To</label><input id="tx-to" type="date" name="to" defaultValue={to} /></div>
+              {sp.sort && <input type="hidden" name="sort" value={sp.sort} />}{sp.dir && <input type="hidden" name="dir" value={sp.dir} />}
+              <div className="shrink"><button className="btn sm">Apply</button></div>
+            </form>
+          </details>}
+          {filtering && <div className="shrink small">{[sp.tx, from && `from ${d(from)}`, to && `to ${d(to)}`].filter(Boolean).join(" · ")} · <Link href={txq({ tx: "", from: "", to: "" })}>Clear filter</Link></div>}
+        </div>
         {shown.length > 0 ? <div className="tablewrap"><table>
-          <thead><tr><th>Type</th><th>Number</th><th>Date</th><th>Branch</th><th>Status</th><th className="num">Amount (AED)</th><th>Details</th></tr></thead>
+          <thead><tr>{th("kind", "Type")}{th("doc_no", "Number")}{th("date", "Date")}{th("branch", "Branch")}{th("status", "Status")}{th("amount", "Amount (AED)", true)}{th("note", "Details")}</tr></thead>
           <tbody>{shown.map((t, k) => <tr key={t.kind + (t.doc_no ?? "") + k}><td>{t.kind}</td><td><Link href={t.href}>{t.doc_no ?? "pending"}</Link></td><td className="small">{d(t.date)}</td><td>{t.branch}</td>
             <td>{t.status ? <Status s={t.status} /> : ""}</td><td className="num">{t.amount != null ? <Money v={t.amount} /> : ""}</td><td className="small muted">{t.note ?? ""}</td></tr>)}</tbody>
-        </table></div> : <p className="small muted">No transactions yet.</p>}
+        </table></div> : <p className="small muted">{tx.length ? "No transactions match the filter." : "No transactions yet."}</p>}
       </div>
       {c.customer_type !== "individual" && <div className="card" id="drivers"><h2>Approved drivers</h2>
         <p className="small muted">People this account allows to bring in and collect its cars. Their names are offered at delivery.</p>

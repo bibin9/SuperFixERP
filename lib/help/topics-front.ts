@@ -538,7 +538,7 @@ export const FRONT: HelpTopic[] = [
     parts: [
       { h: "Read the stock list", steps: [
         "Open **Parts, Stock by branch** (the item report). Type a part number or description and press **Filter**.",
-        "**On hand** is what is on the shelf. **Committed** is set aside for approved job cards. **Reserved** is set aside for a transfer order to another branch: the supplying branch approved it and has not dispatched it yet. **Free** (on hand less committed less reserved) is what you can still sell, quote or transfer.",
+        "**On hand** is what is on the shelf. **Committed** is everything booked: set aside for approved job cards, and for transfer orders to other branches that were approved and not dispatched yet. **Free** (on hand less committed) is what you can still sell, quote or transfer.",
         "Press a part to open its stock ledger at that branch: every movement in and out with the document.",
         "Press **Item profile** under a part to see its brand and group, the stock at each branch, every inward and outward transaction, and the orders, quotations and invoices that list it. Each document opens with one press.",
       ] },

@@ -457,13 +457,18 @@ export async function saveMasterAction(fd: FormData) {
   const ctx = await requireCtx();
   const key = String(fd.get("$master"));
   const editKey = fd.get("$key") ? String(fd.get("$key")) : null;
-  const back = editKey ? `/admin/masters/${key}?edit=${encodeURIComponent(editKey)}` : `/admin/masters/${key}`;
-  await run(back, async () => { await saveMaster(ctx, key, obj(fd), editKey); return `/admin/masters/${key}?ok=Saved`; });
+  const base = masterBase(key, fd);
+  const back = editKey ? `${base}?edit=${encodeURIComponent(editKey)}` : base;
+  await run(back, async () => { await saveMaster(ctx, key, obj(fd), editKey); return `${base}?ok=Saved`; });
 }
 export async function masterActiveAction(fd: FormData) {
   const ctx = await requireCtx();
   const key = String(fd.get("$master"));
-  await run(`/admin/masters/${key}`, () => setMasterActive(ctx, key, String(fd.get("$key")), fd.get("active") === "true"), "Updated");
+  await run(masterBase(key, fd), () => setMasterActive(ctx, key, String(fd.get("$key")), fd.get("active") === "true"), "Updated");
+}
+/** Client, 4 Dec: the Chart of accounts also has its own screen under Accounting, and its forms return there. */
+function masterBase(key: string, fd: FormData) {
+  return key === "accounts" && String(fd.get("$back") ?? "").startsWith("/accounts/chart") ? "/accounts/chart" : `/admin/masters/${key}`;
 }
 
 // ---------- quick PIN on bay tablets ----------
