@@ -6,6 +6,7 @@ import { quickAddAction } from "@/app/actions-quick";
 import type { QuickSpec, QField } from "@/lib/services/quick-add";
 import { VinField } from "./VinField";
 import { cleanIdNumber, idRule } from "@/lib/id-rules";
+import { useBackdropClose } from "./backdrop";
 
 const initial = (fields: QField[]) => Object.fromEntries(fields.map((f) => [f.name, f.def ?? ""]));
 
@@ -46,6 +47,7 @@ export function QuickAdd({ spec, target, ownerFrom, owner, label = "+ New", go, 
     requestAnimationFrame(() => dlg.current?.showModal());
   };
   const close = () => dlg.current?.close();
+  const backdrop = useBackdropClose(dlg, close);
   // A change clears the fields whose options depend on it (the ID type follows the country, the plate code the emirate).
   const set = (name: string, v: string) => setVals((cur) => ({ ...cur, [name]: v,
     ...Object.fromEntries(spec.fields.filter((x) => x.dep?.on === name).map((x) => [x.name, ""])),
@@ -87,7 +89,7 @@ export function QuickAdd({ spec, target, ownerFrom, owner, label = "+ New", go, 
     <>
       <button ref={btn} type="button" className={className ?? "btn ghost sm quickadd"} data-quickadd={spec.kind} onClick={open} aria-label={`${spec.title}`}>{label}</button>
       {mounted && createPortal(
-        <dialog ref={dlg} className="popup" aria-label={spec.title} onClick={(e) => { if (e.target === dlg.current) close(); }}>
+        <dialog ref={dlg} className="popup" aria-label={spec.title} {...backdrop}>
           <div className="popup-head"><div className="popup-title" role="heading" aria-level={2}>{spec.title}</div><button type="button" className="popup-x" onClick={close} aria-label="Close">×</button></div>
           <form onSubmit={(e) => { e.preventDefault(); e.stopPropagation(); save(e.currentTarget); }}>
             {err && <div className="flash err" role="alert">{err}</div>}

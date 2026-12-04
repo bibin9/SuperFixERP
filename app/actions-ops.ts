@@ -107,9 +107,12 @@ export async function poLineAction(fd: FormData) {
 export async function poSaveOrderAction(fd: FormData) {
   const ctx = await requireCtx();
   const id = String(fd.get("po_id"));
-  await run(`/purchasing/${id}`, async () => {
+  // UAT, 4 Dec: the order can be finished from the job card's popup; the user then stays on the job card.
+  const stay = String(fd.get("$back") || "");
+  await run(stay || `/purchasing/${id}`, async () => {
     await pu.updatePoLines(ctx, id, obj(fd));
     const s = await pu.submitPo(ctx, id);
+    if (stay) return withQ(stay, "ok", s === "approved" ? "Purchase order saved: ready to send to the supplier and to receive" : "Purchase order sent for approval");
     return `/purchasing/${id}?ok=${s === "approved" ? encodeURIComponent("Order saved: ready to send to the supplier and to receive") : "Sent+for+approval"}`;
   });
 }
@@ -117,11 +120,13 @@ export async function poStepAction(fd: FormData) {
   const ctx = await requireCtx();
   const id = String(fd.get("po_id"));
   const step = String(fd.get("step"));
-  await run(`/purchasing/${id}`, async () => {
+  const stay = String(fd.get("$back") || "");
+  await run(stay || `/purchasing/${id}`, async () => {
     if (step === "submit") await pu.updatePoLines(ctx, id, obj(fd));
     if (step === "submit") { const s = await pu.submitPo(ctx, id); return `/purchasing/${id}?ok=${s === "approved" ? encodeURIComponent("Order saved: ready to send to the supplier and to receive") : "Sent for approval"}`; }
     if (step === "cancel") await pu.cancelPo(ctx, id);
     if (step === "return") { const r = await pu.returnToSupplier(ctx, String(fd.get("grn_id")), { reason: String(fd.get("reason") ?? ""), note: String(fd.get("note") ?? ""), qty: keyed(fd, "rq") }); return `/purchasing/${id}?ok=${encodeURIComponent(`${r.docNo}: parts returned to the supplier`)}`; }
+    if (step === "receive" && stay) { const g = await pu.receiveGoods(ctx, id, { delivery_note: String(fd.get("delivery_note") ?? ""), qty: keyed(fd, "qty"), request_key: String(fd.get("request_key") ?? "") || undefined }); return withQ(stay, "ok", `${g.docNo}: part received and kept for this job. Issue it from the line`); }
     if (step === "receive") { const g = await pu.receiveGoods(ctx, id, { delivery_note: String(fd.get("delivery_note") ?? ""), qty: keyed(fd, "qty"), damaged: keyed(fd, "damaged"), dot: keyed(fd, "dot"), request_key: String(fd.get("request_key") ?? "") || undefined }); return `/purchasing/${id}?ok=${encodeURIComponent(`${g.docNo} received into stock`)}`; }
   }, step === "cancel" ? "Cancelled" : undefined);
 }

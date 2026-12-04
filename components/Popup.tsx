@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { useBackdropClose } from "./backdrop";
 
 /**
  * A sub-task in a popup over the page. The forms inside are ordinary server-action forms: they save and
@@ -50,12 +51,13 @@ export function Popup({ label, title, children, className, wide, id, noButton }:
     if (id && window.location.hash === `#${id}`) history.replaceState(history.state, "", window.location.pathname + window.location.search);
   }
 
+  const backdrop = useBackdropClose(ref, close, busy);
   return (
     <>
       <dialog ref={ref} className={`popup${wide ? " wide" : ""}`} aria-label={title} aria-busy={busy}
         // Closed any way (×, outside click or Esc): forget "#id" so the same next-step button opens it again.
         onClose={() => { if (id && window.location.hash === `#${id}`) history.replaceState(history.state, "", window.location.pathname + window.location.search); }}
-        onClick={(e) => { if (e.target === ref.current && !busy) close(); }}
+        {...backdrop}
         onSubmit={(e) => {
           // A second press (or Enter) while the first save is still running would save the same thing twice.
           if (saving.current) { e.preventDefault(); return; }
