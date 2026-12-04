@@ -34,6 +34,7 @@ import { cookies } from "next/headers";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { getStyle, modeFrom, myMenuLayout } from "@/lib/services/style";
 import { MenuChoice } from "@/components/MenuChoice";
+import { BackBar } from "@/components/BackBar";
 import { RecentDocs } from "@/components/RecentDocs";
 
 export const dynamic = "force-dynamic";
@@ -147,6 +148,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     .map((g) => ctx.pinOnly ? { ...g, items: g.items.filter((i) => i.href === "/my-jobs") } : g)
     .filter((g) => g.items.length);
   const alerts = ctx.pinOnly ? [] : await alertsFor(ctx);
+  // Screens that are in the menu (for anyone): they show no Back button; every screen below them does.
+  const menuPaths = [...new Set(menu.flatMap(([, items]) => items.map((i) => i[0].split(/[?#]/)[0])).filter((h) => h && !h.startsWith("--")))];
   // "Find a feature": every screen in this person's menu, then every guide page they can use.
   const sees = accessChecker(ctx);
   const features: Feature[] = [
@@ -204,7 +207,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </header>
         </div>
         <div>
-          <main className="main">{children}</main>
+          <main className="main"><BackBar menu={menuPaths} />{children}</main>
           {/* Labels the phone card lists before first paint, so nothing shifts when the page hydrates. */}
           <script dangerouslySetInnerHTML={{ __html: PHONE_TABLES_INLINE }} /><PhoneTables /><ListPager user={ctx.userId} defaultSize={pageSize} /><RecentSearch user={ctx.userId} /><AutoLabels /><AddNewEverywhere kinds={quickKinds(ctx)} /><SearchSelects /><FileSizeGuard /><Suspense fallback={null}><FormErrors /><ScrollTopAfterSave /><KeepPlace /></Suspense><LiveTotals /><FieldRules />
         </div>
@@ -258,7 +261,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             </div>
           </details>
         </header>
-        <main className="main">{children}</main>
+        <main className="main"><BackBar menu={menuPaths} />{children}</main>
         {/* Labels the phone card lists before first paint, so nothing shifts when the page hydrates. */}
         <script dangerouslySetInnerHTML={{ __html: PHONE_TABLES_INLINE }} /><PhoneTables /><ListPager user={ctx.userId} defaultSize={pageSize} /><RecentSearch user={ctx.userId} /><AutoLabels /><AddNewEverywhere kinds={quickKinds(ctx)} /><SearchSelects /><FileSizeGuard /><Suspense fallback={null}><FormErrors /><ScrollTopAfterSave /><KeepPlace /></Suspense><LiveTotals /><FieldRules />
       </div>

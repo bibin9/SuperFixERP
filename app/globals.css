@@ -1074,3 +1074,9 @@ html:has(.savebar.sticky),html:has(.main > .nextact){scroll-padding-bottom:150px
 .rd-pop a{display:flex!important;flex-direction:column;gap:1px}
 .rd-pop .rd-t{font-weight:600;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rd-pop .rd-s{font-size:12px;color:var(--muted)}
+/* Client, 4 Dec: one Back button, top left, on every screen below a menu screen */
+.backbar{margin:-6px 0 8px}
+.backbtn{display:inline-flex;align-items:center;gap:4px;height:32px;padding:0 12px 0 8px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--ink2);font-weight:500;font-size:13.5px}
+.backbtn:hover{text-decoration:none;border-color:#c9d3e0;color:var(--ink)}
+@media(max-width:900px){.backbar{margin:-4px 0 8px}.backbtn{height:36px}}
+@media print{.backbar{display:none!important}}
