@@ -996,6 +996,7 @@ html:has(.savebar.sticky),html:has(.main > .nextact){scroll-padding-bottom:150px
   .tnav .tbtn{width:100%;padding:11px 12px}
   .tnav .tdrop{display:block;position:static;box-shadow:none;border:0;background:none;padding:0 0 6px 10px;max-height:none}
   .tnav .tbtn{font-size:10.5px;text-transform:uppercase;letter-spacing:1.1px;color:#7f93b0;cursor:default;padding:12px 12px 4px}.tnav .tbtn:hover,.tnav .tgrp.open .tbtn{background:none;color:#7f93b0}.tgrp.here .tbtn{box-shadow:none}
+  .tnav .tdrop .navsub{border-top-color:rgba(148,163,184,.25)}
   .tnav .tdrop a{color:#c6d2e3}.tnav .tdrop a.on{background:rgba(236,53,66,.22);color:#fff}
   .app-top .topwrap{position:static}
   .side .side-powered{display:none}.navtoggle:checked~.side-powered{display:flex}
