@@ -1,7 +1,7 @@
 import { OlderRows } from "@/components/OlderRows";
 import { offsetOf } from "@/lib/paging";
 import { requireCtx } from "@/lib/session";
-import { can } from "@/lib/access";
+import { can, listScope } from "@/lib/access";
 import { listQuotations, quotationCounts, QUOTE_TABS } from "@/lib/services/quote-flow";
 import { Flash, Link, Money, PageHead, Status, custName, Plate } from "@/components/ui";
 import { ListToolbar } from "@/components/ListToolbar";
@@ -10,7 +10,7 @@ import { ListToolbar } from "@/components/ListToolbar";
 export default async function Quotations({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
   const sp = await searchParams;
-  const [rows, counts] = await Promise.all([listQuotations(ctx, sp.status ?? "", sp.q ?? "", offsetOf(sp)), quotationCounts(ctx)]);
+  const [rows, counts] = await Promise.all([listQuotations(listScope(ctx), sp.status ?? "", sp.q ?? "", offsetOf(sp)), quotationCounts(listScope(ctx))]);
   return (
     <>
       <PageHead title="Quotations" sub="Each enquiry's quotation, from draft to job card. Ready to send means saved but not yet sent to the customer.">

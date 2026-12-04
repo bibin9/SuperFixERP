@@ -2,7 +2,7 @@ import { OlderRows } from "@/components/OlderRows";
 import { offsetOf } from "@/lib/paging";
 import { requireCtx } from "@/lib/session";
 import { listEnquiries, enquiryCounts } from "@/lib/services/enquiries";
-import { can } from "@/lib/access";
+import { can, listScope } from "@/lib/access";
 import { Flash, Link, Money, PageHead, EnquiryStatus, custName, dt, Plate } from "@/components/ui";
 import { ListToolbar } from "@/components/ListToolbar";
 
@@ -15,7 +15,7 @@ export default async function Enquiries({ searchParams }: { searchParams: Promis
   const chip = sp.status ?? (sp.q ? "all" : "active");
   const status = chip === "all" ? "" : chip;
   const multi = ctx.allBranches || ctx.branchIds.length > 1;
-  const [rows, counts] = await Promise.all([listEnquiries(ctx, status, sp.q ?? "", offsetOf(sp)), enquiryCounts(ctx)]);
+  const [rows, counts] = await Promise.all([listEnquiries(listScope(ctx), status, sp.q ?? "", offsetOf(sp)), enquiryCounts(listScope(ctx))]);
   return (
     <>
       <PageHead title="Enquiries" sub="Every job starts here: enquiry, then quotation, then the customer's approval, then the job card.">

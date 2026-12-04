@@ -4,7 +4,7 @@ import { chequeAction } from "@/app/actions-billing";
 import { Flash, Money, PageHead, Status, d, dt } from "@/components/ui";
 import { BillingTabs } from "@/components/BillingTabs";
 import { ConfirmButton } from "@/components/ConfirmButton";
-import { can } from "@/lib/access";
+import { can, listScope } from "@/lib/access";
 
 const TABS: [string, string][] = [["held", "On hand"], ["cleared", "Cleared"], ["bounced", "Returned"], ["", "All"]];
 
@@ -12,7 +12,7 @@ export default async function Cheques({ searchParams }: { searchParams: Promise<
   const ctx = await requireCtx();
   const sp = await searchParams;
   const st = TABS.some(([k]) => k === sp.status) ? sp.status ?? "held" : "held";
-  const rows = await listCheques(ctx, st);
+  const rows = await listCheques(listScope(ctx), st);
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dubai" });
   return (
     <>

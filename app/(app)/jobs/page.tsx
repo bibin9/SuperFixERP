@@ -2,7 +2,7 @@ import { OlderRows } from "@/components/OlderRows";
 import { offsetOf } from "@/lib/paging";
 import { requireCtx } from "@/lib/session";
 import { listJobs, jobCounts, STATUS_LABEL } from "@/lib/services/jobs";
-import { can } from "@/lib/access";
+import { can, listScope } from "@/lib/access";
 import { Flash, Link, PageHead, Status, custName, Plate, dt } from "@/components/ui";
 import { ListToolbar } from "@/components/ListToolbar";
 
@@ -15,7 +15,7 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<Rec
   // The work queue opens on the jobs still in the workshop (UAT, 3 Dec); closed jobs stay one tap away under All.
   const chip = sp.status ?? (sp.q ? "all" : "active");
   const status = chip === "all" ? "" : chip;
-  const [rows, counts] = await Promise.all([listJobs(ctx, status, sp.q ?? "", offsetOf(sp)), jobCounts(ctx)]);
+  const [rows, counts] = await Promise.all([listJobs(listScope(ctx), status, sp.q ?? "", offsetOf(sp)), jobCounts(listScope(ctx))]);
   const multi = ctx.allBranches || ctx.branchIds.length > 1;
   const tech = !can(ctx, "jobs", "view");
   const cards = sp.view === "cards";

@@ -1,7 +1,7 @@
 import { requireCtx } from "@/lib/session";
 import { listTransfers } from "@/lib/services/stock-ops";
 import { masters } from "@/lib/services/masters";
-import { can } from "@/lib/access";
+import { can, listScope } from "@/lib/access";
 import { requestTransferAction } from "@/app/actions-ops";
 import { Flash, Link, PageHead, Status, dt, label } from "@/components/ui";
 import { StockTabs } from "@/components/StockTabs";
@@ -13,7 +13,7 @@ const STATES = ["", "requested", "approved", "dispatched", "received", "rejected
 export default async function Transfers({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
   const sp = await searchParams;
-  const rows = await listTransfers(ctx, sp.status ?? "");
+  const rows = await listTransfers(listScope(ctx), sp.status ?? "");
   const m = await masters(ctx);
   const here = ctx.currentBranchId;
   // Client list, 4 Dec: "New transfer order" is a button at the top of the screen, not only a folded section.
