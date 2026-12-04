@@ -71,7 +71,8 @@ export async function saveStyle(ctx: Ctx, f: Record<string, unknown>, logoFile?:
   pick("default_mode", ["light", "dark", "auto"]);
   pick("text_size", ["small", "normal", "large"]);
   pick("density", ["comfortable", "compact"]);
-  pick("menu_layout", ["top", "left"]);
+  // Menu position: kept as it is when the form does not send it.
+  if (f.menu_layout !== undefined) pick("menu_layout", ["top", "left"]);
   const name = str(f.app_name), tag = str(f.app_tagline);
   if (!name) throw invalid("Type the name shown in the menu.", { field: "app_name" });
   if (name.length > 30 || tag.length > 60) throw invalid("The name can be 30 characters and the line under it 60.", { field: "app_name" });
