@@ -27,6 +27,8 @@ const STATUS_COLOR: Record<string, string> = {
   settled: "green", overdue: "red", scheduled: "", on_the_way: "violet", completed: "green", no_show: "red", checked_in: "green", issued: "amber", finished: "green", loaded: "amber", active: "green", disposed: "grey",
   calculated: "amber", wps_created: "violet", paid: "green", left: "grey", present: "green", absent: "red", late: "amber", early_leave: "amber", missing_out: "amber",
   leave: "violet", off: "grey", holiday: "grey", worked_off_day: "violet", worked_holiday: "violet", not_in_yet: "", interview: "amber", offer: "violet", hired: "green", applied: "",
+  // Client, 4 Dec: purchase order stages and bill payment status; a voucher replaced by a corrected one.
+  pending_receipt: "amber", pending_billing: "violet", billed: "green", unpaid: "red", partly_paid: "amber", amended: "grey",
 };
 
 const WORDS: Record<string, string> = {

@@ -40,10 +40,10 @@ export default async function Stock({ searchParams }: { searchParams: Promise<Re
       <div className="card">
         <form className="row" style={{ marginBottom: 10 }}><div className="field"><label htmlFor="q">Search parts</label><input id="q" name="q" defaultValue={sp.q} placeholder="Part no., barcode, OEM no., description or vehicle" /></div><button className="btn ghost shrink">Filter</button></form>
         <table>
-          <thead><tr><th>Part</th><th>Branch</th><th className="num">On hand</th><th className="num" title="Set aside for approved job cards">Committed</th><th className="num" title="Set aside for an approved transfer order to another branch, not dispatched yet">Reserved</th><th className="num">Free</th>{cost && <th className="num">Avg cost</th>}{cost && <th className="num">Value</th>}</tr></thead>
+          <thead><tr><th>Part</th><th>Branch</th><th className="num">On hand</th><th className="num" title="Set aside for approved job cards">Committed</th><th className="num" title="Set aside for an approved transfer order to another branch, not dispatched yet">Reserved</th><th className="num">Free</th><th className="num" title="Ordered from suppliers on saved purchase orders, not received yet">On order</th>{cost && <th className="num">Avg cost</th>}{cost && <th className="num">Value</th>}</tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={r.item_id + r.branch_code}><td><Link href={`/stock/ledger?item=${r.item_id}&branch=${r.branch_id}`}>{r.part_no}</Link><div className="small muted">{r.description}</div><Link className="small" href={`/stock/items/${r.item_id}`}>Item profile</Link></td><td>{r.branch_code}</td>
-              <td className="num">{D(r.on_hand).toString()}</td><td className="num">{D(r.committed).toString()}</td><td className="num">{D(r.reserved).toString()}</td><td className="num"><b>{D(r.free).toString()}</b></td>
+              <td className="num">{D(r.on_hand).toString()}</td><td className="num">{D(r.committed).toString()}</td><td className="num">{D(r.reserved).toString()}</td><td className="num"><b>{D(r.free).toString()}</b></td><td className="num">{D(r.on_order ?? 0).toString()}</td>
               {cost && <td className="num">{"avg_cost" in r ? <Money v={r.avg_cost} /> : <span className="muted">—</span>}</td>}
               {cost && <td className="num">{"stock_value" in r ? <Money v={r.stock_value} /> : <span className="muted">—</span>}</td>}</tr>
           ))}</tbody>

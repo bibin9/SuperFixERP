@@ -9,7 +9,7 @@ export default async function ItemProfile({ params, searchParams }: { params: Pr
   const ctx = await requireCtx();
   const { id } = await params;
   const sp = await searchParams;
-  const { item: i, stock, moves, docs, cost } = await itemProfile(ctx, id);
+  const { item: i, stock, onOrder, moves, docs, cost } = await itemProfile(ctx, id);
   const dir = sp.dir === "in" || sp.dir === "out" ? sp.dir : "";
   const shown = moves.filter((m) => !dir || (dir === "in" ? D(m.qty_in).gt(0) : D(m.qty_out).gt(0)));
   const base = `/stock/items/${id}`;
@@ -20,10 +20,17 @@ export default async function ItemProfile({ params, searchParams }: { params: Pr
       </PageHead>
       <StockTabs at="/stock" />
       <div className="card"><h2>Stock at each branch</h2>
-        {stock.length ? <table><thead><tr><th>Branch</th><th className="num">On hand</th><th className="num">Committed to jobs</th><th className="num">Reserved for transfers</th><th className="num">Free</th><th></th></tr></thead>
-          <tbody>{stock.map((s) => <tr key={s.branch_id}><td>{s.code} · {s.name_en}</td><td className="num">{D(s.on_hand).toString()}</td><td className="num">{D(s.committed).toString()}</td><td className="num">{D(s.reserved).toString()}</td><td className="num"><b>{D(s.free).toString()}</b></td>
+        {stock.length ? <table><thead><tr><th>Branch</th><th className="num">On hand</th><th className="num">Committed to jobs</th><th className="num">Reserved for transfers</th><th className="num">Free</th><th className="num" title="Ordered from suppliers on saved purchase orders, not received yet">On order</th><th></th></tr></thead>
+          <tbody>{stock.map((s) => <tr key={s.branch_id}><td>{s.code} · {s.name_en}</td><td className="num">{D(s.on_hand).toString()}</td><td className="num">{D(s.committed).toString()}</td><td className="num">{D(s.reserved).toString()}</td><td className="num"><b>{D(s.free).toString()}</b></td><td className="num">{D(s.on_order).gt(0) ? <b>{D(s.on_order).toString()}</b> : "0"}</td>
             <td>{ctx.branchIds.includes(s.branch_id) && <Link className="small" href={`/stock/ledger?item=${id}&branch=${s.branch_id}`}>Stock ledger</Link>}</td></tr>)}</tbody></table>
           : <p className="small muted">Not stocked at any branch yet.</p>}
+      </div>
+      {/* Client, 4 Dec: the open purchase orders behind the On order quantity. */}
+      <div className="card" id="on-order"><h2>On order from suppliers</h2>
+        {onOrder.length ? <table><thead><tr><th>Purchase order</th><th>Branch</th><th>Supplier</th><th>Delivery</th><th className="num">Still to come</th></tr></thead>
+          <tbody>{onOrder.map((o) => <tr key={o.id}><td><Link href={`/purchasing/${o.id}`}>{o.doc_no}</Link></td><td>{o.branch}</td><td>{o.supplier}</td>
+            <td className="small">{o.delivery_date ? d(new Date(o.delivery_date).toISOString().slice(0, 10)) : "—"}</td><td className="num">{D(o.qty).toString()}</td></tr>)}</tbody></table>
+          : <p className="small muted">Nothing on order.</p>}
       </div>
       <div className="card" id="moves"><h2>Inward and outward transactions</h2>
         <div className="tabs">

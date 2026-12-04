@@ -1057,3 +1057,20 @@ html:has(.savebar.sticky),html:has(.main > .nextact){scroll-padding-bottom:150px
   .brand.brand-co{padding:8px 0}
   .side .brand.brand-co{padding:8px 12px}
 }
+/* Client, 4 Dec: the next step on a purchase order (Receive into stock / Pending receipt, Enter the bill). */
+.po-nextcard{border-left:4px solid var(--green,#16a34a)}
+.po-nextcard .row{gap:12px;flex-wrap:wrap}
+/* Client, 4 Dec: Home as a button of its own, outside the menu sections (top bar, and the header with the left menu). */
+.homebtn{display:inline-flex;align-items:center;gap:6px;flex:none;font-size:13.5px;font-weight:600;color:#fff;background:var(--navy2,#1e3a5f);border:1px solid rgba(255,255,255,.18);padding:8px 12px;border-radius:9px;white-space:nowrap;text-decoration:none}
+.homebtn:hover{background:var(--red);color:#fff;text-decoration:none}
+.homebtn-light{color:var(--ink);background:var(--card,#fff);border:1px solid var(--line,#e5e7eb)}
+.homebtn-light:hover{color:#fff}
+/* Client, 4 Dec: recently opened documents. */
+.recent-docs>summary{display:inline-flex;align-items:center;gap:5px;list-style:none}
+.recent-docs>summary::-webkit-details-marker{display:none}
+.rd-pop{min-width:300px;max-width:380px;max-height:70vh;overflow:auto}
+.rd-h{display:flex;justify-content:space-between;align-items:center;padding:6px 12px}
+.rd-h .rd-clear{width:auto;padding:2px 8px;font-size:12px;color:var(--blue,#2563eb)}
+.rd-pop a{display:flex!important;flex-direction:column;gap:1px}
+.rd-pop .rd-t{font-weight:600;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rd-pop .rd-s{font-size:12px;color:var(--muted)}

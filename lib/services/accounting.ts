@@ -50,8 +50,12 @@ export async function bankAccounts(ctx: Ctx) {
 export type VoucherLineIn = { account_id: string; debit?: unknown; credit?: unknown; party_id?: string; narration?: string };
 export const VOUCHER_TYPES: Record<string, string> = { journal: "Journal", payment: "Payment", receipt: "Receipt", contra: "Contra (cash and bank)", debit_note: "Debit note", credit_note: "Credit note" };
 
-export async function createVoucher(ctx: Ctx, f: { voucher_type: string; voucher_date: string; narration: string; lines: VoucherLineIn[]; attachment_id?: string | null }) {
-  const b = here(ctx);
+export async function createVoucher(ctx: Ctx, f: { voucher_type: string; voucher_date: string; narration: string; lines: VoucherLineIn[]; attachment_id?: string | null; amends_id?: string | null }) {
+  // Client, 4 Dec: editing a saved voucher saves a corrected voucher that replaces it, at the same branch.
+  const amendsId = optStr(f.amends_id);
+  const orig = amendsId ? await withTx(ctx, async (c) => (await c.query("SELECT id, branch_id FROM voucher WHERE id = $1", [amendsId])).rows[0]) : null;
+  if (amendsId && !orig) throw notFound("Voucher");
+  const b = orig ? orig.branch_id as string : here(ctx);
   assertCan(ctx, "accounting", "create", b);
   if (!VOUCHER_TYPES[f.voucher_type]) throw invalid("Choose the voucher type.");
   if (!isDate(f.voucher_date)) throw invalid("Enter the voucher date.");
@@ -92,11 +96,34 @@ export async function createVoucher(ctx: Ctx, f: { voucher_type: string; voucher
       await c.query("INSERT INTO voucher_line (voucher_id, branch_id, line_no, account_id, debit, credit, customer_id, supplier_id, narration) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
         [v.id, b, i + 1, l.acc.id, l.debit.toFixed(2), l.credit.toFixed(2), l.customerId, l.supplierId, l.narration]);
     }
-    await audit(c, ctx, "voucher", v.id, "submitted", { type: f.voucher_type, total: dr.toFixed(2) }, b);
+    if (orig) await startAmendment(c, ctx, orig.id, v.id);
+    await audit(c, ctx, "voucher", v.id, "submitted", { type: f.voucher_type, total: dr.toFixed(2), ...(orig ? { amends: orig.id } : {}) }, b);
     const r = await submitForApproval(c, ctx, { docType: "voucher", docId: v.id, docRef: `${VOUCHER_TYPES[f.voucher_type]} voucher: ${narration.slice(0, 60)}`, branchId: b, amount: dr.toFixed(2), summary: { reason: narration } });
     if (r.status === "approved") await postVoucher(c, ctx, v.id);
     return { id: v.id as string, status: r.status === "approved" ? "posted" : "pending_approval" };
   });
+}
+
+/** Which saved vouchers can be edited: one waiting for approval, a rejected one, or a posted one, while no other correction of it is open. */
+export function voucherEditable(v: { status: string; amended_by_id?: string | null }, pendingFix: unknown) {
+  return ["pending_approval", "rejected", "posted"].includes(v.status) && !v.amended_by_id && !pendingFix;
+}
+
+/**
+ * Links a corrected voucher to the one it replaces. One waiting for approval is withdrawn (its approval is recalled)
+ * and a rejected one is closed at once: both become "amended". A posted one stays in the books until the
+ * correction is posted; postVoucher then reverses it on its own date.
+ */
+async function startAmendment(c: PoolClient, ctx: Ctx, origId: string, newId: string) {
+  const o = (await c.query("SELECT * FROM voucher WHERE id = $1 FOR UPDATE", [origId])).rows[0];
+  const open = (await c.query("SELECT doc_no FROM voucher WHERE amends_id = $1 AND status = 'pending_approval' AND id <> $2", [origId, newId])).rows[0];
+  if (!voucherEditable(o, open)) throw invalid(o.status === "amended" ? "This voucher has already been replaced by a corrected one." : "A correction of this voucher is already waiting for approval.");
+  await c.query("UPDATE voucher SET amends_id = $2 WHERE id = $1", [newId, origId]);
+  if (o.status !== "posted") {
+    if (o.status === "pending_approval") await c.query("UPDATE approval_request SET status = 'recalled', decided_at = now() WHERE doc_type = 'voucher' AND doc_id = $1 AND status = 'pending'", [origId]);
+    await c.query("UPDATE voucher SET status = 'amended', amended_by_id = $2, amended_at = now() WHERE id = $1", [origId, newId]);
+  }
+  await audit(c, ctx, "voucher", origId, "edited", { replaced_by: newId, was: o.status }, o.branch_id);
 }
 
 async function postVoucher(c: PoolClient, ctx: Ctx, id: string) {
@@ -113,6 +140,17 @@ async function postVoucher(c: PoolClient, ctx: Ctx, id: string) {
   });
   await c.query("UPDATE voucher SET status = 'posted', doc_no = $2, journal_id = $3, posted_at = now() WHERE id = $1", [id, docNo, jr!.id]);
   await audit(c, ctx, "voucher", id, "posted", { doc_no: docNo }, v.branch_id);
+  // A correction of a posted voucher: the old entry is reversed on its own date and the old voucher is marked amended.
+  if (v.amends_id) {
+    const o = (await c.query("SELECT * FROM voucher WHERE id = $1 FOR UPDATE", [v.amends_id])).rows[0];
+    if (o?.status === "posted" && o.journal_id) {
+      const odate = ymd(o.voucher_date);
+      await assertOpenPeriod(c, odate);
+      const rev = await reverseJournal(c, ctx, o.journal_id, { date: odate, sourceType: "voucher", sourceId: o.id, narration: `${o.doc_no}: reversed, corrected by ${docNo}` });
+      await c.query("UPDATE voucher SET status = 'amended', amended_by_id = $2, amended_at = now(), reversal_journal_id = $3 WHERE id = $1", [o.id, id, rev?.id ?? null]);
+      await audit(c, ctx, "voucher", o.id, "reversed", { corrected_by: docNo }, o.branch_id);
+    }
+  }
 }
 
 registerHandler("voucher", {
@@ -135,7 +173,12 @@ export async function getVoucher(ctx: Ctx, id: string) {
       `SELECT l.*, a.code, a.name, coalesce(s.name_en, CASE WHEN cu.customer_type = 'individual' THEN concat_ws(' ', cu.first_name, cu.last_name) ELSE cu.company_name END) party
          FROM voucher_line l JOIN account a ON a.id = l.account_id LEFT JOIN supplier s ON s.id = l.supplier_id LEFT JOIN customer cu ON cu.id = l.customer_id
         WHERE l.voucher_id = $1 ORDER BY l.line_no`, [id])).rows;
-    return { voucher: v, lines, history: await history(c, "voucher", id) };
+    // Client, 4 Dec: the voucher it corrects, the one that corrected it, and a correction still waiting for approval.
+    const links = (await c.query("SELECT id, doc_no, status FROM voucher WHERE id IN ($1, $2) OR (amends_id = $3 AND status = 'pending_approval')",
+      [v.amends_id ?? v.id, v.amended_by_id ?? v.id, id])).rows.filter((x) => x.id !== id);
+    return { voucher: v, lines, history: await history(c, "voucher", id),
+      amends: links.find((x) => x.id === v.amends_id) ?? null, amendedBy: links.find((x) => x.id === v.amended_by_id) ?? null,
+      pendingFix: links.find((x) => x.id !== v.amends_id && x.id !== v.amended_by_id && x.status === "pending_approval") ?? null };
   });
 }
 
@@ -160,7 +203,9 @@ export async function supplierOpenItems(ctx: Ctx, supplierId: string) {
 }
 
 export type SupplierPayIn = { supplier_id: string; method: string; bank_account_id?: string; amount: unknown; reference?: string; cheque_no?: string; cheque_date?: string;
-  allocations: { kind: "bill" | "opening"; id: string; amount: unknown }[]; idempotency_key: string };
+  allocations: { kind: "bill" | "opening"; id: string; amount: unknown }[]; idempotency_key: string;
+  /** Client, 4 Dec: an advance against a purchase order names it; nothing is allocated, all of it stays on account. */
+  po_id?: string };
 
 /**
  * Pays a supplier, allocated bill by bill (any rest stays on account). Bills of other branches are
@@ -178,6 +223,14 @@ export async function paySupplier(ctx: Ctx, f: SupplierPayIn) {
     if (prior) return { id: prior.id as string, docNo: prior.doc_no as string, duplicate: true };
     const sup = (await c.query("SELECT * FROM supplier WHERE id = $1", [f.supplier_id])).rows[0];
     if (!sup) throw invalid("Choose the supplier.");
+    let poNo: string | null = null;
+    if (f.po_id) {
+      const po = (await c.query("SELECT supplier_id, status, doc_no FROM purchase_order WHERE id = $1", [f.po_id])).rows[0];
+      if (!po || po.supplier_id !== sup.id) throw invalid("The purchase order is not one of this supplier's.");
+      if (["cancelled", "rejected"].includes(po.status)) throw invalid("This purchase order is cancelled; no advance can be paid against it.");
+      if (f.allocations.some((a) => str(a.amount))) throw invalid("An advance against a purchase order is not set against bills when it is paid.");
+      poNo = po.doc_no;
+    }
     let creditLine: PostLine;
     let bankId: string | null = null;
     if (f.method === "cash") creditLine = { event: "petty_cash", credit: amount };
@@ -225,12 +278,12 @@ export async function paySupplier(ctx: Ctx, f: SupplierPayIn) {
       lines.push({ event: "interbranch", credit: amt, branchId: br, narration: "Paid by another branch" });
     }
     const pid = crypto.randomUUID();
-    const jr = await postJournal(c, ctx, { branchId: b, date, sourceType: "supplier_payment", sourceId: pid, narration: `Payment ${docNo} to ${sup.name_en}`, lines });
+    const jr = await postJournal(c, ctx, { branchId: b, date, sourceType: "supplier_payment", sourceId: pid, narration: poNo ? `Advance ${docNo} to ${sup.name_en} against ${poNo}` : `Payment ${docNo} to ${sup.name_en}`, lines });
     await c.query(
-      `INSERT INTO supplier_payment (id, branch_id, doc_no, doc_date, supplier_id, method, bank_account_id, amount, on_account, reference, cheque_no, cheque_date, cheque_status, idempotency_key, journal_id, posted_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+      `INSERT INTO supplier_payment (id, branch_id, doc_no, doc_date, supplier_id, method, bank_account_id, amount, on_account, reference, cheque_no, cheque_date, cheque_status, idempotency_key, journal_id, posted_by, po_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
       [pid, b, docNo, date, sup.id, f.method, bankId, amount.toFixed(2), onAccount.toFixed(2), optStr(f.reference), f.method === "cheque" ? str(f.cheque_no) : null,
-        f.method === "cheque" ? f.cheque_date : null, f.method === "cheque" ? "issued" : null, f.idempotency_key, jr!.id, ctx.userId]);
+        f.method === "cheque" ? f.cheque_date : null, f.method === "cheque" ? "issued" : null, f.idempotency_key, jr!.id, ctx.userId, f.po_id ?? null]);
     for (const a of allocs) {
       await c.query("INSERT INTO supplier_payment_allocation (branch_id, payment_id, bill_id, opening_item_id, amount) VALUES ($1,$2,$3,$4,$5)",
         [a.branchId, pid, a.kind === "bill" ? a.id : null, a.kind === "opening" ? a.id : null, a.amt.toFixed(2)]);

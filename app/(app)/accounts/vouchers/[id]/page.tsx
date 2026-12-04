@@ -1,7 +1,8 @@
 import { RecordHistory } from "@/components/RecordHistory";
 import { docHistory } from "@/lib/services/history";
 import { requireCtx } from "@/lib/session";
-import { getVoucher, VOUCHER_TYPES } from "@/lib/services/accounting";
+import { getVoucher, VOUCHER_TYPES, voucherEditable } from "@/lib/services/accounting";
+import { can } from "@/lib/access";
 import { Flash, Link, Money, PageHead, Status, d, dt } from "@/components/ui";
 import { PrintButton } from "@/components/PrintButton";
 
@@ -14,11 +15,16 @@ export default async function Voucher({ params, searchParams }: { params: Promis
   return (
     <>
       <PageHead title={`${VOUCHER_TYPES[v.voucher_type]} voucher ${v.doc_no ?? ""}`} sub={`${d(String(v.voucher_date).slice(0, 10))} · ${v.branch_code} · entered by ${v.created_by_name} on ${dt(v.created_at)}`}>
-        <Status s={v.status} />{v.journal_id && <Link className="btn ghost" href={`/accounts/journal/${v.journal_id}`}>Journal</Link>}<PrintButton />
+        <Status s={v.status} />{v.journal_id && <Link className="btn ghost" href={`/accounts/journal/${v.journal_id}`}>Journal</Link>}
+        {/* Client, 4 Dec: Edit on a saved voucher. The corrected voucher replaces this one. */}
+        {voucherEditable(v, r.pendingFix) && can(ctx, "accounting", "create", v.branch_id) && <Link className="btn" href={`/accounts/vouchers/new?edit=${v.id}`}>Edit</Link>}<PrintButton />
       </PageHead>
       <Flash sp={sp} />
       {v.status === "pending_approval" && <div className="flash warn">Waiting for approval. It is not numbered or posted until approved.</div>}
       {v.status === "rejected" && <div className="flash err">Rejected: {v.reject_reason}</div>}
+      {v.status === "amended" && <div className="flash warn">Edited: replaced by {r.amendedBy ? <Link href={`/accounts/vouchers/${r.amendedBy.id}`}>{r.amendedBy.doc_no ?? "the corrected voucher"}</Link> : "a corrected voucher"}.{v.reversal_journal_id && <> Its entry is reversed by <Link href={`/accounts/journal/${v.reversal_journal_id}`}>this journal</Link>.</>}</div>}
+      {r.amends && <div className="flash">This voucher corrects <Link href={`/accounts/vouchers/${r.amends.id}`}>{r.amends.doc_no ?? "an earlier voucher"}</Link>{v.status === "pending_approval" ? ", which stays in the books until this one is approved." : "."}</div>}
+      {r.pendingFix && <div className="flash warn">A correction of this voucher is waiting for approval: <Link href={`/accounts/vouchers/${r.pendingFix.id}`}>open it</Link>.</div>}
       <div className="card">
         <p>{v.narration}</p>
         <table>

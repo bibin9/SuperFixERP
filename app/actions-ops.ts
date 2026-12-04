@@ -90,6 +90,31 @@ export async function createPoAction(fd: FormData) {
   const ctx = await requireCtx();
   await run("/purchasing", async () => { const po = await pu.createPo(ctx, obj(fd)); return `/purchasing/${po.id}`; });
 }
+/**
+ * Client, 4 Dec: the new purchase order form works like the transfer order form: supplier and every line at once.
+ * "Save order" makes it ready (or sends it for approval); "Create and add lines" keeps it as a draft and opens it, as it always did.
+ */
+export async function createPoWithLinesAction(fd: FormData) {
+  const ctx = await requireCtx();
+  await run("/purchasing?new=1#new-po", async () => {
+    const save = String(fd.get("save_as") ?? "save") !== "draft";
+    const po = await pu.createPoWithLines(ctx, obj(fd), lines(fd, ["item_id", "qty", "unit_price", "vat_code"]), save);
+    if (!po.lines || !save) return `/purchasing/${po.id}${po.lines ? `?ok=${encodeURIComponent(`${po.docNo} saved as a draft`)}` : ""}`;
+    const msg = po.status === "approved" ? `${po.docNo} saved: ready to send to the supplier. Receive into stock now, or keep it as pending receipt.`
+      : po.status === "pending_approval" ? `${po.docNo} sent for approval` : `${po.docNo} saved as a draft`;
+    return `/purchasing/${po.id}?ok=${encodeURIComponent(msg)}`;
+  });
+}
+/** Client, 4 Dec: an advance to the supplier against this purchase order. */
+export async function poAdvanceAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const id = String(fd.get("po_id"));
+  const f = obj(fd);
+  await run(`/purchasing/${id}#money`, async () => {
+    const r = await pu.payPoAdvance(ctx, id, { method: f.method, bank_account_id: f.bank_account_id, amount: f.amount, reference: f.reference, cheque_no: f.cheque_no, cheque_date: f.cheque_date, idempotency_key: f.idempotency_key });
+    return withQ(`/purchasing/${id}#money`, "ok", r.duplicate ? `Advance ${r.docNo} was already recorded` : `Advance ${r.docNo} paid to the supplier against this order`);
+  });
+}
 export async function poLineAction(fd: FormData) {
   const ctx = await requireCtx();
   const id = String(fd.get("po_id"));

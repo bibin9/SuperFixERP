@@ -14,6 +14,7 @@ import { addDot, stockIn, stockOut, today } from "./stock";
 import { categoriesOf, registerHandler, submitForApproval } from "./workflow";
 import { getSetting } from "./settings";
 import { cfVisible, customFields } from "./hr";
+import { paySupplier, type SupplierPayIn } from "./accounting";
 
 /** M08 purchasing: purchase orders, goods received, supplier bills with matching, petty cash. */
 
@@ -270,19 +271,117 @@ export async function raiseReorderPo(ctx: Ctx, itemId: string, qty: unknown, sup
 export async function listPos(ctx: Ctx, status = "", offset = 0) {
   assertCan(ctx, "purchasing", "view");
   return toChunk(await withTx(ctx, async (c) => {
+    // Client, 4 Dec: the stage (Pending receipt, Pending billing, Billed) and the payment status come with each order.
+    // The stages are filters too: "pending_receipt" is every order with goods still to come.
     const rows = (await c.query(
-      `SELECT p.*, s.name_en supplier_name, b.code branch_code,
-              (SELECT coalesce(sum(qty),0) FROM po_line WHERE po_id = p.id) ordered, (SELECT coalesce(sum(received_qty),0) FROM po_line WHERE po_id = p.id) received
-         FROM purchase_order p JOIN supplier s ON s.id = p.supplier_id JOIN branch b ON b.id = p.branch_id
-        WHERE ($1 = '' OR p.status = $1) ORDER BY p.created_at DESC ${blockSql(offset)}`, [status])).rows;
-    return redact(ctx, rows, PO_COST, (r) => r.branch_id as string);
+      `SELECT x.* FROM (SELECT p.*, s.name_en supplier_name, b.code branch_code,
+              (SELECT coalesce(sum(qty),0) FROM po_line WHERE po_id = p.id) ordered, (SELECT coalesce(sum(received_qty),0) FROM po_line WHERE po_id = p.id) received,
+              ${PO_STAGE_COLS}
+         FROM purchase_order p JOIN supplier s ON s.id = p.supplier_id JOIN branch b ON b.id = p.branch_id ${PO_STAGE_JOINS}) x
+        WHERE ($1 = '' OR x.status = $1 OR x.stage = $1 OR ($1 = 'pending_receipt' AND x.status = 'partly_received'))
+        ORDER BY x.created_at DESC ${blockSql(offset)}`, [status])).rows;
+    return redact(ctx, rows, { ...PO_COST, ...PO_PAY_COST }, (r) => r.branch_id as string);
   }), offset);
+}
+
+// =====================================================================================
+// Purchase order stage and payment status (client, 4 Dec)
+// =====================================================================================
+
+/**
+ * The stage shown for an order, worked out from what has happened to it (nothing extra is stored):
+ * saved and ready (approved) is "Pending receipt"; all goods received is "Pending billing" until the
+ * supplier's bill covers everything received (less returns), then "Billed". Other statuses show as they are.
+ * The payment status comes from the posted bills of the order: Unpaid, Partly paid or Paid.
+ */
+const PO_STAGE_JOINS = `
+  LEFT JOIN LATERAL (SELECT coalesce(sum(gl.qty - gl.returned_qty),0) billable, coalesce(sum(gl.billed_qty),0) billed
+                       FROM grn_line gl JOIN grn g ON g.id = gl.grn_id WHERE g.po_id = p.id) bq ON true
+  LEFT JOIN LATERAL (SELECT count(*) n, coalesce(sum(sb.grand_total),0) total, coalesce(sum(sb.paid_amount),0) paid
+                       FROM supplier_bill sb WHERE sb.status = 'posted' AND sb.id IN (
+                         SELECT bl.bill_id FROM supplier_bill_line bl JOIN grn_line gl ON gl.id = bl.grn_line_id JOIN grn g ON g.id = gl.grn_id WHERE g.po_id = p.id)) pb ON true
+  LEFT JOIN LATERAL (SELECT coalesce(sum(sp.amount),0) paid, coalesce(sum(sp.on_account),0) left_over
+                       FROM supplier_payment sp WHERE sp.po_id = p.id AND (sp.cheque_status IS NULL OR sp.cheque_status <> 'cancelled')) adv ON true`;
+const PO_STAGE_COLS = `CASE WHEN p.status = 'approved' THEN 'pending_receipt'
+              WHEN p.status = 'received' AND bq.billable > 0 AND bq.billed >= bq.billable THEN 'billed'
+              WHEN p.status = 'received' THEN 'pending_billing' ELSE p.status END stage,
+         CASE WHEN pb.n = 0 THEN NULL WHEN pb.paid >= pb.total THEN 'paid' WHEN pb.paid > 0 THEN 'partly_paid' ELSE 'unpaid' END pay_status,
+         pb.total bills_total, pb.paid bills_paid, adv.paid advance_paid, adv.left_over advance_left`;
+const PO_PAY_COST = { bills_total: "purchase_cost", bills_paid: "purchase_cost", advance_paid: "purchase_cost", advance_left: "purchase_cost" };
+export const PO_STAGE_LABEL: Record<string, string> = { pending_receipt: "Pending receipt", pending_billing: "Pending billing", billed: "Billed", partly_received: "Partly received" };
+export const PAY_STATUS_LABEL: Record<string, string> = { unpaid: "Unpaid", partly_paid: "Partly paid", paid: "Paid" };
+
+/**
+ * Client, 4 Dec: a purchase order made the way a transfer order is: the supplier and every line on one form.
+ * "save" makes it ready at once (or sends it for approval when that is switched on); without it the order is a draft.
+ * With no lines it is the old start: a draft order that lines are added to on its own page.
+ */
+export async function createPoWithLines(ctx: Ctx, f: Record<string, unknown>, lines: { item_id?: unknown; qty?: unknown; unit_price?: unknown; discount?: unknown; vat_code?: unknown }[], save: boolean) {
+  const b = here(ctx);
+  assertCan(ctx, "purchasing", "create", b);
+  const used = lines.filter((l) => str(l.item_id) || str(l.qty) || str(l.unit_price));
+  return withTx(ctx, async (c) => {
+    const po = await newPo(c, ctx, b, required(f.supplier_id, "Supplier"), f);
+    for (const [i, l] of used.entries()) {
+      if (!str(l.item_id)) throw invalid(`Line ${i + 1}: choose the part.`);
+      if (!str(l.qty)) throw invalid(`Line ${i + 1}: enter the quantity.`);
+      if (!str(l.unit_price)) throw invalid(`Line ${i + 1}: enter the unit price.`);
+      try { await insertPoLine(c, { id: po.id, branch_id: b }, { item_id: l.item_id, qty: l.qty, unit_price: l.unit_price, discount: l.discount, vat_code: optStr(l.vat_code) ?? undefined, _line_no: i + 1 }); }
+      catch (e) { onLine(i + 1, e); }
+    }
+    const status = save && used.length ? await submitPoIn(c, ctx, po.id) : "draft";
+    return { ...po, lines: used.length, status: status === "approved" ? "approved" : status === "draft" ? "draft" : "pending_approval" };
+  });
+}
+
+/**
+ * Client, 4 Dec: an advance paid to the supplier against a purchase order. It is a supplier payment on account
+ * (Dr trade payables, Cr bank, cheques issued or petty cash) that names the order; when the order's bill is posted
+ * it is used against that bill from the bill itself.
+ */
+export async function payPoAdvance(ctx: Ctx, poId: string, f: Omit<SupplierPayIn, "supplier_id" | "allocations" | "po_id">) {
+  const po = await withTx(ctx, async (c) => (await c.query("SELECT id, branch_id, supplier_id, status, doc_no FROM purchase_order WHERE id = $1", [poId])).rows[0]);
+  if (!po) throw notFound("Purchase order");
+  if (["cancelled", "rejected"].includes(po.status)) throw invalid("This purchase order is cancelled; no advance can be paid against it.");
+  // The advance is paid by the order's branch, so its supplier account carries it.
+  const at: Ctx = { ...ctx, currentBranchId: po.branch_id };
+  if (!can(at, "accounting", "create", po.branch_id)) throw forbidden("Paying a supplier needs the accounting permission at this branch.");
+  return paySupplier(at, { ...f, supplier_id: po.supplier_id, allocations: [], po_id: po.id });
+}
+
+/** The bills, advances and ledger entries of one order, for its page (client, 4 Dec: the GL impact of each step). */
+export async function poMoney(ctx: Ctx, poId: string) {
+  assertCan(ctx, "purchasing", "view");
+  return withTx(ctx, async (c) => {
+    const po = (await c.query("SELECT branch_id, supplier_id FROM purchase_order WHERE id = $1", [poId])).rows[0];
+    if (!po) throw notFound("Purchase order");
+    const bills = (await c.query(
+      `SELECT sb.id, sb.doc_no, sb.supplier_invoice_no, sb.status, sb.grand_total, sb.paid_amount, sb.grand_total - sb.paid_amount open, sb.branch_id, sb.due_date
+         FROM supplier_bill sb WHERE sb.id IN (SELECT bl.bill_id FROM supplier_bill_line bl JOIN grn_line gl ON gl.id = bl.grn_line_id JOIN grn g ON g.id = gl.grn_id WHERE g.po_id = $1)
+        ORDER BY sb.created_at`, [poId])).rows;
+    const advances = (await c.query(
+      `SELECT sp.id, sp.doc_no, sp.doc_date, sp.method, sp.amount, sp.on_account, sp.reference, sp.cheque_no, sp.cheque_status, sp.branch_id, u.full_name
+         FROM supplier_payment sp LEFT JOIN app_user u ON u.id = sp.posted_by WHERE sp.po_id = $1 ORDER BY sp.posted_at`, [poId])).rows;
+    // Every journal from this order: each receipt, return, bill and advance, with its lines (who sees cost only).
+    const journals = canSee(ctx, "purchase_cost", po.branch_id) ? (await c.query(
+      `SELECT j.id, j.doc_no, j.journal_date, j.source_type, j.narration,
+              json_agg(json_build_object('code', a.code, 'name', a.name, 'debit', l.debit, 'credit', l.credit) ORDER BY l.debit DESC, l.id) lines
+         FROM journal j JOIN journal_line l ON l.journal_id = j.id JOIN account a ON a.id = l.account_id
+        WHERE (j.source_type = 'grn' AND j.source_id IN (SELECT id FROM grn WHERE po_id = $1))
+           OR (j.source_type = 'supplier_return' AND j.source_id IN (SELECT r.id FROM supplier_return r JOIN grn g ON g.id = r.grn_id WHERE g.po_id = $1))
+           OR (j.source_type = 'supplier_bill' AND j.source_id IN (SELECT bl.bill_id FROM supplier_bill_line bl JOIN grn_line gl ON gl.id = bl.grn_line_id JOIN grn g ON g.id = gl.grn_id WHERE g.po_id = $1))
+           OR (j.source_type = 'supplier_payment' AND j.source_id IN (SELECT id FROM supplier_payment WHERE po_id = $1))
+        GROUP BY j.id ORDER BY j.posted_at, j.doc_no`, [poId])).rows : [];
+    return { bills: redact(ctx, bills, { grand_total: "purchase_cost", paid_amount: "purchase_cost", open: "purchase_cost" }, () => po.branch_id),
+      advances: redact(ctx, advances, { amount: "purchase_cost", on_account: "purchase_cost" }, () => po.branch_id), journals };
+  });
 }
 
 export async function getPo(ctx: Ctx, id: string) {
   assertCan(ctx, "purchasing", "view");
   return withTx(ctx, async (c) => {
-    const po = (await c.query("SELECT p.*, s.name_en supplier_name, s.code supplier_code, s.country_code supplier_country, s.reverse_charge supplier_rc, b.code branch_code FROM purchase_order p JOIN supplier s ON s.id = p.supplier_id JOIN branch b ON b.id = p.branch_id WHERE p.id = $1", [id])).rows[0];
+    const po = (await c.query(`SELECT p.*, s.name_en supplier_name, s.code supplier_code, s.country_code supplier_country, s.reverse_charge supplier_rc, b.code branch_code, ${PO_STAGE_COLS}
+      FROM purchase_order p JOIN supplier s ON s.id = p.supplier_id JOIN branch b ON b.id = p.branch_id ${PO_STAGE_JOINS} WHERE p.id = $1`, [id])).rows[0];
     if (!po) throw notFound("Purchase order");
     const lines = (await c.query(
       `SELECT pl.*, i.part_no, i.item_type, i.category, j.doc_no job_no, j.id job_id FROM po_line pl LEFT JOIN item i ON i.id = pl.item_id
@@ -299,7 +398,7 @@ export async function getPo(ctx: Ctx, id: string) {
     const approvals = (await c.query(
       `SELECT a.*, u.full_name, t.step_name FROM approval_action a JOIN approval_request r ON r.id = a.request_id LEFT JOIN app_user u ON u.id = a.user_id
          LEFT JOIN approval_task t ON t.id = a.task_id WHERE r.doc_type = 'purchase_order' AND r.doc_id = $1 ORDER BY a.at`, [id])).rows;
-    return { po: redact(ctx, [po], PO_COST, () => po.branch_id)[0], lines: redact(ctx, lines, LINE_COST, () => po.branch_id), grns, grnLines, returns, returnReasons, approvals, needsApproval: await poNeedsApproval(c, po.branch_id) };
+    return { po: redact(ctx, [po], { ...PO_COST, ...PO_PAY_COST }, () => po.branch_id)[0], lines: redact(ctx, lines, LINE_COST, () => po.branch_id), grns, grnLines, returns, returnReasons, approvals, needsApproval: await poNeedsApproval(c, po.branch_id) };
   });
 }
 
@@ -561,7 +660,9 @@ export async function listBills(ctx: Ctx, offset = 0) {
   assertCan(ctx, "purchasing", "view");
   return toChunk(await withTx(ctx, async (c) => {
     const rows = (await c.query(
-      `SELECT sb.*, s.name_en supplier_name, b.code branch_code FROM supplier_bill sb JOIN supplier s ON s.id = sb.supplier_id JOIN branch b ON b.id = sb.branch_id
+      `SELECT sb.*, s.name_en supplier_name, b.code branch_code,
+              CASE WHEN sb.status <> 'posted' THEN NULL WHEN sb.paid_amount >= sb.grand_total THEN 'paid' WHEN sb.paid_amount > 0 THEN 'partly_paid' ELSE 'unpaid' END pay_status
+         FROM supplier_bill sb JOIN supplier s ON s.id = sb.supplier_id JOIN branch b ON b.id = sb.branch_id
         ORDER BY sb.created_at DESC ${blockSql(offset)}`)).rows;
     return redact(ctx, rows, PO_COST, (r) => r.branch_id as string);
   }), offset);
@@ -765,5 +866,30 @@ export async function directPurchases(ctx: Ctx) {
          LEFT JOIN job_line l ON l.job_card_id = j.id AND NOT l.removed AND l.approval_status <> 'declined' AND NOT EXISTS (SELECT 1 FROM sales_invoice_line s WHERE s.job_line_id = l.id)
         WHERE j.branch_id = $1 AND j.status NOT IN ('invoiced','closed','cancelled','delivered') GROUP BY j.id, v.make, v.model ORDER BY j.doc_no DESC`, [b])).rows;
     return { list, jobs, balance: (await pettyBalance(c, b)).toFixed(2) };
+  });
+}
+
+/**
+ * Client, 4 Dec: payment on the supplier bill's own page: its payment status, the payments made against it, and
+ * the advances (money on account at the bill's branch, those against its orders first) that can be used for it.
+ */
+export async function billPayInfo(ctx: Ctx, billId: string) {
+  assertCan(ctx, "purchasing", "view");
+  return withTx(ctx, async (c) => {
+    const bill = (await c.query("SELECT id, branch_id, supplier_id, status, grand_total, paid_amount FROM supplier_bill WHERE id = $1", [billId])).rows[0];
+    if (!bill) throw notFound("Supplier bill");
+    const open = D(bill.grand_total).minus(bill.paid_amount);
+    const payStatus = bill.status !== "posted" ? null : open.lte(0) ? "paid" : D(bill.paid_amount).gt(0) ? "partly_paid" : "unpaid";
+    const payments = (await c.query(
+      `SELECT a.amount, p.id, p.doc_no, p.doc_date, p.method, p.cheque_no, p.cheque_status, p.reference FROM supplier_payment_allocation a JOIN supplier_payment p ON p.id = a.payment_id
+        WHERE a.bill_id = $1 ORDER BY a.id`, [billId])).rows;
+    const pos = (await c.query(`SELECT DISTINCT g.po_id FROM supplier_bill_line bl JOIN grn_line gl ON gl.id = bl.grn_line_id JOIN grn g ON g.id = gl.grn_id WHERE bl.bill_id = $1`, [billId])).rows.map((r) => r.po_id);
+    const advances = (await c.query(
+      `SELECT p.id, p.doc_no, p.on_account, p.po_id, po.doc_no po_no FROM supplier_payment p LEFT JOIN purchase_order po ON po.id = p.po_id
+        WHERE p.supplier_id = $1 AND p.branch_id = $2 AND p.on_account > 0 AND (p.cheque_status IS NULL OR p.cheque_status <> 'cancelled')
+        ORDER BY (p.po_id = ANY($3::uuid[])) DESC NULLS LAST, p.posted_at`, [bill.supplier_id, bill.branch_id, pos])).rows;
+    const cost = { amount: "purchase_cost", on_account: "purchase_cost" };
+    return { payStatus, open: canSee(ctx, "purchase_cost", bill.branch_id) ? open.toFixed(2) : null, payments: redact(ctx, payments, cost, () => bill.branch_id),
+      advances: redact(ctx, advances, cost, () => bill.branch_id).map((a) => ({ ...a, forThis: pos.includes(a.po_id) })) };
   });
 }

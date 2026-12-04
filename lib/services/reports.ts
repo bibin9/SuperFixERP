@@ -320,16 +320,20 @@ const REPORTS: ReportDef[] = [
   },
   // ---------------- Parts
   {
-    code: "stock_by_branch", area: "Parts", name: "Stock by branch", desc: "On hand, committed to jobs, available and back-ordered quantity for each item at each branch, with value at average cost.",
+    code: "stock_by_branch", area: "Parts", name: "Stock by branch", desc: "On hand, committed to jobs, available, back-ordered and on order quantity for each item at each branch, with value at average cost.",
     module: "stock", dates: "none",
     columns: [{ key: "branch", label: "Branch" }, { key: "part_no", label: "Part no." }, { key: "description", label: "Item" }, { key: "category", label: "Category" },
       { key: "on_hand", label: "On hand", type: "num", total: true }, { key: "committed", label: "Committed", type: "num", total: true }, { key: "available", label: "Available", type: "num", total: true },
-      { key: "back_ordered", label: "Back-ordered", type: "num", total: true }, money("avg_cost", "Average cost", "purchase_cost"), money("value", "Value", "purchase_cost"), { key: "last_move", label: "Last movement", type: "date" }],
-    query: (f, p) => `SELECT b.code branch, it.part_no, it.description, coalesce(it.category, '') category, sb.on_hand, sb.committed, sb.on_hand - sb.committed available,
+      { key: "back_ordered", label: "Back-ordered", type: "num", total: true }, { key: "on_order", label: "On order", type: "num", total: true },
+      money("avg_cost", "Average cost", "purchase_cost"), money("value", "Value", "purchase_cost"), { key: "last_move", label: "Last movement", type: "date" }],
+    // Client, 4 Dec: On order, the quantity on saved purchase orders not received yet; a part only on order is listed too.
+    query: (f, p) => `SELECT * FROM (SELECT b.code branch, it.part_no, it.description, coalesce(it.category, '') category, sb.on_hand, sb.committed, sb.on_hand - sb.committed available,
         coalesce((SELECT sum(sc.back_ordered) FROM stock_commitment sc WHERE sc.item_id = sb.item_id AND sc.branch_id = sb.branch_id AND sc.status = 'active'), 0) back_ordered,
+        coalesce((SELECT sum(pl.qty - pl.received_qty) FROM po_line pl JOIN purchase_order po ON po.id = pl.po_id
+                   WHERE pl.item_id = sb.item_id AND po.branch_id = sb.branch_id AND po.status IN ('approved','partly_received')), 0) on_order,
         round(sb.avg_cost, 2) avg_cost, round(sb.on_hand * sb.avg_cost, 2) value, ${D("sb.last_move_at::date")} last_move
       FROM stock_balance sb JOIN item it ON it.id = sb.item_id JOIN branch b ON b.id = sb.branch_id
-      WHERE sb.branch_id = ANY(${p.add(f.branches)}::uuid[]) AND (sb.on_hand <> 0 OR sb.committed <> 0) ORDER BY b.code, it.part_no`,
+      WHERE sb.branch_id = ANY(${p.add(f.branches)}::uuid[])) x WHERE (x.on_hand <> 0 OR x.committed <> 0 OR x.on_order > 0) ORDER BY x.branch, x.part_no`,
   },
   {
     code: "back_orders", area: "Parts", name: "Back orders", desc: "Parts committed to jobs that are not in stock yet, with the expected date and age.",

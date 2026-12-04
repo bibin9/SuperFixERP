@@ -23,8 +23,11 @@ export async function voucherAction(fd: FormData) {
   const f = obj(fd);
   const n = Number(f.lines || 8);
   const lines = Array.from({ length: Math.min(n, 30) }, (_, i) => ({ account_id: f[`acct_${i}`], debit: f[`dr_${i}`], credit: f[`cr_${i}`], party_id: f[`party_${i}`] || undefined, narration: f[`nar_${i}`] }));
-  await run("/accounts/vouchers/new", async () => {
-    const r = await ac.createVoucher(ctx, { voucher_type: f.voucher_type, voucher_date: f.voucher_date, narration: f.narration, lines });
+  // Client, 4 Dec: the same form edits a saved voucher (amends_id); the corrected voucher replaces it.
+  const amends = f.amends_id || "";
+  await run(amends ? `/accounts/vouchers/new?edit=${encodeURIComponent(amends)}` : "/accounts/vouchers/new", async () => {
+    const r = await ac.createVoucher(ctx, { voucher_type: f.voucher_type, voucher_date: f.voucher_date, narration: f.narration, lines, amends_id: amends || null });
+    if (amends) return withQ(`/accounts/vouchers/${r.id}`, "ok", r.status === "posted" ? "Corrected voucher posted. The old one is reversed and marked amended." : "Corrected voucher sent for approval. It replaces the old one when approved.");
     return withQ(`/accounts/vouchers/${r.id}`, "ok", r.status === "posted" ? "Voucher posted" : "Voucher sent for approval. It gets its number when approved.");
   });
 }
@@ -40,6 +43,23 @@ export async function paySupplierAction(fd: FormData) {
       cheque_no: f.cheque_no, cheque_date: f.cheque_date, allocations, idempotency_key: f.idempotency_key });
     return withQ("/accounts/payables/payments", "ok", r.duplicate ? `Payment ${r.docNo} was already recorded` : `Payment ${r.docNo} posted`);
   });
+}
+/** Client, 4 Dec: pay a supplier bill from the bill itself; the payment settles that bill. */
+export async function payBillAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const f = obj(fd);
+  const bill = f.bill_id;
+  await run(`/purchasing/bills/${bill}#pay`, async () => {
+    const r = await ac.paySupplier(ctx, { supplier_id: f.supplier_id, method: f.method, bank_account_id: f.bank_account_id, amount: f.amount, reference: f.reference,
+      cheque_no: f.cheque_no, cheque_date: f.cheque_date, allocations: [{ kind: "bill", id: bill, amount: f.amount }], idempotency_key: f.idempotency_key });
+    return withQ(`/purchasing/bills/${bill}`, "ok", r.duplicate ? `Payment ${r.docNo} was already recorded` : `Payment ${r.docNo} posted against this bill`);
+  });
+}
+/** Client, 4 Dec: use an advance (money on account) against this bill, from the bill itself. */
+export async function billUseAdvanceAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const bill = s(fd, "bill_id");
+  await run(`/purchasing/bills/${bill}`, () => ac.allocateSupplierCredit(ctx, s(fd, "payment_id"), bill, s(fd, "amount")), "Advance used against the bill");
 }
 export async function issuedChequeAction(fd: FormData) {
   const ctx = await requireCtx();
