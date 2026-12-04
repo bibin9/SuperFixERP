@@ -1,6 +1,6 @@
 import { requireCtx } from "@/lib/session";
 import { listClaims, claimOptions } from "@/lib/services/supplier-claims";
-import { can } from "@/lib/access";
+import { can, listScope } from "@/lib/access";
 import { openClaimAction } from "@/app/actions-ops";
 import { ScanBox } from "@/components/ScanBox";
 import { Flash, Link, PageHead, Status, dt } from "@/components/ui";
@@ -12,7 +12,7 @@ export default async function Claims({ searchParams }: { searchParams: Promise<R
   const ctx = await requireCtx();
   const sp = await searchParams;
   const show = ["open", "closed", "all"].includes(sp.show) ? sp.show : "open";
-  const [rows, o] = await Promise.all([listClaims(ctx, show), claimOptions(ctx)]);
+  const [rows, o] = await Promise.all([listClaims(listScope(ctx), show), claimOptions(ctx)]);
   const here = ctx.currentBranchId;
   const canOpen = here && (can(ctx, "purchasing", "create", here) || can(ctx, "stock", "create", here));
   return (

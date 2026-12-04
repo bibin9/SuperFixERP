@@ -93,7 +93,7 @@ export async function sessionCtx(token: string | undefined, meta: Meta = {}): Pr
       return null;
     }
     await c.query("UPDATE session SET last_seen_at = now() WHERE id = $1", [sess.id]);
-    const ctx = await loadCtx(c, sess.user_id, sess.current_branch_id, { sessionId: sess.id, ip: meta.ip, device: meta.device });
+    const ctx = await loadCtx(c, sess.user_id, sess.current_branch_id, { sessionId: sess.id, ip: meta.ip, device: meta.device, viewAll: sess.view_all_branches ?? undefined });
     if (!ctx || !sess.pin_only) return ctx;
     // PIN sign-in opens only the technician screens of the tablet's branch, whatever else the person can do.
     const grants = ctx.grants.filter((g) => g.branchId === tabletBranch && g.roleCode === "technician");
@@ -114,9 +114,15 @@ export async function logout(token: string | undefined) {
 
 /** Branch switcher (BR-07). The target must be one of the user's branches. */
 export async function switchBranch(ctx: Ctx, branchId: string) {
+  // 4 Dec: "All branches" (users who work in every branch): lists show every branch; new documents stay at the current branch.
+  if (branchId === "all") {
+    if (!ctx.allBranches) throw forbidden("You do not have access to all branches.");
+    await withAnonTx(async (c) => { await c.query("UPDATE session SET view_all_branches = true WHERE id = $1", [ctx.sessionId]); });
+    return;
+  }
   if (!ctx.branchIds.includes(branchId)) throw forbidden("You do not have access to that branch.");
   await withAnonTx(async (c) => {
-    await c.query("UPDATE session SET current_branch_id = $2 WHERE id = $1", [ctx.sessionId, branchId]);
+    await c.query("UPDATE session SET current_branch_id = $2, view_all_branches = false WHERE id = $1", [ctx.sessionId, branchId]);
     await c.query("INSERT INTO login_event (user_id, username, event, branch_id, ip, device) VALUES ($1,$2,'branch_switch',$3,$4,$5)", [ctx.userId, ctx.username, branchId, ctx.ip, ctx.device]);
   });
 }

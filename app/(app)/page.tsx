@@ -29,7 +29,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
   const store = (storeRole.includes(roleAt(ctx, ctx.currentBranchId)?.roleCode ?? "") || storeRole.includes(roleAt(ctx, null)?.roleCode ?? "")) && (any("stock") || any("purchasing"));
   if (store && !sp.scope && !sp.view) return <ProcurementHome name={ctx.fullName.split(" ")[0]} n={await procurementCounts(ctx)} stock={any("stock")} buy={any("purchasing")} />;
   if (Object.values(tiles).some(Boolean) && !sp.scope && !sp.view) return <BranchHome name={ctx.fullName.split(" ")[0]} t={tiles} />;
-  const scope = ctx.allBranches && sp.scope !== "current" ? "all" : "current";
+  const scope = ctx.allBranches && ctx.viewAll !== false && sp.scope !== "current" ? "all" : "current";
   const [d, m] = await Promise.all([dashboard(ctx, scope), myDay(ctx, scope)]);
   const front = can(ctx, "customers", "view") || can(ctx, "jobs", "view");
   const things = m.callBack.length + m.waiting.length + m.toCreate.length + m.ready.length + m.late.length;

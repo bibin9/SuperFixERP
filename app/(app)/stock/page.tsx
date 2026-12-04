@@ -4,7 +4,7 @@ import { QuickAdd } from "@/components/QuickAdd";
 import { quickSpec } from "@/lib/services/quick-add";
 import { stockList } from "@/lib/services/stock";
 import { masters } from "@/lib/services/masters";
-import { can, canSee } from "@/lib/access";
+import { can, canSee, listScope } from "@/lib/access";
 import { receiveStockAction } from "@/app/actions";
 import { Flash, Money, PageHead } from "@/components/ui";
 import { D } from "@/lib/money";
@@ -14,7 +14,7 @@ import { Link } from "@/components/ui";
 export default async function Stock({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
   const sp = await searchParams;
-  const rows = await stockList(ctx, sp.q ?? "");
+  const rows = await stockList(listScope(ctx), sp.q ?? "");
   const m = await masters(ctx);
   const qi = await quickSpec(ctx, "items");
   const cost = canSee(ctx, "purchase_cost");

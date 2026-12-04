@@ -1,6 +1,6 @@
 import { requireCtx } from "@/lib/session";
 import { listOrders, tradeSetup } from "@/lib/services/trade-sales";
-import { can } from "@/lib/access";
+import { can, listScope } from "@/lib/access";
 import { createTradeOrderAction } from "@/app/actions-ops";
 import { Flash, Link, Money, PageHead, Status, d } from "@/components/ui";
 import { BillingTabs } from "@/components/BillingTabs";
@@ -14,7 +14,7 @@ export default async function TradeOrders({ searchParams }: { searchParams: Prom
   const b = ctx.currentBranchId;
   const show = sp.show === "all" ? "all" : "open";
   const canCreate = !!b && can(ctx, "invoices", "create", b);
-  const [rows, setup] = await Promise.all([listOrders(ctx, show), canCreate ? tradeSetup(ctx) : Promise.resolve(null)]);
+  const [rows, setup] = await Promise.all([listOrders(listScope(ctx), show), canCreate ? tradeSetup(ctx) : Promise.resolve(null)]);
   return (
     <>
       <PageHead title="Trade orders" sub="Parts sold to garages and fleets on credit: a quotation, confirmed as a sales order, delivered on delivery notes, then invoiced on the customer's credit terms.">

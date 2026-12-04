@@ -9,7 +9,7 @@ import { advanceAction, refundAction } from "@/app/actions-billing";
 import { Flash, Link, Money, PageHead, custName, dt, label } from "@/components/ui";
 import { BillingTabs } from "@/components/BillingTabs";
 import { withTx } from "@/lib/db";
-import { can } from "@/lib/access";
+import { can, listScope } from "@/lib/access";
 import { D } from "@/lib/money";
 
 const uuid = (v?: string) => (/^[0-9a-f-]{36}$/.test(v ?? "") ? v! : null);
@@ -23,7 +23,7 @@ export default async function Advances({ searchParams }: { searchParams: Promise
   const customerId = job?.customer_id ?? uuid(sp.customer);
   const customer = customerId && !job ? await withTx(ctx, async (c) => (await c.query("SELECT id, customer_type, title, first_name, last_name, company_name FROM customer WHERE id = $1 AND NOT is_walk_in", [customerId])).rows[0]) : null;
   const found = sp.q && sp.q.trim().length >= 2 ? (await listCustomers(ctx, sp.q)).filter((c) => !c.is_walk_in).slice(0, 8) : [];
-  const rows = await listAdvances(ctx, customerId ?? undefined, offsetOf(sp));
+  const rows = await listAdvances(listScope(ctx), customerId ?? undefined, offsetOf(sp));
   const m = await masters(ctx);
   const who = job ?? customer;
   const canRefund = !!ctx.currentBranchId && can(ctx, "invoices", "approve", ctx.currentBranchId);

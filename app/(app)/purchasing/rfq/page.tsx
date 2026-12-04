@@ -1,7 +1,7 @@
 import { requireCtx } from "@/lib/session";
 import { listRfqs } from "@/lib/services/rfq";
 import { masters } from "@/lib/services/masters";
-import { can } from "@/lib/access";
+import { can, listScope } from "@/lib/access";
 import { createRfqAction } from "@/app/actions-ops";
 import { LineRows } from "@/components/LineRows";
 import { Flash, Link, PageHead, Status, d, dt } from "@/components/ui";
@@ -13,7 +13,7 @@ const day = (v: unknown) => d(typeof v === "string" ? v : (v as Date | null)?.to
 export default async function Rfqs({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
   const sp = await searchParams;
-  const [rows, m] = await Promise.all([listRfqs(ctx), masters(ctx)]);
+  const [rows, m] = await Promise.all([listRfqs(listScope(ctx)), masters(ctx)]);
   const here = ctx.currentBranchId;
   return (
     <>
