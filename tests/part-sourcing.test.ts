@@ -93,6 +93,12 @@ test("no branch has it: a small order is placed by the branch, a large one goes 
   assert.equal(po1.headOffice, false);
   assert.equal((await adminQuery("SELECT job_line_id FROM po_line WHERE po_id = $1", [po1.id]))[0].job_line_id, small.part);
   assert.match((await jobSourcing(yousef, small.job.id)).lines[small.part].status!, /placed with/);
+  // UAT, 4 Dec: the job card's popup has the order and its line, and the part is received from there.
+  const here = (await jobSourcing(yousef, small.job.id)).lines[small.part].po!;
+  assert.equal(here.id, po1.id); assert.ok(here.lineId); assert.equal(here.status, "approved");
+  const pu = await import("../lib/services/purchasing");
+  await pu.receiveGoods(yousef, po1.id, { qty: { [here.lineId!]: here.toReceive } });
+  assert.equal((await jobSourcing(yousef, small.job.id)).lines[small.part], undefined, "received: nothing left to find");
 
   const big = await jobWithPart("SRC-PO2", {});
   const po2 = await orderPartForLine(yousef, big.part, { supplier_id: supplier, unit_price: "3000" });

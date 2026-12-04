@@ -20,6 +20,8 @@ export type LineSourcing = {
   status: string | null; sourceType: string | null; sourceRef: string | null; sourceId: string | null;
   elsewhere: { branch_id: string; code: string; name: string; free: string }[];
   supplierId: string | null; unitCost: string | null;
+  /** UAT, 4 Dec: the order for this part, so it is finished (priced, saved, received) in the job card's popup. */
+  po: { id: string; docNo: string; status: string; supplier: string | null; lineId: string | null; qty: string; unitPrice: string | null; toReceive: string } | null;
 };
 
 /** Every back-ordered part line of a job, with the other branches that have it and what is under way. */
@@ -32,12 +34,13 @@ export async function jobSourcing(ctx: Ctx, jobId: string) {
       `SELECT sc.id commitment_id, sc.job_line_id, sc.item_id, sc.back_ordered, sc.source_type, sc.source_ref, sc.expected_date, i.part_no, i.preferred_supplier_id,
               (SELECT avg_cost FROM stock_balance WHERE item_id = sc.item_id AND branch_id = sc.branch_id) avg_cost,
               t.id transfer_id, t.status transfer_status, fb.code transfer_from,
-              p.id po_id, p.status po_status, s.name_en supplier_name,
+              p.id po_id, p.status po_status, s.name_en supplier_name, pl.id po_line_id, pl.qty po_qty, pl.unit_price po_price, pl.received_qty po_received,
               (SELECT step_name FROM approval_task at JOIN approval_request ar ON ar.id = at.request_id
                 WHERE ar.doc_type = 'purchase_order' AND ar.doc_id = p.id AND at.status = 'pending' ORDER BY at.created_at DESC LIMIT 1) po_waiting
          FROM stock_commitment sc JOIN job_line l ON l.id = sc.job_line_id JOIN item i ON i.id = sc.item_id
          LEFT JOIN transfer t ON sc.source_type = 'transfer' AND t.doc_no = sc.source_ref LEFT JOIN branch fb ON fb.id = t.from_branch_id
          LEFT JOIN purchase_order p ON sc.source_type = 'po' AND p.doc_no = sc.source_ref AND p.branch_id = sc.branch_id LEFT JOIN supplier s ON s.id = p.supplier_id
+         LEFT JOIN po_line pl ON pl.po_id = p.id AND pl.job_line_id = sc.job_line_id
         WHERE l.job_card_id = $1 AND sc.status = 'active' AND sc.back_ordered > 0 AND NOT l.removed`, [jobId])).rows;
     const items = [...new Set(rows.map((r) => r.item_id))];
     const free = items.length ? (await c.query(
@@ -56,7 +59,7 @@ export async function jobSourcing(ctx: Ctx, jobId: string) {
       } else if (r.source_type === "po") {
         status = r.po_status === "pending_approval" ? `Purchase order ${r.source_ref} waiting for approval${r.po_waiting ? `: ${r.po_waiting}` : ""}`
           : r.po_status === "approved" ? `Purchase order ${r.source_ref} placed with ${r.supplier_name}. Receive the part when it arrives`
-          : r.po_status === "draft" ? `Purchase order ${r.source_ref} is a draft: open it and submit it`
+          : r.po_status === "draft" ? `Purchase order ${r.source_ref} is a draft: put in the price and save it below`
           : `Purchase order ${r.source_ref} (${r.po_status ?? "unknown"})`;
       } else if (r.source_ref) status = `Being sourced: ${r.source_ref}`;
       lines[r.job_line_id] = {
@@ -64,12 +67,16 @@ export async function jobSourcing(ctx: Ctx, jobId: string) {
         status, sourceType: r.source_type, sourceRef: r.source_ref, sourceId: r.transfer_id ?? r.po_id ?? null,
         elsewhere: free.filter((f) => f.item_id === r.item_id),
         supplierId: r.preferred_supplier_id, unitCost: seeCost && r.avg_cost != null ? D(r.avg_cost).toFixed(2) : null,
+        po: r.po_id ? { id: r.po_id, docNo: r.source_ref, status: r.po_status, supplier: r.supplier_name, lineId: r.po_line_id,
+          qty: D(r.po_qty ?? 0).toString(), unitPrice: seeCost && r.po_price != null ? D(r.po_price).toFixed(2) : null,
+          toReceive: D(r.po_qty ?? 0).minus(r.po_received ?? 0).toString() } : null,
       };
     }
     const suppliers = Object.keys(lines).length && can(ctx, "purchasing", "create", j.branch_id)
       ? (await c.query("SELECT id, name_en FROM supplier WHERE active ORDER BY name_en")).rows as { id: string; name_en: string }[] : [];
     return { lines, limit: await headOfficeLimit(c, j.branch_id), suppliers, seeCost,
-      canTransfer: can(ctx, "stock", "create", j.branch_id), canOrder: can(ctx, "purchasing", "create", j.branch_id) };
+      canTransfer: can(ctx, "stock", "create", j.branch_id), canOrder: can(ctx, "purchasing", "create", j.branch_id),
+      canReceive: can(ctx, "stock", "create", j.branch_id) || can(ctx, "purchasing", "edit", j.branch_id) };
   });
 }
 

@@ -4,7 +4,7 @@ import { SaveSwitch } from "./SaveSwitch";
 import { AnswerTally } from "./AnswerTally";
 import { ScanBox } from "@/components/ScanBox";
 import { addBundleAction, removeBundleAction, removeLineAction, saveQuotationAction, sendQuotationAction, staffDecisionAction, issueAction, returnToStoreAction, withdrawLineAction } from "@/app/actions";
-import { serialAction } from "@/app/actions-ops";
+import { serialAction, poSaveOrderAction, poStepAction } from "@/app/actions-ops";
 import { addPickedLineAction, requestPartFromBranchAction, orderPartAction } from "@/app/actions-quote";
 import type { LineSourcing } from "@/lib/services/part-sourcing";
 import { Link, Money, Status } from "./ui";
@@ -45,7 +45,7 @@ export function WorkLines(p: {
   /** Concerns the customer put off to a later visit: not offered for new work. */
   deferred?: string[];
   /** Job card: parts not in stock here, with the other branches that have them and what is under way. */
-  sourcing?: { lines: Record<string, LineSourcing>; limit: number | null; suppliers: { id: string; name_en: string }[]; seeCost: boolean; canTransfer: boolean; canOrder: boolean } | null;
+  sourcing?: { lines: Record<string, LineSourcing>; limit: number | null; suppliers: { id: string; name_en: string }[]; seeCost: boolean; canTransfer: boolean; canOrder: boolean; canReceive?: boolean } | null;
   /** The Save quotation bar, shown right under the lines it saves (UAT, 2 Dec). */
   save?: React.ReactNode;
   /** Job card: the technician column (who, clock, time, Choose / Change), from jobTechCells. */
@@ -225,6 +225,32 @@ export function WorkLines(p: {
   );
 }
 
+/** The purchase order raised for a job's part, shown and moved on inside the job card's popup (UAT, 4 Dec). */
+function PoHere({ l, s, po, all, back }: { l: Row; s: LineSourcing; po: NonNullable<LineSourcing["po"]>; all: NonNullable<Parameters<typeof WorkLines>[0]["sourcing"]>; back: string }) {
+  const hidden = <><input type="hidden" name="po_id" value={po.id} /><input type="hidden" name="$back" value={back} /></>;
+  return (
+    <div className="card" style={{ margin: "8px 0", padding: 12 }}>
+      <div className="row" style={{ alignItems: "center" }}><b>{po.docNo}</b> <Status s={po.status} />{po.supplier && <span className="small muted">{po.supplier}</span>}</div>
+      <p className="small" style={{ margin: "6px 0" }}>{s.partNo} · {l.description} · qty {po.qty}{po.unitPrice ? ` · AED ${po.unitPrice} each (excl. VAT)` : ""}</p>
+      {["draft", "rejected"].includes(po.status) && all.canOrder && po.lineId && (
+        <form action={poSaveOrderAction}>{hidden}
+          <div className="row" style={{ alignItems: "flex-end" }}>
+            <div className="field"><label>Quantity</label><input name={`ln.${po.lineId}.qty`} defaultValue={po.qty} inputMode="decimal" /></div>
+            {all.seeCost && <div className="field"><label>Unit cost AED (excl. VAT)</label><input name={`ln.${po.lineId}.unit_price`} defaultValue={po.unitPrice ?? ""} inputMode="decimal" required /></div>}
+            <div className="shrink"><button className="btn green">Save the order</button></div>
+          </div></form>)}
+      {["approved", "sent", "partly_received"].includes(po.status) && all.canReceive && po.lineId && D(po.toReceive).gt(0) && (
+        <form action={poStepAction}>{hidden}<input type="hidden" name="request_key" value={crypto.randomUUID()} />
+          <div className="row" style={{ alignItems: "flex-end" }}>
+            <div className="field"><label>Received qty</label><input name={`qty[${po.lineId}]`} defaultValue={po.toReceive} inputMode="decimal" /></div>
+            <div className="field"><label>Supplier delivery note</label><input name="delivery_note" /></div>
+            <div className="shrink"><button className="btn green" name="step" value="receive">Part arrived: receive it</button></div>
+          </div>
+          <p className="small muted">It goes into stock and is kept for this job; then issue it from the line.</p></form>)}
+    </div>
+  );
+}
+
 /** Out of stock on the job card: other branches that have the part (transfer request), or a purchase order. */
 function SourcePopup({ l, s, all, back }: { l: Row; s: LineSourcing; all: NonNullable<Parameters<typeof WorkLines>[0]["sourcing"]>; back: string }) {
   const ret = `${back}#lines`;
@@ -235,7 +261,9 @@ function SourcePopup({ l, s, all, back }: { l: Row; s: LineSourcing; all: NonNul
       {s.status ? (
         <>
           <p><b>{s.status}.</b></p>
-          {s.sourceId && <p><Link href={s.sourceType === "transfer" ? `/stock/transfers/${s.sourceId}` : `/purchasing/${s.sourceId}`}>Open {s.sourceRef}</Link></p>}
+          {/* UAT, 4 Dec: the purchase order is finished here, on the job card: price and save it, then receive the part. */}
+          {s.po && <PoHere l={l} s={s} po={s.po} all={all} back={ret} />}
+          {s.sourceId && <p className="small"><Link href={s.sourceType === "transfer" ? `/stock/transfers/${s.sourceId}` : `/purchasing/${s.sourceId}`}>{s.po ? `See the full order ${s.sourceRef}` : `Open ${s.sourceRef}`}</Link></p>}
           <p className="small muted">When the part is received at this branch it is kept for this job. Then issue it from this line, and assign the technician.</p>
         </>
       ) : (
