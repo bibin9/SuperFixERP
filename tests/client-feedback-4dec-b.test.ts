@@ -240,3 +240,21 @@ test("Chart of accounts: code optional (next free number of the type), group fro
   assert.ok(layout.includes('["/accounts/chart", "Chart of accounts", can("settings")]'), "in the Accounting menu, on its own screen");
   assert.ok(fs.existsSync(new URL("../app/(app)/accounts/chart/page.tsx", import.meta.url)));
 });
+
+test("PO closed before the fix with a free-text line never received (HQ-PO-26-00010) goes back to partly received, then receives and bills it", async () => {
+  const anil = await ctxFor("anil", "YAS");
+  const po = await pu.createPoWithLines(anil, { supplier_id: agmc }, [{ item_id: items[OIL], qty: "1", unit_price: "10", vat_code: "SR" }], true);
+  await pu.addPoLine(anil, po.id, { description: "Painting", qty: "1", unit_price: "100", vat_code: "SR" });
+  const oil = (await one("SELECT id FROM po_line WHERE po_id = $1 AND item_id IS NOT NULL", [po.id])).id;
+  const paint = (await one("SELECT id FROM po_line WHERE po_id = $1 AND item_id IS NULL", [po.id])).id;
+  await pu.receiveGoods(anil, po.id, { qty: { [oil]: "1" }, request_key: key() });
+  // The state the old code left: marked received although the painting was never received.
+  await adminQuery("UPDATE purchase_order SET status = 'received' WHERE id = $1", [po.id]);
+  await adminQuery(fs.readFileSync("db/migrations/064_reopen_po_unreceived_lines.sql", "utf8"));
+  assert.equal((await one("SELECT status FROM purchase_order WHERE id = $1", [po.id])).status, "partly_received");
+  await pu.receiveGoods(anil, po.id, { qty: { [paint]: "1" }, request_key: key() });
+  assert.equal((await one("SELECT status FROM purchase_order WHERE id = $1", [po.id])).status, "received");
+  // A fully received order is not touched by it.
+  await adminQuery(fs.readFileSync("db/migrations/064_reopen_po_unreceived_lines.sql", "utf8"));
+  assert.equal((await one("SELECT status FROM purchase_order WHERE id = $1", [po.id])).status, "received");
+});
