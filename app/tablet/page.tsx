@@ -25,7 +25,7 @@ export default async function Tablet({ searchParams }: { searchParams: Promise<R
   const who = people.find((p) => p.id === sp.u);
   return (
     <main className="tablet">
-      <header><div><b>AUTOVIQO</b><small>{t.name}</small></div><Link href="/login" className="tablet-pw">Sign in with a password</Link></header>
+      <header><div><b>PROfix</b><small>{t.name}</small></div><Link href="/login" className="tablet-pw">Sign in with a password</Link></header>
       {!who ? (
         <>
           <h1>Tap your name</h1>

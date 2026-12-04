@@ -8,7 +8,7 @@ export default async function Login({ searchParams }: { searchParams: Promise<Re
         <div style={{ display: "flex", gap: 12, alignItems: "center", marginBottom: 14 }}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/sflogo.png" alt="Superfix" width={82} height={44} />
-          <div><b style={{ fontSize: 18 }}>AUTOVIQO</b><div className="muted small">Superfix garage ERP · local build</div></div>
+          <div><b style={{ fontSize: 18 }}>PROfix</b><div className="muted small">Superfix garage ERP · local build</div></div>
         </div>
         {sp.err && <div className="flash err">{sp.err}</div>}
         <form action={loginAction}>

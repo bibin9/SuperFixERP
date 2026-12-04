@@ -27,14 +27,14 @@ export function StyleForm({ s }: { s: Style }) {
   const [name, setName] = useState(s.app_name);
   const [tag, setTag] = useState(s.app_tagline);
   const [logo, setLogo] = useState(s.logo);
-  const reset = () => { setBrand("#EC3542"); setMenu("#0d1b2e"); setLink("#1f4fbf"); setName("AUTOVIQO"); setTag("for Superfix Auto Centers"); };
+  const reset = () => { setBrand("#EC3542"); setMenu("#0d1b2e"); setLink("#1f4fbf"); setName("PROfix"); setTag("for Superfix Auto Centers"); };
   return (
     <div className="grid2" style={{ display: "grid", gridTemplateColumns: "minmax(0,1.2fr) minmax(0,1fr)", gap: 16, alignItems: "start" }}>
       <div>
         <div className="card"><h2>Colours</h2>
           <div style={{ display: "grid", gap: 18 }}>
             <Colour name="brand_color" label="Brand colour" value={brand} set={setBrand} swatches={BRAND} hint="Main buttons, highlights and the menu marker." />
-            <Colour name="menu_color" label="Menu colour" value={menu} set={setMenu} swatches={MENU} hint="The side menu background. A dark colour keeps the white menu text easy to read." />
+            <Colour name="menu_color" label="Menu colour" value={menu} set={setMenu} swatches={MENU} hint="The menu bar background. A dark colour keeps the white menu text easy to read." />
             <Colour name="link_color" label="Link colour" value={link} set={setLink} swatches={LINK} hint="Links in day mode. Night mode uses a lighter blue so links stay readable." />
           </div>
           <button type="button" className="btn ghost sm" style={{ marginTop: 14 }} onClick={reset}>Back to the Superfix colours</button>
@@ -47,6 +47,11 @@ export function StyleForm({ s }: { s: Style }) {
           <label htmlFor="logo" style={{ marginTop: 10, display: "block" }}><b>Logo</b> <span className="muted">(PNG, JPG or WEBP, up to 300 KB)</span></label>
           <input id="logo" name="logo" type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => { const f = e.target.files?.[0]; if (f) { const r = new FileReader(); r.onload = () => setLogo(String(r.result)); r.readAsDataURL(f); } }} />
           {s.logo && <label className="row" style={{ marginTop: 8, gap: 6, alignItems: "center" }}><input type="checkbox" name="remove_logo" /> Remove the logo and use the Superfix one</label>}
+        </div>
+        <div className="card"><h2>Menu</h2>
+          <label htmlFor="menu_layout"><b>Menu position</b></label>
+          <select id="menu_layout" name="menu_layout" defaultValue={s.menu_layout}><option value="top">Top: sections across the top bar</option><option value="left">Left: the side menu</option></select>
+          <p className="muted" style={{ fontSize: "0.9em" }}>For everyone in the company. Top is the default.</p>
         </div>
         <div className="card"><h2>Reading</h2>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(3,minmax(0,1fr))", gap: 12 }}>

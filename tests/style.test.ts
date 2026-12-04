@@ -32,6 +32,12 @@ test("style: defaults, admin saves, others are refused, bad values rejected", as
   const a = await adminQuery("SELECT count(*)::int n FROM audit_log WHERE entity = 'setting' AND entity_id = 'style'");
   assert.ok(a[0].n >= 1, "save is audited");
 
+  assert.equal(s.menu_layout, "top", "top menu by default, and kept when the form leaves it out");
+  await assert.rejects(saveStyle(admin, { ...form, menu_layout: "middle" }), AppError);
+  await saveStyle(admin, { ...form, menu_layout: "left" });
+  assert.equal((await getStyle()).menu_layout, "left");
+  await adminQuery(`UPDATE setting SET value = '"sideways"' WHERE key = 'style.menu_layout'`);
+  assert.equal((await getStyle()).menu_layout, "top", "a bad stored value falls back to the top menu");
   await saveStyle(admin, { ...form, remove_logo: "on" });
   assert.equal((await getStyle()).logo, "");
 

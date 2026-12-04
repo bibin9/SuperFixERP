@@ -15,10 +15,12 @@ export type Style = {
   brand_color: string; menu_color: string; link_color: string; default_mode: Mode;
   text_size: "small" | "normal" | "large"; density: "comfortable" | "compact";
   app_name: string; app_tagline: string; logo: string;
+  /** Main menu across the top (the default) or down the left side. */
+  menu_layout: "top" | "left";
 };
 export const STYLE_DEFAULTS: Style = {
   brand_color: "#EC3542", menu_color: "#0d1b2e", link_color: "#1f4fbf", default_mode: "light",
-  text_size: "normal", density: "comfortable", app_name: "AUTOVIQO", app_tagline: "for Superfix Auto Centers", logo: "",
+  text_size: "normal", density: "comfortable", app_name: "PROfix", app_tagline: "for Superfix Auto Centers", logo: "", menu_layout: "top",
 };
 const KEYS = Object.keys(STYLE_DEFAULTS) as (keyof Style)[];
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -35,6 +37,7 @@ function clean(raw: Record<string, unknown>): Style {
   if (!["small", "normal", "large"].includes(s.text_size)) s.text_size = "normal";
   if (!["comfortable", "compact"].includes(s.density)) s.density = "comfortable";
   if (s.logo && !LOGO.test(s.logo)) s.logo = "";
+  if (s.menu_layout !== "left") s.menu_layout = "top";
   return s;
 }
 
@@ -68,6 +71,8 @@ export async function saveStyle(ctx: Ctx, f: Record<string, unknown>, logoFile?:
   pick("default_mode", ["light", "dark", "auto"]);
   pick("text_size", ["small", "normal", "large"]);
   pick("density", ["comfortable", "compact"]);
+  // Menu position: kept as it is when the form does not send it.
+  if (f.menu_layout !== undefined) pick("menu_layout", ["top", "left"]);
   const name = str(f.app_name), tag = str(f.app_tagline);
   if (!name) throw invalid("Type the name shown in the menu.", { field: "app_name" });
   if (name.length > 30 || tag.length > 60) throw invalid("The name can be 30 characters and the line under it 60.", { field: "app_name" });

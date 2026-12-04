@@ -119,13 +119,13 @@ await step("TC-HR03-01", "branch manager sees the branch staff but no salary, no
   must(!/Omar Farouk/.test(t), "sees another branch's staff");
   await yousef.click("a:has-text('Ramesh Kumar')"); await settle(yousef); const e = await body(yousef);
   must(!/>?Salary<?/.test((await yousef.locator(".tabs").innerText())), "salary tab shown"); must(!/AE07/.test(e), "IBAN shown");
-  const nav = await yousef.locator("aside").evaluate((e) => e.textContent); must(/HR/.test(nav) && !/Payroll/.test(nav), "payroll in menu");
+  const nav = await yousef.locator('nav[aria-label="Main menu"]').evaluate((e) => e.textContent); must(/HR/.test(nav) && !/Payroll/.test(nav), "payroll in menu");
   await go(yousef, `/hr/employees/${newEmp}?tab=salary`); must(!/Gross a month/.test(await body(yousef)), "salary visible by URL");
   const r = await yousef.goto(`${B}/payroll`); must(/could not be shown/i.test(await yousef.locator("body").innerText()), "payroll opened");
   return "Staff of YAS only; salary and IBAN hidden; payroll refused";
 });
 await step("TC-HR12-01", "a technician has self-service only: HR screens refused, no HR menu items except My HR", async () => {
-  const nav = await ramesh.locator("aside").evaluate((e) => e.textContent);
+  const nav = await ramesh.locator('nav[aria-label="Main menu"]').evaluate((e) => e.textContent);
   must(/My HR/.test(nav) && !/Employees/.test(nav) && !/Payroll/.test(nav), `menu wrong: ${nav.slice(0, 200)}`);
   await ramesh.goto(`${B}/hr/employees`); must(/could not be shown/i.test(await ramesh.locator("body").innerText()), "HR list opened");
   await ramesh.goto(`${B}/admin/masters/salary-components`); must(/could not be shown/i.test(await ramesh.locator("body").innerText()), "master opened");

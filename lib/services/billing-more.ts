@@ -480,7 +480,7 @@ export async function ftaAuditFile(ctx: Ctx, from: string, to: string) {
     const co = (await c.query("SELECT * FROM company LIMIT 1")).rows[0];
     const rows: (string | number | null)[][] = [];
     rows.push(["Company Information"], ["TaxablePersonNameEn", "TaxablePersonNameAr", "TRN", "PeriodStart", "PeriodEnd", "FAFVersion", "ProductVersion"]);
-    rows.push([co.legal_name_en, co.legal_name_ar ?? "", co.trn, from, to, "FAFv1.0.0", "AUTOVIQO local build"]);
+    rows.push([co.legal_name_en, co.legal_name_ar ?? "", co.trn, from, to, "FAFv1.0.0", "PROfix"]);
     rows.push([], ["Supply Data"], ["CustomerName", "CustomerTRN", "InvoiceDate", "InvoiceNo", "PermitNo", "TransactionID", "LineNo", "ProductDescription", "SupplyValueAED", "VATValueAED", "TaxCode", "Country", "FCYCode", "SupplyFCY", "VATFCY"]);
     const sup = (await c.query(
       `SELECT i.bill_to_name, i.customer_trn, i.doc_date, i.doc_no, l.line_no, l.description, l.taxable_amount, l.vat_amount, l.vat_code FROM sales_invoice i JOIN sales_invoice_line l ON l.invoice_id = i.id

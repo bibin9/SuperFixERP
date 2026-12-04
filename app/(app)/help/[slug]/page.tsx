@@ -8,7 +8,7 @@ import { HelpText } from "@/components/HelpText";
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }) {
   const t = topicBySlug((await params).slug);
-  return { title: `${t?.title ?? "Guide"} · AUTOVIQO` };
+  return { title: `${t?.title ?? "Guide"} · PROfix` };
 }
 
 export default async function HelpTopicPage({ params }: { params: Promise<{ slug: string }> }) {

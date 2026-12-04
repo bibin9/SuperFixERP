@@ -12,6 +12,7 @@ import { menuReports, unreadInbox } from "@/lib/services/report-saved";
 import { logoutAction, switchBranchAction } from "@/app/actions";
 import { AutoSubmitSelect } from "@/components/AutoSubmit";
 import { SideNav, type NavGroup } from "@/components/SideNav";
+import { TopNav, PoweredBy } from "@/components/TopNav";
 import { PhoneTables } from "@/components/PhoneTables";
 import { ListPager } from "@/components/ListPager";
 import { RecentSearch } from "@/components/RecentSearch";
@@ -147,13 +148,65 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     ...groups.flatMap((g) => g.items.filter((i) => !i.href.startsWith("--")).map((i): Feature => ({ k: "Screen", t: i.label, d: g.label, href: i.href, text: `${g.label} ${i.label}` }))),
     ...TOPICS.filter(sees).map((t): Feature => ({ k: "How to", t: t.title, d: t.summary, href: `/help/${t.slug}`, text: `${t.title} ${t.summary} ${t.who} ${t.parts.map((p) => p.h).join(" ")} ${topicText(t).slice(0, 500)}` })),
   ];
+  if (style.menu_layout === "top") {
+    // Top menu (the default): the name, the company logo and the menu sections in one bar, the usual search bar under it.
+    return (
+      <div className="app app-top">
+        <div className="topwrap">
+          <div className="tbar">
+            <input type="checkbox" id="navtoggle" className="navtoggle" aria-hidden />
+            <div className="brand"><div className="mk pf" aria-hidden>{/* eslint-disable-next-line @next/next/no-img-element */}<img src="/profix-icon.png" alt="" width={40} height={40} /></div><div><b>{style.app_name}</b>{style.app_tagline && <small>{style.app_tagline}</small>}</div>
+              <label htmlFor="navtoggle" className="menubtn" aria-label="Open or close the menu">☰ Menu</label></div>
+            <div className="client">{/* eslint-disable-next-line @next/next/no-img-element */}<img src={style.logo || "/sflogo.png"} alt="Company logo" width={74} height={40} style={{ objectFit: "contain" }} /><span><b>Superfix</b>{branches.length} branch{branches.length === 1 ? "" : "es"}</span></div>
+            <TopNav groups={groups} />
+            <div className="tbar-end"><PoweredBy dark /></div>
+          </div>
+          <header className="top">
+            <GlobalSearch placeholder="Search anything: name, mobile, plate, VIN, enquiry, quotation, job card, invoice, part no.">
+              <Icon name="search" size={18} className="sicon" />
+            </GlobalSearch>
+            {branches.length > 1 ? (
+              <form action={switchBranchAction}>
+                <input type="hidden" name="$back" value="/" />
+                <AutoSubmitSelect name="branch_id" defaultValue={ctx.currentBranchId ?? ""} aria-label="Branch" style={{ minWidth: 190 }}>
+                  {branches.map((b) => <option key={b.id} value={b.id}>{b.code} · {b.name_en}</option>)}
+                </AutoSubmitSelect>
+              </form>
+            ) : (
+              <span className="pill">{branches[0]?.code} · {branches[0]?.name_en}</span>
+            )}
+            {!ctx.pinOnly && <><FindFeature items={features} />
+            <HelpTour allowed={TOPICS.filter(sees).map((t) => t.slug)} />
+            <Bell alerts={alerts} /></>}
+            <ThemeToggle initial={theme} />
+            <div className="clock" title="Today"><Icon name="clock" size={16} className="cicon" />{new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "Asia/Dubai" }).format(new Date())}</div>
+            <details className="who-menu"><summary className="who" aria-label="Your menu: help and sign out"><span className="avatar" aria-hidden>{ctx.fullName.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase()}</span><span><b>{ctx.fullName}</b><br />{role?.roleName}{ctx.allBranches ? " · all branches" : ""}</span></summary>
+              <div className="who-pop">
+                <a href="/help">User guide</a>
+                <a href="/help#flows">Process flows</a>
+                {!ctx.pinOnly && <a href="/me">My HR</a>}
+                {!ctx.pinOnly && <a href="/me/pin">Tablet PIN</a>}
+                <form action={logoutAction}><button type="submit">Sign out</button></form>
+              </div>
+            </details>
+          </header>
+        </div>
+        <div>
+          <main className="main">{children}</main>
+          {/* Labels the phone card lists before first paint, so nothing shifts when the page hydrates. */}
+          <script dangerouslySetInnerHTML={{ __html: PHONE_TABLES_INLINE }} /><PhoneTables /><ListPager user={ctx.userId} defaultSize={pageSize} /><RecentSearch user={ctx.userId} /><AutoLabels /><AddNewEverywhere kinds={quickKinds(ctx)} /><SearchSelects /><FileSizeGuard /><Suspense fallback={null}><FormErrors /><ScrollTopAfterSave /><KeepPlace /></Suspense><LiveTotals /><FieldRules />
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="app">
       <aside className="side">
         <input type="checkbox" id="navtoggle" className="navtoggle" aria-hidden />
-        <div className="brand"><div className="mk" aria-hidden><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 15 12 4l9 11M7 15h10l-2 5H9z" /></svg></div><div><b>{style.app_name}</b>{style.app_tagline && <small>{style.app_tagline}</small>}</div>
+        <div className="brand"><div className="mk pf" aria-hidden>{/* eslint-disable-next-line @next/next/no-img-element */}<img src="/profix-icon.png" alt="" width={40} height={40} /></div><div><b>{style.app_name}</b>{style.app_tagline && <small>{style.app_tagline}</small>}</div>
           <label htmlFor="navtoggle" className="menubtn" aria-label="Open or close the menu">☰ Menu</label></div>
         <div className="client">{/* eslint-disable-next-line @next/next/no-img-element */}<img src={style.logo || "/sflogo.png"} alt="Company logo" width={74} height={40} style={{ objectFit: "contain" }} /><span><b>Superfix</b>{branches.length} branch{branches.length === 1 ? "" : "es"}</span></div>
+        <div className="side-powered"><PoweredBy dark /></div>
         <SideNav groups={groups} />
         <div className="side-foot">
           <div>Signed in as <b>{ctx.fullName}</b><br />{role?.roleName}{ctx.allBranches ? " · All branches" : ""}</div>

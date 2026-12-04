@@ -8,7 +8,7 @@ import { FlowDiagram } from "@/components/FlowDiagram";
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }) {
   const f = flowBySlug((await params).slug);
-  return { title: `${f?.title ?? "Process flow"} · AUTOVIQO` };
+  return { title: `${f?.title ?? "Process flow"} · PROfix` };
 }
 
 export default async function FlowPage({ params }: { params: Promise<{ slug: string }> }) {

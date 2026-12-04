@@ -128,7 +128,7 @@ await step("TC-RP03-01", "Hidden fields: the foreman sees selling prices but no 
   await go(khalid, "/reports/run/stock_by_branch"); h = await heads(khalid); must(!h.some((x) => /Average cost|^Value$/.test(x)) && h.length > 2, "foreman stock heads " + h);
   await go(fatima, "/reports/all"); const t = await body(fatima); must(!/Sales report/.test(t) && /Employee insurance register/.test(t), "HR index wrong");
   await go(fatima, "/reports/run/sales_register"); must(/could not be shown/.test(await body(fatima)), "HR opened sales");
-  await go(ramesh, "/"); must(!/Reports dashboard/.test(await ramesh.locator("aside").innerText()), "technician has Reports menu");
+  await go(ramesh, "/"); must(!/Reports dashboard/.test(await ramesh.locator('nav[aria-label="Main menu"]').evaluate((e) => e.textContent)), "technician has Reports menu");
   await go(ramesh, "/reports"); must(/could not be shown/.test(await body(ramesh)), "technician opened reports"); return "foreman: " + h.join(", ");
 });
 await step("TC-RP03-02", "Branch scope: the YAS manager only reports on YAS; asking for QUS in the address is refused", async () => {
@@ -239,7 +239,7 @@ await step("TC-RP11-01", "RB-07 share: Priya shares her copy with Yousef and the
   await box.locator("label", { hasText: "Yousef" }).locator("input").check(); await box.locator("input[name=in_menu]").check(); await box.locator("button:has-text('Save sharing')").click(); await settle(priya);
   must(/Sharing saved/.test(await flash(priya)), await flash(priya));
   await go(yousef, "/reports/all"); must(/My open jobs/.test(await yousef.locator("[data-testid=saved-list]").innerText()) && /Shared by Priya/.test(await yousef.locator("[data-testid=saved-list]").innerText()), "not shared");
-  await go(yousef, "/reports"); must(/My open jobs/.test(await yousef.locator("aside").innerText()), "not in menu");
+  await go(yousef, "/reports"); must(/My open jobs/.test(await yousef.locator('nav[aria-label="Main menu"]').evaluate((e) => e.textContent)), "not in menu");
   await go(yousef, copyUrl.replace(B, "")); must(!(await yousef.locator("[data-testid=share-box]").count()), "Yousef can re-share");
   return "shared, in menu, read only for Yousef";
 });

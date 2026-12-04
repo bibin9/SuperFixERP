@@ -117,7 +117,7 @@ await step("TC-P3-16 advisor cannot open the VAT return", async () => {
   await priya.goto(B + "/accounts/vat"); const t = await body(priya); must(/could not be shown|permission/i.test(t) && !/VAT 201/.test(t), "advisor saw VAT return"); return "refused";
 });
 await step("TC-P3-17 menu shows Billing items", async () => {
-  await priya.goto(B + "/invoices"); const t = await priya.locator("nav, .side").first().innerText(); must(/Counter sale/.test(t) && /Cash closing/.test(t), "menu items missing"); return "ok";
+  await priya.goto(B + "/invoices"); const t = await priya.locator('nav[aria-label="Main menu"]').evaluate((e) => e.textContent); must(/Counter sale/.test(t) && /Cash closing/.test(t), "menu items missing"); return "ok";
 });
 (await import("node:fs")).writeFileSync(process.env.P3_RESULTS || "/tmp/p3-results.json", JSON.stringify(results, null, 1));
 console.log(`\n${pass} passed, ${fail} failed`);
