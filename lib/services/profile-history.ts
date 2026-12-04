@@ -62,9 +62,19 @@ export async function itemProfile(ctx: Ctx, itemId: string) {
       `SELECT i.*, coalesce(lv.name_en, i.category) group_name, s.name_en supplier_name FROM item i
          LEFT JOIN lookup_value lv ON lv.list = 'item_category' AND lv.code = i.category LEFT JOIN supplier s ON s.id = i.preferred_supplier_id WHERE i.id = $1`, [itemId])).rows[0];
     if (!item) throw notFound("Item");
+    // Client, 4 Dec: On order (saved purchase orders not yet received) at each branch, also where nothing is in stock yet.
     const stock = (await c.query(
-      `SELECT b.id branch_id, b.code, b.name_en, sb.on_hand, sb.committed, sb.reserved, sb.on_hand - sb.committed - sb.reserved free
-         FROM stock_balance sb JOIN branch b ON b.id = sb.branch_id WHERE sb.item_id = $1 AND b.active ORDER BY b.code`, [itemId])).rows;
+      `SELECT b.id branch_id, b.code, b.name_en, coalesce(sb.on_hand,0) on_hand, coalesce(sb.committed,0) committed, coalesce(sb.reserved,0) reserved,
+              coalesce(sb.on_hand,0) - coalesce(sb.committed,0) - coalesce(sb.reserved,0) free, coalesce(oo.q,0) on_order
+         FROM branch b LEFT JOIN stock_balance sb ON sb.branch_id = b.id AND sb.item_id = $1
+         LEFT JOIN (SELECT p.branch_id, sum(pl.qty - pl.received_qty) q FROM po_line pl JOIN purchase_order p ON p.id = pl.po_id
+                     WHERE pl.item_id = $1 AND p.status IN ('approved','partly_received') GROUP BY p.branch_id) oo ON oo.branch_id = b.id
+        WHERE b.active AND (sb.item_id IS NOT NULL OR coalesce(oo.q,0) > 0) ORDER BY b.code`, [itemId])).rows;
+    const onOrder = (await c.query(
+      `SELECT p.id, p.doc_no, b.code branch, s.name_en supplier, p.delivery_date, sum(pl.qty - pl.received_qty) qty
+         FROM po_line pl JOIN purchase_order p ON p.id = pl.po_id JOIN branch b ON b.id = p.branch_id JOIN supplier s ON s.id = p.supplier_id
+        WHERE pl.item_id = $1 AND p.status IN ('approved','partly_received') AND pl.qty > pl.received_qty
+        GROUP BY p.id, b.code, s.name_en ORDER BY p.delivery_date NULLS LAST, p.created_at`, [itemId])).rows;
     const moves = (await c.query(
       `SELECT m.id, m.at, m.move_type, m.doc_ref, m.qty_in, m.qty_out, m.balance_qty, ${cost ? "m.unit_cost" : "NULL::numeric unit_cost"}, b.code branch, u.full_name, j.id job_id, j.doc_no job_no
          FROM stock_move m JOIN branch b ON b.id = m.branch_id LEFT JOIN app_user u ON u.id = m.user_id
@@ -98,6 +108,6 @@ export async function itemProfile(ctx: Ctx, itemId: string) {
         WHERE jl.item_id = $1 ORDER BY q.id LIMIT 200`);
     docs.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
     const links = await docLinks(c, ctx, moves.map((m) => m.doc_ref));
-    return { item, stock, moves: moves.map((m) => ({ ...m, href: (m.job_id ? `/jobs/${m.job_id}` : null) ?? links[m.doc_ref] ?? null })), docs, cost };
+    return { item, stock, onOrder, moves: moves.map((m) => ({ ...m, href: (m.job_id ? `/jobs/${m.job_id}` : null) ?? links[m.doc_ref] ?? null })), docs, cost };
   });
 }

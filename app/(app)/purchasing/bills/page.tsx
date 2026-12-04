@@ -3,7 +3,7 @@ import { QuickAdd } from "@/components/QuickAdd";
 import { quickSpec } from "@/lib/services/quick-add";
 import { offsetOf } from "@/lib/paging";
 import { requireCtx } from "@/lib/session";
-import { listBills } from "@/lib/services/purchasing";
+import { listBills, PAY_STATUS_LABEL } from "@/lib/services/purchasing";
 import { masters } from "@/lib/services/masters";
 import { can, listScope } from "@/lib/access";
 import { Flash, Link, Money, PageHead, Status, d } from "@/components/ui";
@@ -28,12 +28,12 @@ export default async function Bills({ searchParams }: { searchParams: Promise<Re
       {!rows.length && !sp.page ? <div className="card empty-state"><b>No supplier bills yet.</b><p className="muted small">When a supplier's invoice arrives, choose the supplier above and press Next. Each line is matched to the order price and what was received.</p></div> : <>
       <div className="card">
         <table>
-          <thead><tr><th>Bill</th><th>Supplier</th><th>Their invoice</th><th>Match</th><th>Status</th><th className="num">Total</th><th>Due</th></tr></thead>
+          <thead><tr><th>Bill</th><th>Supplier</th><th>Their invoice</th><th>Match</th><th>Status</th><th>Payment</th><th className="num">Total</th><th>Due</th></tr></thead>
           <tbody>{rows.map((b) => (
             <tr key={b.id}><td><Link href={`/purchasing/bills/${b.id}`}>{b.doc_no}</Link><div className="small muted">{b.branch_code}</div></td><td>{b.supplier_name}</td><td>{b.supplier_invoice_no}</td>
-              <td><Status s={b.match_status} /></td><td><Status s={b.status} /></td><td className="num">{"grand_total" in b ? <Money v={b.grand_total} /> : <span className="muted">hidden</span>}</td>
+              <td><Status s={b.match_status} /></td><td><Status s={b.status} /></td><td>{b.pay_status ? <Status s={b.pay_status} text={PAY_STATUS_LABEL[b.pay_status]} /> : <span className="muted small">—</span>}</td><td className="num">{"grand_total" in b ? <Money v={b.grand_total} /> : <span className="muted">hidden</span>}</td>
               <td className="small">{b.due_date ? d(new Date(b.due_date).toISOString().slice(0, 10)) : ""}</td></tr>
-          ))}{!rows.length && <tr><td colSpan={7} className="muted">No supplier bills yet.</td></tr>}</tbody>
+          ))}{!rows.length && <tr><td colSpan={8} className="muted">No supplier bills yet.</td></tr>}</tbody>
         </table>
       </div>
       <OlderRows rows={rows} base="/purchasing/bills" sp={sp} />

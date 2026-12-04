@@ -34,6 +34,7 @@ import { cookies } from "next/headers";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { getStyle, modeFrom, myMenuLayout } from "@/lib/services/style";
 import { MenuChoice } from "@/components/MenuChoice";
+import { RecentDocs } from "@/components/RecentDocs";
 
 export const dynamic = "force-dynamic";
 
@@ -96,6 +97,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     ["Accounting", [
       ["/accounts", "Financial statements", can("accounting")],
       ["/accounts/ledger", "Ledgers and vouchers", can("accounting")],
+      // Client, 4 Dec: the Chart of accounts (a master form under Settings, Masters) is here too, and so in Find a feature.
+      ["/admin/masters/accounts", "Chart of accounts", can("settings")],
       ["/accounts/receivables", "Receivables", can("accounting")],
       ["/accounts/payables", "Payables and payments", can("accounting")],
       ["/accounts/bank", "Bank & reconciliation", can("accounting")],
@@ -163,6 +166,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             {/* The company logo leads the bar; PROfix shows once, as "Powered by PROfix". */}
             <div className="brand brand-co"><div className="client">{/* eslint-disable-next-line @next/next/no-img-element */}<img src={style.logo || "/sflogo.png"} alt="Company logo" width={74} height={40} style={{ objectFit: "contain" }} /><span><b>Superfix</b>{branches.length} branch{branches.length === 1 ? "" : "es"}</span></div>
               <label htmlFor="navtoggle" className="menubtn" aria-label="Open or close the menu"><span className="mb-open">☰ Menu</span><span className="mb-close">✕ Close</span></label></div>
+            {/* Client, 4 Dec: Home is a button of its own in the bar, outside the menu sections. */}
+            {!ctx.pinOnly && <Link href="/" className="homebtn" aria-label="Home"><Icon name="home" size={16} /><span>Home</span></Link>}
             <TopNav groups={groups} />
             <div className="tbar-end"><PoweredBy dark /></div>
           </div>
@@ -181,7 +186,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             ) : (
               <span className="pill">{branches[0]?.code} · {branches[0]?.name_en}</span>
             )}
-            {!ctx.pinOnly && <><FindFeature items={features} />
+            {!ctx.pinOnly && <><RecentDocs user={ctx.userId} /><FindFeature items={features} />
             <HelpTour allowed={TOPICS.filter(sees).map((t) => t.slug)} />
             <Bell alerts={alerts} /></>}
             <ThemeToggle initial={theme} />
@@ -222,6 +227,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       </aside>
       <div>
         <header className="top">
+          {!ctx.pinOnly && <Link href="/" className="homebtn homebtn-light" aria-label="Home"><Icon name="home" size={16} /><span>Home</span></Link>}
           <GlobalSearch placeholder="Search anything: name, mobile, plate, VIN, enquiry, quotation, job card, invoice, part no.">
             <Icon name="search" size={18} className="sicon" />
           </GlobalSearch>
@@ -236,7 +242,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           ) : (
             <span className="pill">{branches[0]?.code} · {branches[0]?.name_en}</span>
           )}
-          {!ctx.pinOnly && <><FindFeature items={features} />
+          {!ctx.pinOnly && <><RecentDocs user={ctx.userId} /><FindFeature items={features} />
           <HelpTour allowed={TOPICS.filter(sees).map((t) => t.slug)} />
           <Bell alerts={alerts} /></>}
           <ThemeToggle initial={theme} />
