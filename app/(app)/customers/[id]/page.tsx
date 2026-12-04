@@ -6,7 +6,8 @@ import { masters } from "@/lib/services/masters";
 import { can } from "@/lib/access";
 import { CustomerForm } from "@/components/CustomerForm";
 import { addVehicleAction, driverAction } from "@/app/actions";
-import { Flash, Link, PageHead, custName, plate, Plate, dt, label } from "@/components/ui";
+import { Flash, Link, PageHead, custName, plate, Plate, dt, label, Money, Status, d } from "@/components/ui";
+import { customerTransactions } from "@/lib/services/profile-history";
 
 export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
@@ -14,6 +15,9 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const sp = await searchParams;
   const { customer: c, vehicles, consents, drivers } = await getCustomer(ctx, id);
   const m = await masters(ctx);
+  const tx = await customerTransactions(ctx, id);
+  const kinds = [...new Set(tx.map((t) => t.kind))];
+  const shown = sp.tx ? tx.filter((t) => t.kind === sp.tx) : tx;
   const back = `/customers/${id}`;
   const vdups = sp.vdups ? JSON.parse(sp.vdups) : null;
   const vf = sp.vform ? JSON.parse(sp.vform) : {};
@@ -63,6 +67,19 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           </form>
           </details>
         )}
+      </div>
+      {/* Client list, 4 Dec: every transaction of the customer, each opening its own screen. */}
+      <div className="card" id="transactions">
+        <h2>Transactions</h2>
+        {tx.length > 0 && <div className="tabs">
+          <Link className={!sp.tx ? "on" : ""} href={`${back}#transactions`}>All ({tx.length})</Link>
+          {kinds.map((k) => <Link key={k} className={sp.tx === k ? "on" : ""} href={`${back}?tx=${encodeURIComponent(k)}#transactions`}>{k} ({tx.filter((t) => t.kind === k).length})</Link>)}
+        </div>}
+        {shown.length > 0 ? <div className="tablewrap"><table>
+          <thead><tr><th>Type</th><th>Number</th><th>Date</th><th>Branch</th><th>Status</th><th className="num">Amount (AED)</th><th>Details</th></tr></thead>
+          <tbody>{shown.map((t, k) => <tr key={t.kind + (t.doc_no ?? "") + k}><td>{t.kind}</td><td><Link href={t.href}>{t.doc_no ?? "pending"}</Link></td><td className="small">{d(t.date)}</td><td>{t.branch}</td>
+            <td>{t.status ? <Status s={t.status} /> : ""}</td><td className="num">{t.amount != null ? <Money v={t.amount} /> : ""}</td><td className="small muted">{t.note ?? ""}</td></tr>)}</tbody>
+        </table></div> : <p className="small muted">No transactions yet.</p>}
       </div>
       {c.customer_type !== "individual" && <div className="card" id="drivers"><h2>Approved drivers</h2>
         <p className="small muted">People this account allows to bring in and collect its cars. Their names are offered at delivery.</p>

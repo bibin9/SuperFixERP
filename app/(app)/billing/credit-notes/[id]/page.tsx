@@ -6,6 +6,8 @@ import { Flash, Link, Money, Status, d, label } from "@/components/ui";
 import { PrintButton } from "@/components/PrintButton";
 import { D } from "@/lib/money";
 import { invoicePrintSetup } from "@/lib/services/print";
+import { ItemTag } from "@/components/ItemTag";
+import { tagOf } from "@/lib/services/item-tags";
 import { Bi, BiText, PrintHead, PrintPage, PrintSign } from "@/components/PrintDoc";
 
 export default async function CreditNotePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
@@ -13,7 +15,7 @@ export default async function CreditNotePage({ params, searchParams }: { params:
   const { id } = await params;
   const sp = await searchParams;
   const { cn, lines } = await getCreditNote(ctx, id);
-  const { setup: s, names } = await invoicePrintSetup(cn.branch_id, lines, "credit_note");
+  const { setup: s, names, tags } = await invoicePrintSetup(cn.branch_id, lines, "credit_note");
   const L = s.lang;
   return (
     <>
@@ -35,7 +37,7 @@ export default async function CreditNotePage({ params, searchParams }: { params:
         </div>
         <table style={{ marginTop: 12 }}>
           <thead><tr><th><Bi k="lineNo" lang={L} /></th><th><Bi k="description" lang={L} /></th><th className="num"><Bi k="qty" lang={L} /></th><th className="num"><Bi k="taxable" lang={L} /></th><th className="num"><Bi k="vatPct" lang={L} /></th><th className="num"><Bi k="vat" lang={L} /></th><th className="num"><Bi k="total" lang={L} /></th><th className="no-print">Goods</th></tr></thead>
-          <tbody>{lines.map((l) => <tr key={l.id}><td>{l.line_no}</td><td><BiText en={l.description} ar={names[l.job_line_id] ?? names[l.item_id]} lang={L} /></td><td className="num">{D(l.qty).toString()}</td><td className="num"><Money v={l.taxable_amount} /></td>
+          <tbody>{lines.map((l) => <tr key={l.id}><td>{l.line_no}</td><td><BiText en={l.description} ar={names[l.job_line_id] ?? names[l.item_id]} lang={L} /><ItemTag t={tagOf(tags, l)} /></td><td className="num">{D(l.qty).toString()}</td><td className="num"><Money v={l.taxable_amount} /></td>
             <td className="num">{D(l.vat_rate).mul(100).toFixed(0)}%</td><td className="num"><Money v={l.vat_amount} /></td><td className="num"><Money v={l.line_total} /></td><td className="small no-print">{l.stock_action === "none" ? "" : label(l.stock_action)}</td></tr>)}</tbody>
           <tfoot><tr><td colSpan={3}><Bi k="totals" lang={L} inline /></td><td className="num"><Money v={cn.taxable_total} /></td><td></td><td className="num"><Money v={cn.vat_total} /></td><td className="num"><Money v={cn.grand_total} /></td><td className="no-print"></td></tr></tfoot>
         </table>

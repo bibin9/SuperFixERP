@@ -29,6 +29,7 @@ import { ConfirmButton } from "@/components/ConfirmButton";
 import { unfinishedWork } from "@/lib/services/jobs";
 import { Flash, Link, Money, PageHead, Status, custName, plate, dt, label } from "@/components/ui";
 import { D } from "@/lib/money";
+import { itemTags } from "@/lib/services/item-tags";
 import { withTx } from "@/lib/db";
 import { Popup } from "@/components/Popup";
 import { CancelDoc } from "@/components/CancelDoc";
@@ -83,6 +84,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const reports: { id: string; description: string; reported_name: string }[] = await withTx(ctx, async (c) => (await c.query(
     `SELECT x.id, x.description, u.full_name reported_name FROM extra_work_report x LEFT JOIN app_user u ON u.id = x.reported_by
       WHERE x.job_card_id = $1 AND x.status = 'open' ORDER BY x.reported_at`, [id])).rows);
+  const tags = await itemTags(ctx, [...lines.map((l: { item_id?: string }) => l.item_id), ...quotationLines.map((l: { job_line_id?: string }) => l.job_line_id)]);
   const quick = { items: await quickSpec(ctx, "items"), services: await quickSpec(ctx, "services") };
   const canAssignTech = can(ctx, "workshop", "edit", b) || canEdit;
   // Parts first, technician second (UAT, 2 Dec): what is out of stock, what is on its way, what the store still has to issue.
@@ -333,7 +335,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         );
       })()}
 
-      <WorkLines techCells={await jobTechCells({ ctx, job, lines, m, back, canAddUsers: can(ctx, "admin", "edit") })} save={needsSave(canEdit, open, lines) ? <SaveQuoteForm enquiryId={job.enquiry_id} back={back} discountEdit={discountEdit} isJob q={quotations[0]}
+      <WorkLines tags={tags} techCells={await jobTechCells({ ctx, job, lines, m, back, canAddUsers: can(ctx, "admin", "edit") })} save={needsSave(canEdit, open, lines) ? <SaveQuoteForm enquiryId={job.enquiry_id} back={back} discountEdit={discountEdit} isJob q={quotations[0]}
         next={extraStep?.links.length ? <StepLinks links={extraStep.links} /> : undefined}
         saved={!!quotations[0] && ["ready_to_send", "sent", "pending_internal_approval"].includes(quotations[0].status) && quoteIsCurrent(lines, quotationLines.filter((x: { quotation_id: string }) => x.quotation_id === quotations[0].id))} /> : null} quick={quick} sourcing={sourcing} owner={{ kind: "job", id }} back={back} lines={lines} m={m} canEdit={canEdit} canSeePrices={canSeePrices} canIssue={canIssue && !draft} canWithdraw={can(ctx, "jobs", "cancel", b) && !["closed", "cancelled"].includes(job.status)} billedIds={invoicedLineIds}
         discountEdit={discountEdit} priceEdit={fieldLevel(ctx, "selling_price", b) === "edit"} open={open} reports={reports} requests={requestsOf(job.enquiry_asked, job.enquiry_complaints ?? job.complaints)} />
@@ -447,7 +449,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
 
       <div id="parts"><WorkshopPanel ctx={ctx} job={job} lines={lines} m={m} back={back} quick={quick} canAddUsers={can(ctx, "admin", "edit")} /></div>
       {/* On the job card the quotation shows only while extra work waits for the customer (UAT, 2 Dec); it is printed from the quotation screen. */}
-      {quotations[0] && ["ready_to_send", "sent", "pending_internal_approval"].includes(quotations[0].status) && <QuotationPanel enquiryId={job.enquiry_id} back={back} origin={origin} quotations={quotations} quotationLines={quotationLines} lines={lines}
+      {quotations[0] && ["ready_to_send", "sent", "pending_internal_approval"].includes(quotations[0].status) && <QuotationPanel tags={tags} enquiryId={job.enquiry_id} back={back} origin={origin} quotations={quotations} quotationLines={quotationLines} lines={lines}
         canEdit={canEdit && open} canAnswer={canEdit && !["closed", "cancelled"].includes(job.status)} canSeePrices={canSeePrices} discountEdit={discountEdit} open={open} isJob saveBelowLines />}
 
       <details className="card history no-print"><summary><h2>Approval and status history <span className="small muted">({approvals.length + statusHistory.length})</span></h2></summary>

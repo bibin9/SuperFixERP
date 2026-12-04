@@ -16,13 +16,17 @@ export default async function Transfers({ searchParams }: { searchParams: Promis
   const rows = await listTransfers(ctx, sp.status ?? "");
   const m = await masters(ctx);
   const here = ctx.currentBranchId;
+  // Client list, 4 Dec: "New transfer order" is a button at the top of the screen, not only a folded section.
+  const canNew = !!here && can(ctx, "stock", "create", here);
   return (
     <>
-      <PageHead title="Transfer orders between branches" sub="A transfer order moves stock from one Superfix branch to another; it is not a purchase order (no supplier, no sale, no VAT). Requested, approved by the supplying branch manager, dispatched into transit, received. No sale and no VAT." />
+      <PageHead title="Transfer orders between branches" sub="A transfer order moves stock from one Superfix branch to another; it is not a purchase order (no supplier, no sale, no VAT). Requested, approved by the supplying branch manager, dispatched into transit, received. No sale and no VAT.">
+        {canNew && <Link className="btn green" href="/stock/transfers?new=1#new-transfer">+ New transfer order</Link>}
+      </PageHead>
       <StockTabs at="/stock/transfers" />
       <Flash sp={sp} />
-      {here && can(ctx, "stock", "create", here) && (
-        <details className="card"><summary><b>Ask another branch for parts</b></summary>
+      {canNew && (
+        <details className="card" id="new-transfer" open={!!sp.new}><summary><b>New transfer order: ask another branch for parts</b></summary>
           <form action={requestTransferAction} style={{ marginTop: 12 }}>
             <div className="row"><div className="field"><label>From branch</label><select name="from_branch_id" required defaultValue=""><option value="" disabled>Choose a branch</option>{m.branches.filter((b) => b.id !== here).map((b) => <option key={b.id} value={b.id}>{b.code} · {b.name_en}</option>)}</select></div>
               <div className="field"><label>Note</label><input name="note" placeholder="Why it is needed" /></div></div>

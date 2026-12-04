@@ -532,17 +532,18 @@ export const FRONT: HelpTopic[] = [
 
   // ---------------- Parts ----------------
   {
-    slug: "stock", group: "Parts", title: "Stock on hand and receiving opening stock",
-    summary: "See what you have, what is set aside for jobs, and add stock without a purchase order.", who: "Stock keeper",
-    access: ["stock"], open: { label: "Open Stock on hand", href: "/stock" },
+    slug: "stock", group: "Parts", title: "Stock by branch (item report) and receiving opening stock",
+    summary: "The item report: see what each branch has, what is set aside for jobs and transfers, each item's profile, and add stock without a purchase order.", who: "Stock keeper",
+    access: ["stock"], open: { label: "Open Stock by branch", href: "/stock" },
     parts: [
       { h: "Read the stock list", steps: [
-        "Open **Parts, Stock on hand**. Type a part number or description and press **Filter**.",
-        "**On hand** is what is on the shelf. **Reserved** is quoted and **Committed** is approved for a job. **Free** is what you can still sell or quote.",
-        "Press a part to open its stock ledger: every movement in and out with the document.",
+        "Open **Parts, Stock by branch** (the item report). Type a part number or description and press **Filter**.",
+        "**On hand** is what is on the shelf. **Committed** is set aside for approved job cards. **Reserved** is set aside for a transfer order to another branch: the supplying branch approved it and has not dispatched it yet. **Free** (on hand less committed less reserved) is what you can still sell, quote or transfer.",
+        "Press a part to open its stock ledger at that branch: every movement in and out with the document.",
+        "Press **Item profile** under a part to see its brand and group, the stock at each branch, every inward and outward transaction, and the orders, quotations and invoices that list it. Each document opens with one press.",
       ] },
       { h: "Add opening stock or a receipt with no purchase order", steps: [
-        "On Stock on hand, find **Opening stock or a receipt without a purchase order**.",
+        "On Stock by branch, find **Opening stock or a receipt without a purchase order**.",
         "Choose the **Part**, **Type** (**Opening stock** or **Receipt (before supplier bill)**), **Quantity** and **Unit cost (AED)**.",
         "Type a **Reference** (for example the GRN or delivery note) and press **Receive**.",
         "Normal deliveries should come through a purchase order (see [Purchase orders](/help/purchase-orders)).",

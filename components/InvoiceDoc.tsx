@@ -4,6 +4,8 @@ import { amountInWords } from "@/lib/services/billing-more";
 import { invoicePrintSetup } from "@/lib/services/print";
 import { Bi, BiText, PrintHead, PrintPage, PrintSign, PrintTerms } from "@/components/PrintDoc";
 import { D } from "@/lib/money";
+import { ItemTag } from "@/components/ItemTag";
+import { tagOf } from "@/lib/services/item-tags";
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const day = (v: unknown) => d(typeof v === "string" ? v : (v as Date | null)?.toISOString?.().slice(0, 10));
@@ -11,7 +13,7 @@ const day = (v: unknown) => d(typeof v === "string" ? v : (v as Date | null)?.to
 /** The printable invoice (IV-02, OT-08): used by the staff page and the customer's share link. */
 export async function InvoiceDoc({ i, lines, link }: { i: Row; lines: Row[]; link: string }) {
   const simplified = i.invoice_kind === "simplified";
-  const { setup: s, names } = await invoicePrintSetup(i.branch_id, lines);
+  const { setup: s, names, tags } = await invoicePrintSetup(i.branch_id, lines);
   const L = s.lang;
   const qr = await QRCode.toDataURL(
     [`Seller: ${i.legal_name_en}`, `TRN: ${i.company_trn}`, `Invoice: ${i.doc_no}`, `Date: ${i.doc_date instanceof Date ? i.doc_date.toISOString().slice(0, 10) : i.doc_date}`,
@@ -32,7 +34,7 @@ export async function InvoiceDoc({ i, lines, link }: { i: Row; lines: Row[]; lin
       <table style={{ marginTop: 12 }}>
         <thead><tr><th><Bi k="lineNo" lang={L} /></th><th><Bi k="description" lang={L} /></th><th className="num"><Bi k="qty" lang={L} /></th><th className="num"><Bi k="unitPrice" lang={L} /></th><th className="num"><Bi k="discount" lang={L} /></th><th className="num"><Bi k="taxable" lang={L} /></th><th className="num"><Bi k="vatPct" lang={L} /></th><th className="num"><Bi k="vat" lang={L} /></th><th className="num"><Bi k="total" lang={L} /></th></tr></thead>
         <tbody>{lines.map((l) => (
-          <tr key={l.id}><td>{l.line_no}</td><td><BiText en={l.description} ar={names[l.job_line_id] ?? names[l.item_id]} lang={L} /></td><td className="num">{D(l.qty).toString()}</td><td className="num"><Money v={l.unit_price} /></td><td className="num"><Money v={l.discount_amount} /></td>
+          <tr key={l.id}><td>{l.line_no}</td><td><BiText en={l.description} ar={names[l.job_line_id] ?? names[l.item_id]} lang={L} /><ItemTag t={tagOf(tags, l)} /></td><td className="num">{D(l.qty).toString()}</td><td className="num"><Money v={l.unit_price} /></td><td className="num"><Money v={l.discount_amount} /></td>
             <td className="num"><Money v={l.taxable_amount} /></td><td className="num">{D(l.vat_rate).mul(100).toFixed(0)}%</td><td className="num"><Money v={l.vat_amount} /></td><td className="num"><Money v={l.line_total} /></td></tr>
         ))}</tbody>
         <tfoot>

@@ -1,0 +1,51 @@
+import { requireCtx } from "@/lib/session";
+import { itemProfile } from "@/lib/services/profile-history";
+import { Link, Money, PageHead, Status, d, dt, label } from "@/components/ui";
+import { StockTabs } from "@/components/StockTabs";
+import { D } from "@/lib/money";
+
+/** Item profile (client list, 4 Dec): the part's details, stock at each branch, and every inward and outward transaction. */
+export default async function ItemProfile({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
+  const ctx = await requireCtx();
+  const { id } = await params;
+  const sp = await searchParams;
+  const { item: i, stock, moves, docs, cost } = await itemProfile(ctx, id);
+  const dir = sp.dir === "in" || sp.dir === "out" ? sp.dir : "";
+  const shown = moves.filter((m) => !dir || (dir === "in" ? D(m.qty_in).gt(0) : D(m.qty_out).gt(0)));
+  const base = `/stock/items/${id}`;
+  return (
+    <>
+      <PageHead title={`${i.part_no} · ${i.description}`} sub={[i.brand && `Brand: ${i.brand}`, i.group_name && `Group: ${i.group_name}`, i.oem_part_no && `OEM ${i.oem_part_no}`, i.uom].filter(Boolean).join(" · ")}>
+        <Link className="btn ghost" href={`/stock?q=${encodeURIComponent(i.part_no)}`}>Stock by branch</Link>
+      </PageHead>
+      <StockTabs at="/stock" />
+      <div className="card"><h2>Stock at each branch</h2>
+        {stock.length ? <table><thead><tr><th>Branch</th><th className="num">On hand</th><th className="num">Committed to jobs</th><th className="num">Reserved for transfers</th><th className="num">Free</th><th></th></tr></thead>
+          <tbody>{stock.map((s) => <tr key={s.branch_id}><td>{s.code} · {s.name_en}</td><td className="num">{D(s.on_hand).toString()}</td><td className="num">{D(s.committed).toString()}</td><td className="num">{D(s.reserved).toString()}</td><td className="num"><b>{D(s.free).toString()}</b></td>
+            <td>{ctx.branchIds.includes(s.branch_id) && <Link className="small" href={`/stock/ledger?item=${id}&branch=${s.branch_id}`}>Stock ledger</Link>}</td></tr>)}</tbody></table>
+          : <p className="small muted">Not stocked at any branch yet.</p>}
+      </div>
+      <div className="card" id="moves"><h2>Inward and outward transactions</h2>
+        <div className="tabs">
+          <Link className={!dir ? "on" : ""} href={`${base}#moves`}>All ({moves.length})</Link>
+          <Link className={dir === "in" ? "on" : ""} href={`${base}?dir=in#moves`}>Inward ({moves.filter((m) => D(m.qty_in).gt(0)).length})</Link>
+          <Link className={dir === "out" ? "on" : ""} href={`${base}?dir=out#moves`}>Outward ({moves.filter((m) => D(m.qty_out).gt(0)).length})</Link>
+        </div>
+        {shown.length ? <div className="tablewrap"><table>
+          <thead><tr><th>When</th><th>Branch</th><th>Transaction</th><th>Document</th><th className="num">In</th><th className="num">Out</th><th className="num">Balance</th>{cost && <th className="num">Rate</th>}<th>By</th></tr></thead>
+          <tbody>{shown.map((m) => <tr key={m.id}><td className="small">{dt(m.at)}</td><td>{m.branch}</td><td>{label(m.move_type)}</td>
+            <td>{m.href ? <Link href={m.href}>{m.job_no ?? m.doc_ref}</Link> : m.doc_ref}</td>
+            <td className="num">{D(m.qty_in).gt(0) ? D(m.qty_in).toString() : ""}</td><td className="num">{D(m.qty_out).gt(0) ? D(m.qty_out).toString() : ""}</td><td className="num">{D(m.balance_qty).toString()}</td>
+            {cost && <td className="num">{m.unit_cost != null ? <Money v={m.unit_cost} /> : ""}</td>}<td className="small">{m.full_name}</td></tr>)}</tbody>
+        </table></div> : <p className="small muted">No stock movements at your branches.</p>}
+      </div>
+      <div className="card"><h2>Orders, quotations and invoices with this item</h2>
+        {docs.length ? <div className="tablewrap"><table>
+          <thead><tr><th>Type</th><th>Number</th><th>Date</th><th>Branch</th><th>Status</th><th className="num">Amount (AED, before VAT)</th><th>Details</th></tr></thead>
+          <tbody>{docs.map((x, k) => <tr key={x.kind + x.doc_no + k}><td>{x.kind}</td><td><Link href={x.href}>{x.doc_no}</Link></td><td className="small">{d(x.date)}</td><td>{x.branch}</td>
+            <td>{x.status ? <Status s={x.status} /> : ""}</td><td className="num">{x.amount != null ? <Money v={x.amount} /> : ""}</td><td className="small muted">{x.note ?? ""}</td></tr>)}</tbody>
+        </table></div> : <p className="small muted">No documents list this item yet.</p>}
+      </div>
+    </>
+  );
+}

@@ -235,7 +235,7 @@ await tc("TC-UX-NAV-01", async (sp) => { sp(admin); await admin.goto(B + "/admin
   const heads = await admin.locator("nav .grp").allInnerTexts();
   must(heads.length >= 8, "section headings " + heads.length);
   must((await admin.locator("nav a svg").count()) === (await admin.locator("nav a").count()), "a menu line has no icon");
-  await admin.goto(B + "/stock/transfers"); must(await admin.locator("nav a.on", { hasText: "Transfer orders" }).count() && !(await admin.locator("nav a.on", { hasText: "Stock on hand" }).count()), "most specific page not chosen");
+  await admin.goto(B + "/stock/transfers"); must(await admin.locator("nav a.on", { hasText: "Transfer orders" }).count() && !(await admin.locator("nav a.on", { hasText: "Stock by branch" }).count()), "most specific page not chosen");
   return "Flat menu like the demo: section headings (" + heads.join(", ") + "), an icon on every line, only the current page marked"; });
 await tc("TC-UX01-01", async (sp) => { const c = await browser.newContext({ viewport: { width: 390, height: 844 } }); const p = await c.newPage(); sp(p);
   await p.goto(`${B}/login`); await p.fill("input[name=username]", "priya"); await p.fill("input[name=password]", PW); await Promise.all([p.waitForURL(`${B}/`), p.click("button:has-text('Sign in')")]);

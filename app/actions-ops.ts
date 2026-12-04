@@ -116,6 +116,15 @@ export async function poSaveOrderAction(fd: FormData) {
     return `/purchasing/${id}?ok=${s === "approved" ? encodeURIComponent("Order saved: ready to send to the supplier and to receive") : "Sent+for+approval"}`;
   });
 }
+/** Client list, 4 Dec: the customs Import Declaration Number on a purchase order from abroad. */
+export async function poImportDeclarationAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const id = String(fd.get("po_id"));
+  await run(`/purchasing/${id}`, async () => {
+    await pu.setPoImportDeclaration(ctx, id, fd.get("import_declaration_no"));
+    return `/purchasing/${id}?ok=${encodeURIComponent("Import Declaration Number saved")}`;
+  });
+}
 export async function poStepAction(fd: FormData) {
   const ctx = await requireCtx();
   const id = String(fd.get("po_id"));
@@ -141,7 +150,7 @@ export async function billAction(fd: FormData) {
     for (const x of lines(fd, ["x_description", "x_expense_type", "x_qty", "x_unit_price", "x_vat_code"])) {
       if (x.x_description) ls.push({ description: x.x_description, expense_type: x.x_expense_type, qty: x.x_qty || "1", unit_price: x.x_unit_price, vat_code: x.x_vat_code });
     }
-    const b = await pu.createBill(ctx, { supplier_id: sup, supplier_invoice_no: String(fd.get("supplier_invoice_no")), invoice_date: String(fd.get("invoice_date")), lines: ls });
+    const b = await pu.createBill(ctx, { supplier_id: sup, supplier_invoice_no: String(fd.get("supplier_invoice_no")), invoice_date: String(fd.get("invoice_date")), lines: ls, import_declaration_no: String(fd.get("import_declaration_no") ?? "") });
     return `/purchasing/bills/${b.id}?ok=${encodeURIComponent(b.match === "mismatch" ? `${b.docNo} does not match the order or receipt; sent to the accountant` : `${b.docNo} posted`)}`;
   });
 }

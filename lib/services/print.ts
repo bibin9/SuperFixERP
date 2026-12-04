@@ -7,6 +7,7 @@ import { getSetting } from "./settings";
 import { getJob, QLINE_FIELDS, Q_FIELDS } from "./jobs";
 import { getEnquiry } from "./enquiries";
 import { printLang, type PrintLang } from "../print-text";
+import { itemTagsIn } from "./item-tags";
 
 /**
  * OT-08: printed documents in English and Arabic. The admin sets the language (both, en, ar) and the
@@ -46,7 +47,8 @@ async function arabicNamesIn(c: PoolClient, jobLineIds: string[], itemIds: strin
 export async function invoicePrintSetup(branchId: string, lines: { job_line_id?: string | null; item_id?: string | null }[], kind: DocKind = "invoice") {
   return withBranchSystemTx(branchId, async (c) => {
     const names = await arabicNamesIn(c, lines.map((l) => l.job_line_id).filter(Boolean) as string[], lines.map((l) => l.item_id).filter(Boolean) as string[]);
-    return { setup: await setupIn(c, branchId, kind), names };
+    const tags = await itemTagsIn(c, lines.flatMap((l) => [l.item_id, l.job_line_id]));
+    return { setup: await setupIn(c, branchId, kind), names, tags };
   });
 }
 
@@ -65,7 +67,7 @@ export async function quotationPrint(ctx: Ctx, quotationId: string) {
     const veh = q.vehicle_id ? (await c.query("SELECT make, model, model_year, registered_in, plate_code, plate_number, vin FROM vehicle WHERE id = $1", [q.vehicle_id])).rows[0] : null;
     const names = await arabicNamesIn(c, lines.map((l) => l.job_line_id).filter(Boolean), []);
     const b = q.branch_id as string;
-    return { q: redact(ctx, [q], Q_FIELDS, () => b)[0], lines: redact(ctx, lines, QLINE_FIELDS, () => b), cust, veh, names, setup: await setupIn(c, b, "quotation") };
+    return { q: redact(ctx, [q], Q_FIELDS, () => b)[0], lines: redact(ctx, lines, QLINE_FIELDS, () => b), cust, veh, names, tags: await itemTagsIn(c, lines.map((l) => l.job_line_id)), setup: await setupIn(c, b, "quotation") };
   });
 }
 
@@ -98,7 +100,7 @@ export async function jobCardPrint(ctx: Ctx, jobId: string) {
         amounts[x.key] = { taxable: x.taxable.toFixed(2), vat: x.vat.toFixed(2), total: x.total.toFixed(2) };
     }
     return { job: { ...j.job, customer_name_ar: cust?.name_ar, checked_in_name: checkedInBy, photo_count: photos },
-      lines, amounts, techs, names, setup: await setupIn(c, j.job.branch_id, "job_card") };
+      lines, amounts, techs, names, tags: await itemTagsIn(c, lines.flatMap((l: { id: string; item_id?: string | null }) => [l.item_id, l.id])), setup: await setupIn(c, j.job.branch_id, "job_card") };
   });
 }
 

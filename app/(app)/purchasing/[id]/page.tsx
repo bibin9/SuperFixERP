@@ -7,12 +7,15 @@ import { requireCtx } from "@/lib/session";
 import { getPo } from "@/lib/services/purchasing";
 import { masters } from "@/lib/services/masters";
 import { can } from "@/lib/access";
-import { poLineAction, poStepAction, poSaveOrderAction } from "@/app/actions-ops";
+import { poLineAction, poStepAction, poSaveOrderAction, poImportDeclarationAction } from "@/app/actions-ops";
+import { isImportSupplier } from "@/lib/services/purchasing";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Popup } from "@/components/Popup";
 import { Flash, Link, Money, PageHead, Status, dt, label } from "@/components/ui";
 import { PurchTabs } from "@/components/PurchTabs";
 import { D, fmtAED } from "@/lib/money";
+import { ItemTag } from "@/components/ItemTag";
+import { itemTags, tagOf } from "@/lib/services/item-tags";
 
 export default async function PoPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
@@ -20,6 +23,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
   const sp = await searchParams;
   const [{ po, lines, grns, grnLines, returns, returnReasons, approvals, needsApproval }, m] = await Promise.all([getPo(ctx, id), masters(ctx)]);
   const qi = await quickSpec(ctx, "items");
+  const tags = await itemTags(ctx, lines.map((l) => l.item_id));
   const b = po.branch_id;
   const cost = "grand_total" in po;
   const editable = ["draft", "rejected", "approved"].includes(po.status) && !lines.some((l) => D(l.received_qty).gt(0)) && (can(ctx, "purchasing", "create", b) || can(ctx, "purchasing", "edit", b));
@@ -29,6 +33,17 @@ export default async function PoPage({ params, searchParams }: { params: Promise
       <PageHead title={`Purchase order ${po.doc_no}`} sub={`${po.supplier_name} · ${po.branch_code}${po.terms ? ` · ${po.terms}` : ""}`}><Status s={po.status} /></PageHead>
       <PurchTabs at="/purchasing" />
       <Flash sp={sp} />
+      {isImportSupplier({ country_code: po.supplier_country, reverse_charge: po.supplier_rc }) && (
+        <div className="card" id="import-declaration"><h2>Import</h2>
+          {po.status !== "cancelled" && (can(ctx, "purchasing", "create", b) || can(ctx, "purchasing", "edit", b)) ? (
+            <form action={poImportDeclarationAction} className="row" style={{ alignItems: "flex-end" }}><input type="hidden" name="po_id" value={id} />
+              <div className="field"><label htmlFor="import_declaration_no">Import Declaration No.</label><input id="import_declaration_no" name="import_declaration_no" defaultValue={po.import_declaration_no ?? ""} maxLength={40} placeholder="Customs declaration number" /></div>
+              <div className="shrink"><button className="btn ghost">Save</button></div>
+            </form>
+          ) : <p>Import Declaration No.: <b>{po.import_declaration_no ?? "—"}</b></p>}
+          <p className="small muted">For imports only: this supplier is outside the UAE. The supplier bill for these goods takes this number.</p>
+        </div>
+      )}
       {po.status === "approved" && editable && needsApproval && <div className="flash warn">Approved. Changing a line sends the order back for approval.</div>}
       <div className="card">
         {/* Lines are changed in the table itself (UAT, 2 Dec): edit qty, price, discount or tax in place, and add a line in the
@@ -38,7 +53,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
           <tbody>{lines.map((l) => {
             const ed = editable && !D(l.received_qty).gt(0);
             return (
-            <tr key={l.id} {...(cost ? { "data-live": "", "data-qty": String(l.qty), "data-price": String(l.unit_price), "data-disc": String(l.discount ?? 0), "data-rate": String(m.taxCodes.find((t) => t.code === l.vat_code)?.rate ?? 0) } : {})}><td>{l.line_no}</td><td>{l.description}</td><td>{l.job_id ? <Link href={`/jobs/${l.job_id}`}>{l.job_no}</Link> : "—"}</td>
+            <tr key={l.id} {...(cost ? { "data-live": "", "data-qty": String(l.qty), "data-price": String(l.unit_price), "data-disc": String(l.discount ?? 0), "data-rate": String(m.taxCodes.find((t) => t.code === l.vat_code)?.rate ?? 0) } : {})}><td>{l.line_no}</td><td>{l.description}<ItemTag t={tagOf(tags, l)} /></td><td>{l.job_id ? <Link href={`/jobs/${l.job_id}`}>{l.job_no}</Link> : "—"}</td>
               <td className="num">{ed ? <input form="po-lines" data-f="qty" name={`ln.${l.id}.qty`} defaultValue={D(l.qty).toString()} inputMode="decimal" aria-label="Quantity" style={{ width: 80, minWidth: 60 }} /> : D(l.qty).toString()}</td><td className="num">{D(l.received_qty).toString()}</td>
               {cost && <td className="num">{ed ? <input form="po-lines" data-f="price" name={`ln.${l.id}.unit_price`} defaultValue={D(l.unit_price).toFixed(2)} inputMode="decimal" aria-label="Unit price" style={{ width: 100, minWidth: 70 }} /> : <Money v={l.unit_price} />}</td>}
               {cost && <td className="num">{ed ? <input form="po-lines" data-f="disc" name={`ln.${l.id}.discount`} defaultValue={D(l.discount ?? 0).toFixed(2)} inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /> : <Money v={l.discount} />}</td>}
@@ -80,7 +95,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
           <input type="hidden" name="po_id" value={id} />
           <table><thead><tr><th>Item</th><th className="num">Still to come</th><th>Good qty received</th><th>Damaged (not taken)</th>{lines.some((l) => l.category === "tyres") && <th>Tyre DOT (WWYY)</th>}</tr></thead>
             <tbody>{lines.filter((l) => l.item_id && D(l.received_qty).lt(l.qty)).map((l) => (
-              <tr key={l.id}><td>{l.description}</td><td className="num">{D(l.qty).minus(l.received_qty).toString()}</td>
+              <tr key={l.id}><td>{l.description}<ItemTag t={tagOf(tags, l)} /></td><td className="num">{D(l.qty).minus(l.received_qty).toString()}</td>
                 <td><input name={`qty[${l.id}]`} defaultValue={D(l.qty).minus(l.received_qty).toString()} style={{ width: 90, minWidth: 70 }} /></td>
                 <td><input name={`damaged[${l.id}]`} placeholder="0" style={{ width: 90, minWidth: 70 }} /></td>
                 {lines.some((x) => x.category === "tyres") && <td>{l.category === "tyres" ? <input name={`dot[${l.id}]`} placeholder="e.g. 2426" maxLength={4} style={{ width: 90, minWidth: 70 }} /> : null}</td>}</tr>

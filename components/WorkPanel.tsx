@@ -1,3 +1,5 @@
+import { ItemTag } from "./ItemTag";
+import { tagOf, type ItemTag as ItemTagT } from "@/lib/services/item-tags";
 import { stockText } from "@/lib/services/masters";
 import { AutoAddPick } from "./AutoAddPick";
 import { StickyGuard } from "./StickyGuard";
@@ -37,6 +39,8 @@ function sumOf(lines: Row[]) {
 }
 
 export function WorkLines(p: {
+  /** Brand and item group of each part line (client list, 4 Dec). */
+  tags?: Record<string, ItemTagT>;
   owner: { kind: "enquiry" | "job"; id: string }; back: string; lines: Row[]; m: Masters; canEdit: boolean; canSeePrices: boolean;
   canIssue?: boolean; canWithdraw?: boolean; billedIds?: string[]; discountEdit: boolean; priceEdit: boolean; open: boolean; quick?: { items?: QuickSpec | null; services?: QuickSpec | null };
   /** Open "Found extra work" reports on the job: a bundle added for the only one closes it as quoted. */
@@ -141,7 +145,7 @@ export function WorkLines(p: {
                   {canRemove && <form action={removeLineAction} style={{ marginTop: 10 }}><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={p.back} /><button className="btn ghost">Remove this line</button></form>}
                 </Popup>
               );
-            })()}
+            })()}<ItemTag t={p.tags ? tagOf(p.tags, l) : undefined} />
               <div className="small muted">{service ? "service item" : l.line_type === "outside" ? "outside work" : l.line_type}{l.bundle_group ? ` · from ${bundleName(l.bundle_id)}` : ""}{l.standard_hours ? ` · std ${D(l.standard_hours).toFixed(2)} h` : ""}</div>
               {l.extra_work && <span className="pill violet">Extra work{l.approval_status === "pending" ? ": waiting for the customer" : l.approval_status === "approved" ? ": customer approved" : ""}</span>}
               {l.below_margin && <span className="pill red">Needs manager approval: price below allowed level</span>}</td>
@@ -297,6 +301,8 @@ function SourcePopup({ l, s, all, back }: { l: Row; s: LineSourcing; all: NonNul
 }
 
 export function QuotationPanel(p: {
+  /** Brand and item group of each part line (client list, 4 Dec). */
+  tags?: Record<string, ItemTagT>;
   enquiryId: string; back: string; origin: string; quotations: Row[]; quotationLines: Row[]; lines: Row[]; canEdit: boolean; canSeePrices: boolean;
   discountEdit: boolean; open: boolean; isJob: boolean;
   /** Recording the customer's answer stays possible after the job is Ready, so leftover extra work can be declined. */
@@ -323,7 +329,7 @@ export function QuotationPanel(p: {
             <table style={{ marginTop: 8 }}>
               <thead><tr><th>#</th><th>Line</th><th className="num">Qty</th><th className="num">Amount</th><th className="num">Discount</th><th className="num">Taxable</th><th className="num">VAT</th><th className="num">Total</th><th>Customer</th></tr></thead>
               <tbody>{p.quotationLines.map((l) => (
-                <tr key={l.id}><td>{l.line_no}</td><td>{l.description}</td><td className="num">{D(l.qty).toString()}</td><td className="num"><Money v={l.gross_amount} /></td>
+                <tr key={l.id}><td>{l.line_no}</td><td>{l.description}<ItemTag t={p.tags ? tagOf(p.tags, l) : undefined} /></td><td className="num">{D(l.qty).toString()}</td><td className="num"><Money v={l.gross_amount} /></td>
                   <td className="num">{"line_discount" in l ? <Money v={D(l.line_discount).plus(l.doc_discount_share).toFixed(2)} /> : "—"}</td>
                   <td className="num"><Money v={l.taxable_amount} /></td><td className="num"><Money v={l.vat_amount} /></td><td className="num"><Money v={l.line_total} /></td>
                   <td><Status s={l.decision} /> <span className="small muted">{({ whatsapp_link: "customer link", whatsapp_reply: "WhatsApp reply", in_person: "in person" } as Record<string, string>)[l.decision_channel] ?? l.decision_channel ?? ""}</span></td></tr>

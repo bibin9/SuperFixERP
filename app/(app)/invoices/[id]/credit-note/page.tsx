@@ -5,12 +5,15 @@ import { Flash, Link, Money, PageHead } from "@/components/ui";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { withTx } from "@/lib/db";
 import { D } from "@/lib/money";
+import { ItemTag } from "@/components/ItemTag";
+import { itemTags, tagOf } from "@/lib/services/item-tags";
 
 export default async function NewCreditNote({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
   const { id } = await params;
   const sp = await searchParams;
   const { invoice: i, lines } = await getInvoice(ctx, id);
+  const tags = await itemTags(ctx, lines.flatMap((l) => [l.item_id, l.job_line_id]));
   const reasons = await withTx(ctx, async (c) => (await c.query("SELECT code, name_en FROM lookup_value WHERE list = 'credit_note_reason' AND active ORDER BY sort")).rows);
   return (
     <>
@@ -27,7 +30,7 @@ export default async function NewCreditNote({ params, searchParams }: { params: 
             const amtLeft = D(l.taxable_amount).minus(l.credited_amount);
             const done = amtLeft.lte(0);
             return (
-              <tr key={l.id}><td>{l.line_no}. {l.description}</td><td className="num">{D(l.qty).toString()}</td><td className="num">{qtyLeft.toString()}</td><td className="num"><Money v={amtLeft.toFixed(2)} /></td>
+              <tr key={l.id}><td>{l.line_no}. {l.description}<ItemTag t={tagOf(tags, l)} /></td><td className="num">{D(l.qty).toString()}</td><td className="num">{qtyLeft.toString()}</td><td className="num"><Money v={amtLeft.toFixed(2)} /></td>
                 <td><input name={`qty[${l.id}]`} inputMode="decimal" disabled={done} aria-label={`Credit quantity for line ${l.line_no}`} style={{ width: 80 }} /></td>
                 <td><input name={`amount[${l.id}]`} inputMode="decimal" disabled={done} aria-label={`Credit amount for line ${l.line_no}`} style={{ width: 100 }} /></td>
                 <td>{l.item_id ? <select name={`stock[${l.id}]`} defaultValue="none" aria-label={`Goods for line ${l.line_no}`}><option value="none">No goods back</option><option value="restock">Back into stock</option><option value="scrap">Returned, scrapped</option></select> : <span className="small muted">Service</span>}</td></tr>);

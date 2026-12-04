@@ -1,6 +1,7 @@
 import { Ctx, canAnywhere } from "../access";
 import { withTx } from "../db";
 import { displayName } from "./customers";
+import { TX_TYPES, seesType, typesMatching } from "./doc-links";
 
 /**
  * One search box (CV-05, OT-11): plate (any part), mobile (6+ digits), VIN (last 6+), name, job card,
@@ -67,6 +68,16 @@ export async function globalSearch(ctx: Ctx, raw: string) {
       for (const r of (await c.query(
         `SELECT id, emp_no, first_name, last_name, mobile FROM employee WHERE emp_no ILIKE $1 OR concat_ws(' ', first_name, last_name) ILIKE $1 OR ($2 <> '' AND length($2) >= 4 AND mobile LIKE '%'||$2||'%') ORDER BY first_name LIMIT 8`, [`%${q}%`, digits])).rows)
         out.push({ type: "Employee", label: `${r.first_name} ${r.last_name ?? ""}`.trim(), sub: [r.emp_no, r.mobile].filter(Boolean).join(" · "), href: `/hr/employees/${r.id}` });
+    // Client list, 4 Dec: every voucher and transaction type is found too, each under its own type name
+    // (receipts, credit notes, GRNs, purchase invoices, transfer orders, payment and journal vouchers...).
+    for (const t of TX_TYPES) {
+      if (!t.search || !seesType(ctx, t)) continue;
+      for (const r of (await c.query(t.search, [`%${q}%`])).rows)
+        out.push({ type: t.name, label: r.doc_no, sub: r.sub ?? "", href: r.href });
+    }
+    // Typing a type's name ("payment voucher", "GRN", "receipt") offers the screen that lists that type.
+    for (const t of typesMatching(ctx, q))
+      out.push({ type: "Transaction types", label: t.name, sub: `Open the ${t.name.toLowerCase()} list`, href: t.list });
     return out;
   });
 }

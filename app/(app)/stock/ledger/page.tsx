@@ -12,7 +12,7 @@ export default async function Ledger({ searchParams }: { searchParams: Promise<R
   const cost = rows.some((r) => "unit_cost" in r);
   return (
     <>
-      <PageHead title={`Stock ledger · ${item.part_no}`} sub={item.description}><Link className="btn ghost" href="/stock">Back to stock</Link></PageHead>
+      <PageHead title={`Stock ledger · ${item.part_no}`} sub={item.description}><Link className="btn ghost" href={`/stock/items/${item.id}`}>Item profile</Link><Link className="btn ghost" href="/stock">Back to stock</Link></PageHead>
       <div className="card">
         <table>
           <thead><tr><th>When</th><th>Movement</th><th>Document</th><th className="num">In</th><th className="num">Out</th><th className="num">Balance</th>{cost && <th className="num">Rate</th>}{cost && <th className="num">Value</th>}<th>By</th></tr></thead>
