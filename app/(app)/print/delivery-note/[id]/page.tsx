@@ -4,6 +4,8 @@ import { Bi, BiText, PrintHead, PrintPage, PrintSign, PrintTerms } from "@/compo
 import { PrintButton } from "@/components/PrintButton";
 import { d } from "@/components/ui";
 import { D } from "@/lib/money";
+import { ItemTag } from "@/components/ItemTag";
+import { tagOf } from "@/lib/services/item-tags";
 
 const day = (v: unknown) => d(typeof v === "string" ? v : (v as Date | null)?.toISOString?.().slice(0, 10));
 
@@ -11,7 +13,7 @@ const day = (v: unknown) => d(typeof v === "string" ? v : (v as Date | null)?.to
 export default async function DeliveryNotePrint({ params }: { params: Promise<{ id: string }> }) {
   const ctx = await requireCtx();
   const { id } = await params;
-  const { d: n, lines, setup: s } = await deliveryNotePrint(ctx, id);
+  const { d: n, lines, tags, setup: s } = await deliveryNotePrint(ctx, id);
   const L = s.lang;
   return (
     <>
@@ -30,7 +32,7 @@ export default async function DeliveryNotePrint({ params }: { params: Promise<{ 
         </div>
         <table style={{ marginTop: 10 }}>
           <thead><tr><th><Bi k="lineNo" lang={L} /></th><th><Bi k="part" lang={L} /></th><th><Bi k="description" lang={L} /></th><th className="num"><Bi k="qty" lang={L} /></th></tr></thead>
-          <tbody>{lines.map((l, k) => <tr key={k}><td>{k + 1}</td><td>{l.part_no}</td><td><BiText en={l.description} ar={l.name_ar} lang={L} /></td><td className="num">{D(l.qty).toString()}</td></tr>)}</tbody>
+          <tbody>{lines.map((l, k) => <tr key={k}><td>{k + 1}</td><td>{l.part_no}</td><td><BiText en={l.description} ar={l.name_ar} lang={L} /><ItemTag t={tagOf(tags, l)} /></td><td className="num">{D(l.qty).toString()}</td></tr>)}</tbody>
         </table>
         <p className="small" style={{ marginTop: 14 }}><Bi k="goodsReceived" lang={L} inline />{n.received_by_name ? `: ${n.received_by_name}` : ""}</p>
         <PrintTerms s={s} />

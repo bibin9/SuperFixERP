@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { linesFromForm, onLine } from "../line-form";
+import { itemTagsIn } from "./item-tags";
 import { Ctx, assertCan, can, canSee, roleAt } from "../access";
 import { withTx } from "../db";
 import { forbidden, invalid, notFound } from "../errors";
@@ -332,7 +333,7 @@ export async function deliveryNotePrint(ctx: Ctx, dnId: string) {
          FROM delivery_note d JOIN sales_order o ON o.id = d.order_id JOIN customer cu ON cu.id = o.customer_id WHERE d.id = $1`, [dnId])).rows[0];
     if (!d) throw notFound("Delivery note");
     if (!can(ctx, "invoices", "view", d.branch_id) && !can(ctx, "stock", "view", d.branch_id)) throw forbidden();
-    const lines = (await c.query("SELECT dl.qty, i.part_no, i.description, i.name_ar FROM delivery_note_line dl JOIN item i ON i.id = dl.item_id WHERE dl.dn_id = $1 ORDER BY i.part_no", [dnId])).rows;
-    return { d, lines, setup: await setupIn(c, d.branch_id, "delivery_note") };
+    const lines = (await c.query("SELECT dl.qty, dl.item_id, i.part_no, i.description, i.name_ar FROM delivery_note_line dl JOIN item i ON i.id = dl.item_id WHERE dl.dn_id = $1 ORDER BY i.part_no", [dnId])).rows;
+    return { d, lines, tags: await itemTagsIn(c, lines.map((l) => l.item_id)), setup: await setupIn(c, d.branch_id, "delivery_note") };
   });
 }

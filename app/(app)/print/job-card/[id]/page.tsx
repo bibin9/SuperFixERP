@@ -7,6 +7,8 @@ import { Bi, BiText, PrintHead, PrintPage, PrintTerms } from "@/components/Print
 import { PrintButton } from "@/components/PrintButton";
 import { Link, d, dt } from "@/components/ui";
 import { D } from "@/lib/money";
+import { ItemTag } from "@/components/ItemTag";
+import { tagOf } from "@/lib/services/item-tags";
 import type { PrintLang } from "@/lib/print-text";
 
 const day = (v: unknown) => d(typeof v === "string" ? v : (v as Date | null)?.toISOString?.().slice(0, 10));
@@ -54,7 +56,7 @@ function Fuel({ level, lang }: { level: number | null; lang: PrintLang }) {
 export default async function JobCardPrint({ params }: { params: Promise<{ id: string }> }) {
   const ctx = await requireCtx();
   const { id } = await params;
-  const { job: j, lines, amounts, techs, names, setup: s } = await jobCardPrint(ctx, id);
+  const { job: j, lines, amounts, techs, names, tags, setup: s } = await jobCardPrint(ctx, id);
   // Totals of the approved work; work still waiting for the customer is shown on its own (UAT, 3 Dec).
   const sum = (st: string, f: "taxable" | "vat" | "total") => lines.filter((l) => l.approval_status === st).reduce((t, l) => t.plus(amounts?.[l.id]?.[f] ?? 0), D(0));
   const pendingTotal = sum("pending", "total");
@@ -129,7 +131,7 @@ export default async function JobCardPrint({ params }: { params: Promise<{ id: s
             {lines.map((l, i) => (
               <tr key={l.id}>
                 <td>{i + 1}</td>
-                <td><BiText en={l.description} ar={names[l.id]} lang={L} />{l.for_request && <div className="small muted"><Bi k="forRequest" lang={L} inline />: {l.for_request}</div>}
+                <td><BiText en={l.description} ar={names[l.id]} lang={L} /><ItemTag t={tagOf(tags, l)} />{l.for_request && <div className="small muted"><Bi k="forRequest" lang={L} inline />: {l.for_request}</div>}
                   {l.approval_status === "pending" && <div className="small"><i>Awaiting the customer&apos;s approval</i></div>}</td>
                 <td className="small"><Bi k={l.line_type === "labour" ? "labour" : "part"} lang={L} inline /></td>
                 {anyPart && <td className="small mono">{l.part_no ?? ""}</td>}

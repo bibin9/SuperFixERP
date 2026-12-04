@@ -19,6 +19,8 @@ import { CancelDoc } from "@/components/CancelDoc";
 import { lostEnquiryAction } from "@/app/actions";
 import { quoteStep } from "@/lib/next-step";
 import { D } from "@/lib/money";
+import { itemTags, tagOf } from "@/lib/services/item-tags";
+import { ItemTag } from "@/components/ItemTag";
 
 const STEPS = ["Draft", "Ready to send", "Sent", "Customer answered", "Job card created"];
 
@@ -47,6 +49,7 @@ export default async function QuotationPage({ params, searchParams }: { params: 
   // Hidden for now at the client's request (UAT, 2 Dec): the quotation already opens with the complaints' standard work.
   const SHOW_COMPLAINT_PICKER = false;
   const withWork = SHOW_COMPLAINT_PICKER && open && canQuote ? await complaintsWithWork(ctx) : [];
+  const tags = await itemTags(ctx, [...lines.map((l: { item_id?: string }) => l.item_id), ...quotationLines.map((l: { job_line_id?: string }) => l.job_line_id), ...view.lines.map((l: { job_line_id?: string }) => l.job_line_id)]);
   const quick = open && canQuote ? { items: await quickSpec(ctx, "items"), services: await quickSpec(ctx, "services") } : { items: null, services: null };
   const requests = requestsOf(e.service_asked, e.complaints);
   const deferred: string[] = e.deferred_concerns ?? [];
@@ -180,15 +183,15 @@ export default async function QuotationPage({ params, searchParams }: { params: 
               <span className="small muted">The service and parts set up for that complaint are added, each marked for it. Change them in the table.</span>
             </form>
           )}
-          {!converted && <WorkLines save={showSave ? <SaveQuoteForm enquiryId={e.id} back={back} discountEdit={fieldLevel(ctx, "discount", b) === "edit"} isJob={false} q={quotations[0]} next={action} saved={saved} /> : null} quick={quick} owner={{ kind: "enquiry", id: e.id }} back={back} lines={lines} m={m} canEdit={canQuote} canSeePrices={canSeePrices}
+          {!converted && <WorkLines tags={tags} save={showSave ? <SaveQuoteForm enquiryId={e.id} back={back} discountEdit={fieldLevel(ctx, "discount", b) === "edit"} isJob={false} q={quotations[0]} next={action} saved={saved} /> : null} quick={quick} owner={{ kind: "enquiry", id: e.id }} back={back} lines={lines} m={m} canEdit={canQuote} canSeePrices={canSeePrices}
             discountEdit={fieldLevel(ctx, "discount", b) === "edit"} priceEdit={fieldLevel(ctx, "selling_price", b) === "edit"} open={open} requests={requests} deferred={deferred} />}
-          <QuotationPanel enquiryId={e.id} back={back} origin={origin} quotations={quotations} quotationLines={quotationLines} lines={lines}
+          <QuotationPanel tags={tags} enquiryId={e.id} back={back} origin={origin} quotations={quotations} quotationLines={quotationLines} lines={lines}
             canEdit={canQuote && open} canSeePrices={canSeePrices} discountEdit={fieldLevel(ctx, "discount", b) === "edit"} open={open && !converted} isJob={false} saveBelowLines={!converted} linesShown={!converted} />
         </>
       ) : (
         <div className="card"><h2>Lines on {q.doc_no}</h2>
           <table><thead><tr><th>#</th><th>Line</th><th>For customer request</th><th className="num">Qty</th>{canSeePrices && <th className="num">Total</th>}<th>Customer</th></tr></thead>
-            <tbody>{view.lines.map((l) => <tr key={l.id}><td>{l.line_no}</td><td>{l.description}</td><td className="small">{l.for_request ?? "—"}</td><td className="num">{D(l.qty).toString()}</td>{canSeePrices && <td className="num"><Money v={l.line_total} /></td>}<td><Status s={l.decision} /></td></tr>)}
+            <tbody>{view.lines.map((l) => <tr key={l.id}><td>{l.line_no}</td><td>{l.description}<ItemTag t={tagOf(tags, l)} /></td><td className="small">{l.for_request ?? "—"}</td><td className="num">{D(l.qty).toString()}</td>{canSeePrices && <td className="num"><Money v={l.line_total} /></td>}<td><Status s={l.decision} /></td></tr>)}
               {!view.lines.length && <tr><td colSpan={6} className="muted">No lines.</td></tr>}</tbody></table>
         </div>
       )}

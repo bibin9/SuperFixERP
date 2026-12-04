@@ -78,7 +78,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       ["/complaints", "Complaints", can("jobs")],
     ]],
     ["Stock & purchase", [
-      ["/stock", "Stock on hand", can("stock")],
+      ["/stock", "Stock by branch", can("stock")],
       ["/stock/planning", "Parts planning", can("stock")],
       ["/stock/reorder", "Low stock", can("stock"), lowStock],
       ["/stock/queue", "Store queue", can("stock")],

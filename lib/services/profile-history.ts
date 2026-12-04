@@ -1,0 +1,103 @@
+import { Ctx, assertCan, canAnywhere, canSee } from "../access";
+import { withTx } from "../db";
+import { notFound } from "../errors";
+import { docLinks } from "./doc-links";
+
+/** One row of a profile's transaction history; href opens the transaction itself. */
+export type HistoryRow = { kind: string; doc_no: string; date: string; status: string | null; amount: string | null; branch: string; href: string; note?: string | null };
+
+const day = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : v ? String(v).slice(0, 10) : "");
+
+/**
+ * Customer profile, client list 4 Dec: every transaction of the customer (enquiries, quotations, job cards, trade
+ * orders and delivery notes as fulfilments, invoices, credit notes, receipts and refunds), newest first, from the
+ * user's branches (row security). Amounts only for people who may see selling prices; money documents only with
+ * invoice access.
+ */
+export async function customerTransactions(ctx: Ctx, customerId: string): Promise<HistoryRow[]> {
+  assertCan(ctx, "customers", "view");
+  const prices = canSee(ctx, "selling_price");
+  const money = canAnywhere(ctx, "invoices", "view");
+  const jobs = canAnywhere(ctx, "jobs", "view") || canAnywhere(ctx, "workshop", "view");
+  return withTx(ctx, async (c) => {
+    if (!(await c.query("SELECT 1 FROM customer WHERE id = $1", [customerId])).rowCount) throw notFound("Customer");
+    const parts: string[] = [
+      `SELECT 'Enquiry' kind, e.doc_no, e.doc_date::date dt, e.status, NULL::numeric amount, b.code branch, '/enquiries/' || e.id href, e.service_asked note, e.created_at ts
+         FROM enquiry e JOIN branch b ON b.id = e.branch_id WHERE e.customer_id = $1 AND e.doc_no NOT LIKE 'LEGACY-%'`,
+      `SELECT 'Quotation', q.doc_no, q.doc_date::date, q.status, ${prices ? "q.grand_total" : "NULL::numeric"}, b.code, '/quotations/' || q.id, NULL, q.created_at
+         FROM quotation q JOIN enquiry e ON e.id = q.enquiry_id JOIN branch b ON b.id = q.branch_id WHERE e.customer_id = $1`,
+    ];
+    if (jobs) parts.push(
+      `SELECT 'Job card', j.doc_no, j.doc_date::date, j.status, NULL::numeric, b.code, '/jobs/' || j.id, concat_ws(' ', v.plate_code, v.plate_number), j.created_at
+         FROM job_card j JOIN branch b ON b.id = j.branch_id LEFT JOIN vehicle v ON v.id = j.vehicle_id WHERE j.customer_id = $1`);
+    if (money) parts.push(
+      `SELECT 'Trade order', o.doc_no, o.created_at::date, o.status, ${prices ? "o.grand_total" : "NULL::numeric"}, b.code, '/billing/trade/' || o.id, o.customer_ref, o.created_at
+         FROM sales_order o JOIN branch b ON b.id = o.branch_id WHERE o.customer_id = $1`,
+      `SELECT 'Delivery note', d.doc_no, d.delivered_at::date, 'delivered', NULL::numeric, b.code, '/print/delivery-note/' || d.id, o.doc_no, d.delivered_at
+         FROM delivery_note d JOIN sales_order o ON o.id = d.order_id JOIN branch b ON b.id = d.branch_id WHERE o.customer_id = $1`,
+      `SELECT 'Invoice', i.doc_no, i.doc_date, CASE WHEN i.paid_amount + i.credited_amount >= i.grand_total THEN 'paid' WHEN i.paid_amount > 0 THEN 'part paid' ELSE 'open' END,
+              i.grand_total, b.code, '/invoices/' || i.id, NULL, i.posted_at
+         FROM sales_invoice i JOIN branch b ON b.id = i.branch_id WHERE i.customer_id = $1`,
+      `SELECT 'Credit note', n.doc_no, coalesce(n.doc_date, n.created_at::date), n.status, n.grand_total, b.code, '/billing/credit-notes/' || n.id, n.reason, n.created_at
+         FROM credit_note n JOIN branch b ON b.id = n.branch_id WHERE n.customer_id = $1`,
+      `SELECT 'Payment', r.doc_no, r.doc_date, r.method, r.amount, b.code, '/print/receipt/' || r.id, r.reference, r.posted_at
+         FROM receipt r JOIN branch b ON b.id = r.branch_id WHERE r.customer_id = $1`,
+      `SELECT 'Refund', f.doc_no, f.doc_date, f.method, f.amount, b.code, '/billing/advances', f.reason, f.paid_at
+         FROM customer_refund f JOIN branch b ON b.id = f.branch_id WHERE f.customer_id = $1`);
+    const rows = (await c.query(`SELECT * FROM (${parts.join(" UNION ALL ")}) x ORDER BY ts DESC, doc_no DESC LIMIT 500`, [customerId])).rows;
+    return rows.map((r) => ({ kind: r.kind, doc_no: r.doc_no, date: day(r.dt), status: r.status, amount: r.amount == null ? null : String(r.amount), branch: r.branch, href: r.href, note: r.note }));
+  });
+}
+
+/**
+ * Item profile, client list 4 Dec: the item's details, stock at every branch, every inward and outward stock
+ * movement at the user's branches with the document that caused it, and the orders and invoices that list it.
+ */
+export async function itemProfile(ctx: Ctx, itemId: string) {
+  assertCan(ctx, "stock", "view");
+  const cost = canSee(ctx, "purchase_cost");
+  const prices = canSee(ctx, "selling_price");
+  return withTx(ctx, async (c) => {
+    const item = (await c.query(
+      `SELECT i.*, coalesce(lv.name_en, i.category) group_name, s.name_en supplier_name FROM item i
+         LEFT JOIN lookup_value lv ON lv.list = 'item_category' AND lv.code = i.category LEFT JOIN supplier s ON s.id = i.preferred_supplier_id WHERE i.id = $1`, [itemId])).rows[0];
+    if (!item) throw notFound("Item");
+    const stock = (await c.query(
+      `SELECT b.id branch_id, b.code, b.name_en, sb.on_hand, sb.committed, sb.reserved, sb.on_hand - sb.committed - sb.reserved free
+         FROM stock_balance sb JOIN branch b ON b.id = sb.branch_id WHERE sb.item_id = $1 AND b.active ORDER BY b.code`, [itemId])).rows;
+    const moves = (await c.query(
+      `SELECT m.id, m.at, m.move_type, m.doc_ref, m.qty_in, m.qty_out, m.balance_qty, ${cost ? "m.unit_cost" : "NULL::numeric unit_cost"}, b.code branch, u.full_name, j.id job_id, j.doc_no job_no
+         FROM stock_move m JOIN branch b ON b.id = m.branch_id LEFT JOIN app_user u ON u.id = m.user_id
+         LEFT JOIN job_line jl ON jl.id = m.job_line_id LEFT JOIN job_card j ON j.id = jl.job_card_id
+        WHERE m.item_id = $1 ORDER BY m.at DESC, m.id DESC LIMIT 500`, [itemId])).rows;
+    // Documents that list the item, whether or not stock has moved yet.
+    const docs: HistoryRow[] = [];
+    const add = async (on: boolean, sql: string) => {
+      if (!on) return;
+      for (const r of (await c.query(sql, [itemId])).rows)
+        docs.push({ kind: r.kind, doc_no: r.doc_no, date: day(r.dt), status: r.status, amount: r.amount == null ? null : String(r.amount), branch: r.branch, href: r.href, note: r.note });
+    };
+    await add(canAnywhere(ctx, "purchasing", "view"),
+      `SELECT 'Purchase order' kind, p.doc_no, p.created_at::date dt, p.status, ${cost ? "sum(pl.net_amount)" : "NULL::numeric"} amount, b.code branch, '/purchasing/' || p.id href,
+              s.name_en || ' · qty ' || trim(to_char(sum(pl.qty), 'FM999999990.###')) note
+         FROM po_line pl JOIN purchase_order p ON p.id = pl.po_id JOIN branch b ON b.id = p.branch_id JOIN supplier s ON s.id = p.supplier_id
+        WHERE pl.item_id = $1 GROUP BY p.id, b.code, s.name_en ORDER BY p.created_at DESC LIMIT 200`);
+    await add(canAnywhere(ctx, "purchasing", "view") || canAnywhere(ctx, "accounting", "view"),
+      `SELECT 'Purchase invoice' kind, sb.doc_no, sb.invoice_date dt, sb.status, ${cost ? "sum(bl.net_amount)" : "NULL::numeric"} amount, b.code branch, '/purchasing/bills/' || sb.id href,
+              s.name_en || ' · qty ' || trim(to_char(sum(bl.qty), 'FM999999990.###')) note
+         FROM supplier_bill_line bl JOIN grn_line gl ON gl.id = bl.grn_line_id JOIN supplier_bill sb ON sb.id = bl.bill_id JOIN branch b ON b.id = sb.branch_id JOIN supplier s ON s.id = sb.supplier_id
+        WHERE gl.item_id = $1 GROUP BY sb.id, b.code, s.name_en ORDER BY sb.invoice_date DESC LIMIT 200`);
+    await add(canAnywhere(ctx, "invoices", "view"),
+      `SELECT 'Sales invoice' kind, i.doc_no, i.doc_date dt, NULL status, ${prices ? "sum(il.taxable_amount)" : "NULL::numeric"} amount, b.code branch, '/invoices/' || i.id href,
+              i.bill_to_name || ' · qty ' || trim(to_char(sum(il.qty), 'FM999999990.###')) note
+         FROM sales_invoice_line il JOIN sales_invoice i ON i.id = il.invoice_id JOIN branch b ON b.id = i.branch_id
+        WHERE il.item_id = $1 GROUP BY i.id, b.code ORDER BY i.doc_date DESC LIMIT 200`);
+    await add(canAnywhere(ctx, "customers", "view") || canAnywhere(ctx, "jobs", "view"),
+      `SELECT DISTINCT ON (q.id) 'Quotation' kind, q.doc_no, q.doc_date dt, q.status, NULL::numeric amount, b.code branch, '/quotations/' || q.id href, NULL note
+         FROM quotation_line ql JOIN job_line jl ON jl.id = ql.job_line_id JOIN quotation q ON q.id = ql.quotation_id JOIN branch b ON b.id = q.branch_id
+        WHERE jl.item_id = $1 ORDER BY q.id LIMIT 200`);
+    docs.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    const links = await docLinks(c, ctx, moves.map((m) => m.doc_ref));
+    return { item, stock, moves: moves.map((m) => ({ ...m, href: (m.job_id ? `/jobs/${m.job_id}` : null) ?? links[m.doc_ref] ?? null })), docs, cost };
+  });
+}

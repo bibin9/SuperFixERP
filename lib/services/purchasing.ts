@@ -35,14 +35,45 @@ export async function createPo(ctx: Ctx, f: Record<string, unknown>) {
   return withTx(ctx, async (c) => newPo(c, ctx, b, required(f.supplier_id, "Supplier"), f));
 }
 
+// =====================================================================================
+// Import Declaration Number (client list, 4 Dec): customs number on purchases from abroad, imports only
+// =====================================================================================
+
+/** An import: a supplier outside the UAE, or one whose bills are under reverse charge. */
+export const isImportSupplier = (s: { country_code?: string | null; reverse_charge?: boolean | null }) => (s.country_code ?? "AE") !== "AE" || !!s.reverse_charge;
+
+/** The typed Import Declaration Number, checked: only for an import, at most 40 characters. */
+export function importDeclarationNo(v: unknown, sup: { country_code?: string | null; reverse_charge?: boolean | null }): string | null {
+  const no = optStr(v)?.replace(/\s+/g, " ") ?? null;
+  if (!no) return null;
+  if (!isImportSupplier(sup)) throw invalid("The Import Declaration Number is for imports only: this supplier is in the UAE.");
+  if (no.length > 40) throw invalid("The Import Declaration Number is too long (40 characters at most).");
+  return no;
+}
+
+/** Records or changes the Import Declaration Number on a purchase order (it often arrives after the goods). */
+export async function setPoImportDeclaration(ctx: Ctx, poId: string, value: unknown) {
+  return withTx(ctx, async (c) => {
+    const po = (await c.query("SELECT p.*, s.country_code, s.reverse_charge FROM purchase_order p JOIN supplier s ON s.id = p.supplier_id WHERE p.id = $1 FOR UPDATE OF p", [poId])).rows[0];
+    if (!po) throw notFound("Purchase order");
+    if (!can(ctx, "purchasing", "create", po.branch_id) && !can(ctx, "purchasing", "edit", po.branch_id)) throw forbidden();
+    if (po.status === "cancelled") throw invalid("This purchase order is cancelled.");
+    const no = importDeclarationNo(value, po);
+    if (no === (po.import_declaration_no ?? null)) return;
+    await c.query("UPDATE purchase_order SET import_declaration_no = $2, version = version + 1 WHERE id = $1", [poId, no]);
+    await audit(c, ctx, "purchase_order", poId, "import_declaration", { from: po.import_declaration_no ?? null, to: no }, po.branch_id);
+  });
+}
+
 export async function newPo(c: PoolClient, ctx: Ctx, b: string, supplierId: string, f: Record<string, unknown>) {
-  const s = (await c.query("SELECT id FROM supplier WHERE id = $1 AND active", [supplierId])).rows[0];
+  const s = (await c.query("SELECT id, country_code, reverse_charge FROM supplier WHERE id = $1 AND active", [supplierId])).rows[0];
   if (!s) throw invalid("Choose an active supplier.");
+  const decl = importDeclarationNo(f.import_declaration_no, s);
   const delivery = optStr(f.delivery_date);
   if (delivery && !/^\d{4}-\d{2}-\d{2}$/.test(delivery)) throw invalid("Delivery date is not valid.");
   const docNo = await nextDocNo(c, b, "purchase_order");
-  const po = (await c.query("INSERT INTO purchase_order (branch_id, doc_no, supplier_id, delivery_date, terms, note, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id",
-    [b, docNo, supplierId, delivery, optStr(f.terms), optStr(f.note), ctx.userId])).rows[0];
+  const po = (await c.query("INSERT INTO purchase_order (branch_id, doc_no, supplier_id, delivery_date, terms, note, created_by, import_declaration_no) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",
+    [b, docNo, supplierId, delivery, optStr(f.terms), optStr(f.note), ctx.userId, decl])).rows[0];
   await audit(c, ctx, "purchase_order", po.id, "created", { doc_no: docNo }, b);
   return { id: po.id as string, docNo };
 }
@@ -251,7 +282,7 @@ export async function listPos(ctx: Ctx, status = "", offset = 0) {
 export async function getPo(ctx: Ctx, id: string) {
   assertCan(ctx, "purchasing", "view");
   return withTx(ctx, async (c) => {
-    const po = (await c.query("SELECT p.*, s.name_en supplier_name, s.code supplier_code, b.code branch_code FROM purchase_order p JOIN supplier s ON s.id = p.supplier_id JOIN branch b ON b.id = p.branch_id WHERE p.id = $1", [id])).rows[0];
+    const po = (await c.query("SELECT p.*, s.name_en supplier_name, s.code supplier_code, s.country_code supplier_country, s.reverse_charge supplier_rc, b.code branch_code FROM purchase_order p JOIN supplier s ON s.id = p.supplier_id JOIN branch b ON b.id = p.branch_id WHERE p.id = $1", [id])).rows[0];
     if (!po) throw notFound("Purchase order");
     const lines = (await c.query(
       `SELECT pl.*, i.part_no, i.item_type, i.category, j.doc_no job_no, j.id job_id FROM po_line pl LEFT JOIN item i ON i.id = pl.item_id
@@ -389,7 +420,7 @@ export async function returnToSupplier(ctx: Ctx, grnId: string, f: { reason?: st
 
 type BillLineIn = { grn_line_id?: string; description?: string; expense_type?: string; qty: unknown; unit_price: unknown; vat_code?: string };
 
-export async function createBill(ctx: Ctx, f: { supplier_id: string; supplier_invoice_no: string; invoice_date: string; lines: BillLineIn[] }) {
+export async function createBill(ctx: Ctx, f: { supplier_id: string; supplier_invoice_no: string; invoice_date: string; lines: BillLineIn[]; import_declaration_no?: string }) {
   let b = here(ctx);
   const invNo = required(f.supplier_invoice_no, "Supplier invoice no.");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(str(f.invoice_date))) throw invalid("Invoice date is required.");
@@ -398,6 +429,7 @@ export async function createBill(ctx: Ctx, f: { supplier_id: string; supplier_in
   return withTx(ctx, async (c) => {
     const sup = (await c.query("SELECT * FROM supplier WHERE id = $1", [f.supplier_id])).rows[0];
     if (!sup) throw invalid("Choose a supplier.");
+    let decl = importDeclarationNo(f.import_declaration_no, sup);
     // A bill against goods received belongs to the branch that received them, so the receipt clearing account nets off there.
     const grnIds = lines.map((l) => l.grn_line_id).filter(Boolean);
     if (grnIds.length) {
@@ -440,13 +472,17 @@ export async function createBill(ctx: Ctx, f: { supplier_id: string; supplier_in
     const vatT = prepared.reduce((s, x) => s.plus(x.vat), D(0));
     // Reverse charge (imports, AC-07): the supplier does not charge the VAT; we account for it ourselves, so it is not owed to the supplier.
     const rcVat = prepared.filter((x) => x.code === "RC").reduce((s, x) => s.plus(x.vat), D(0));
+    // Not typed: the number already on the purchase order of the goods billed.
+    if (!decl && isImportSupplier(sup) && grnIds.length)
+      decl = (await c.query(`SELECT p.import_declaration_no FROM grn_line gl JOIN grn g ON g.id = gl.grn_id JOIN purchase_order p ON p.id = g.po_id
+                               WHERE gl.id = ANY($1::uuid[]) AND p.import_declaration_no IS NOT NULL ORDER BY p.created_at LIMIT 1`, [grnIds])).rows[0]?.import_declaration_no ?? null;
     const docNo = await nextDocNo(c, b, "supplier_bill");
     const due = new Date(f.invoice_date + "T00:00:00Z"); due.setUTCDate(due.getUTCDate() + Number(sup.payment_terms_days));
     const match = mismatch ? "mismatch" : anyGrn ? "matched" : "no_po";
     const bill = (await c.query(
-      `INSERT INTO supplier_bill (branch_id, doc_no, supplier_id, supplier_invoice_no, invoice_date, due_date, match_status, net_total, vat_total, grand_total, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
-      [b, docNo, f.supplier_id, invNo, f.invoice_date, due.toISOString().slice(0, 10), match, netT.toFixed(2), vatT.toFixed(2), netT.plus(vatT).minus(rcVat).toFixed(2), ctx.userId])).rows[0];
+      `INSERT INTO supplier_bill (branch_id, doc_no, supplier_id, supplier_invoice_no, invoice_date, due_date, match_status, net_total, vat_total, grand_total, created_by, import_declaration_no)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+      [b, docNo, f.supplier_id, invNo, f.invoice_date, due.toISOString().slice(0, 10), match, netT.toFixed(2), vatT.toFixed(2), netT.plus(vatT).minus(rcVat).toFixed(2), ctx.userId, decl])).rows[0];
     for (const x of prepared) {
       await c.query(
         `INSERT INTO supplier_bill_line (bill_id, branch_id, grn_line_id, description, expense_type, qty, unit_price, vat_code, net_amount, vat_amount, received_value, match_note)
@@ -498,6 +534,17 @@ registerHandler("supplier_bill", {
   },
 });
 
+/** Whether a supplier's purchases are imports, and the Import Declaration Number on the order being billed. */
+export async function supplierImportInfo(ctx: Ctx, supplierId: string, poNo?: string) {
+  assertCan(ctx, "purchasing", "view");
+  return withTx(ctx, async (c) => {
+    const s = (await c.query("SELECT country_code, reverse_charge FROM supplier WHERE id = $1", [supplierId])).rows[0];
+    if (!s) return { isImport: false, declarationNo: null as string | null };
+    const po = poNo ? (await c.query("SELECT import_declaration_no FROM purchase_order WHERE doc_no = $1 AND supplier_id = $2", [poNo, supplierId])).rows[0] : null;
+    return { isImport: isImportSupplier(s), declarationNo: (po?.import_declaration_no as string | null) ?? null };
+  });
+}
+
 /** Received lines of a supplier that are not fully billed, for the bill form. */
 export async function unbilledLines(ctx: Ctx, supplierId: string) {
   assertCan(ctx, "purchasing", "view");
@@ -523,7 +570,7 @@ export async function listBills(ctx: Ctx, offset = 0) {
 export async function getBill(ctx: Ctx, id: string) {
   assertCan(ctx, "purchasing", "view");
   return withTx(ctx, async (c) => {
-    const bill = (await c.query("SELECT sb.*, s.name_en supplier_name FROM supplier_bill sb JOIN supplier s ON s.id = sb.supplier_id WHERE sb.id = $1", [id])).rows[0];
+    const bill = (await c.query("SELECT sb.*, s.name_en supplier_name, s.country_code supplier_country, s.reverse_charge supplier_rc FROM supplier_bill sb JOIN supplier s ON s.id = sb.supplier_id WHERE sb.id = $1", [id])).rows[0];
     if (!bill) throw notFound("Supplier bill");
     const lines = (await c.query("SELECT * FROM supplier_bill_line WHERE bill_id = $1 ORDER BY id", [id])).rows;
     return { bill: redact(ctx, [bill], PO_COST, () => bill.branch_id)[0], lines: redact(ctx, lines, LINE_COST, () => bill.branch_id) };

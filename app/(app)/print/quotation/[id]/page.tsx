@@ -5,6 +5,8 @@ import { Bi, BiText, PrintHead, PrintPage, PrintSign, PrintTerms } from "@/compo
 import { PrintButton } from "@/components/PrintButton";
 import { Link, Money, d } from "@/components/ui";
 import { D } from "@/lib/money";
+import { ItemTag } from "@/components/ItemTag";
+import { tagOf } from "@/lib/services/item-tags";
 
 const day = (v: unknown) => d(typeof v === "string" ? v : (v as Date | null)?.toISOString?.().slice(0, 10));
 
@@ -12,7 +14,7 @@ const day = (v: unknown) => d(typeof v === "string" ? v : (v as Date | null)?.to
 export default async function QuotationPrint({ params }: { params: Promise<{ id: string }> }) {
   const ctx = await requireCtx();
   const { id } = await params;
-  const { q, lines, cust, veh, names, setup: s } = await quotationPrint(ctx, id);
+  const { q, lines, cust, veh, names, tags, setup: s } = await quotationPrint(ctx, id);
   const L = s.lang;
   const back = q.job_card_id ? `/jobs/${q.job_card_id}` : `/quotations/${q.id}`;
   return (
@@ -36,7 +38,7 @@ export default async function QuotationPrint({ params }: { params: Promise<{ id:
         <table style={{ marginTop: 12 }}>
           <thead><tr><th><Bi k="lineNo" lang={L} /></th><th><Bi k="description" lang={L} /></th><th className="num"><Bi k="qty" lang={L} /></th><th className="num"><Bi k="unitPrice" lang={L} /></th><th className="num"><Bi k="discount" lang={L} /></th><th className="num"><Bi k="vat" lang={L} /></th><th className="num"><Bi k="total" lang={L} /></th></tr></thead>
           <tbody>{lines.map((l) => (
-            <tr key={l.id}><td>{l.line_no}</td><td><BiText en={l.description} ar={names[l.job_line_id]} lang={L} />{l.for_request && <div className="small muted"><Bi k="forRequest" lang={L} inline />: {l.for_request}</div>}{l.decision !== "pending" && <div className="small muted"><Bi k={l.decision === "approved" ? "approved" : "declined"} lang={L} inline /></div>}</td>
+            <tr key={l.id}><td>{l.line_no}</td><td><BiText en={l.description} ar={names[l.job_line_id]} lang={L} /><ItemTag t={tagOf(tags, l)} />{l.for_request && <div className="small muted"><Bi k="forRequest" lang={L} inline />: {l.for_request}</div>}{l.decision !== "pending" && <div className="small muted"><Bi k={l.decision === "approved" ? "approved" : "declined"} lang={L} inline /></div>}</td>
               <td className="num">{D(l.qty).toString()}</td><td className="num"><Money v={l.unit_price} /></td><td className="num">{"line_discount" in l ? <Money v={D(l.line_discount ?? 0).plus(l.doc_discount_share ?? 0).toFixed(2)} /> : "—"}</td>
               <td className="num"><Money v={l.vat_amount} /></td><td className="num"><Money v={l.line_total} /></td></tr>
           ))}</tbody>
