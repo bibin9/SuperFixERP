@@ -156,7 +156,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <div className="tbar">
             <input type="checkbox" id="navtoggle" className="navtoggle" aria-hidden />
             <div className="brand"><div className="mk pf" aria-hidden>{/* eslint-disable-next-line @next/next/no-img-element */}<img src="/profix-icon.png" alt="" width={40} height={40} /></div><div><b>{style.app_name}</b>{style.app_tagline && <small>{style.app_tagline}</small>}</div>
-              <label htmlFor="navtoggle" className="menubtn" aria-label="Open or close the menu">☰ Menu</label></div>
+              <label htmlFor="navtoggle" className="menubtn" aria-label="Open or close the menu"><span className="mb-open">☰ Menu</span><span className="mb-close">✕ Close</span></label></div>
             <div className="client">{/* eslint-disable-next-line @next/next/no-img-element */}<img src={style.logo || "/sflogo.png"} alt="Company logo" width={74} height={40} style={{ objectFit: "contain" }} /><span><b>Superfix</b>{branches.length} branch{branches.length === 1 ? "" : "es"}</span></div>
             <TopNav groups={groups} />
             <div className="tbar-end"><PoweredBy dark /></div>
@@ -204,7 +204,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <aside className="side">
         <input type="checkbox" id="navtoggle" className="navtoggle" aria-hidden />
         <div className="brand"><div className="mk pf" aria-hidden>{/* eslint-disable-next-line @next/next/no-img-element */}<img src="/profix-icon.png" alt="" width={40} height={40} /></div><div><b>{style.app_name}</b>{style.app_tagline && <small>{style.app_tagline}</small>}</div>
-          <label htmlFor="navtoggle" className="menubtn" aria-label="Open or close the menu">☰ Menu</label></div>
+          <label htmlFor="navtoggle" className="menubtn" aria-label="Open or close the menu"><span className="mb-open">☰ Menu</span><span className="mb-close">✕ Close</span></label></div>
         <div className="client">{/* eslint-disable-next-line @next/next/no-img-element */}<img src={style.logo || "/sflogo.png"} alt="Company logo" width={74} height={40} style={{ objectFit: "contain" }} /><span><b>Superfix</b>{branches.length} branch{branches.length === 1 ? "" : "es"}</span></div>
         <div className="side-powered"><PoweredBy dark /></div>
         <SideNav groups={groups} />
