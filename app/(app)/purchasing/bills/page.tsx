@@ -5,14 +5,14 @@ import { offsetOf } from "@/lib/paging";
 import { requireCtx } from "@/lib/session";
 import { listBills } from "@/lib/services/purchasing";
 import { masters } from "@/lib/services/masters";
-import { can } from "@/lib/access";
+import { can, listScope } from "@/lib/access";
 import { Flash, Link, Money, PageHead, Status, d } from "@/components/ui";
 import { PurchTabs } from "@/components/PurchTabs";
 
 export default async function Bills({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
   const sp = await searchParams;
-  const [rows, m] = await Promise.all([listBills(ctx, offsetOf(sp)), masters(ctx)]);
+  const [rows, m] = await Promise.all([listBills(listScope(ctx), offsetOf(sp)), masters(ctx)]);
   const qs = await quickSpec(ctx, "suppliers");
   const here = ctx.currentBranchId;
   const canEnter = !!here && (can(ctx, "purchasing", "edit", here) || can(ctx, "accounting", "create", here));

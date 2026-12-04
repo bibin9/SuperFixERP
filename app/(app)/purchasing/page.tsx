@@ -5,7 +5,7 @@ import { offsetOf } from "@/lib/paging";
 import { requireCtx } from "@/lib/session";
 import { listPos } from "@/lib/services/purchasing";
 import { masters } from "@/lib/services/masters";
-import { can } from "@/lib/access";
+import { can, listScope } from "@/lib/access";
 import { createPoAction } from "@/app/actions-ops";
 import { Flash, Link, Money, PageHead, Status, d, label } from "@/components/ui";
 import { PurchTabs } from "@/components/PurchTabs";
@@ -16,7 +16,7 @@ const STATES = ["", "draft", "pending_approval", "approved", "partly_received", 
 export default async function Pos({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
   const sp = await searchParams;
-  const [rows, m] = await Promise.all([listPos(ctx, sp.status ?? "", offsetOf(sp)), masters(ctx)]);
+  const [rows, m] = await Promise.all([listPos(listScope(ctx), sp.status ?? "", offsetOf(sp)), masters(ctx)]);
   const qs = await quickSpec(ctx, "suppliers");
   const here = ctx.currentBranchId;
   // UAT, 3 Dec: with no orders at all, lead with what the screen is for and the next step; filters and headers come with records.

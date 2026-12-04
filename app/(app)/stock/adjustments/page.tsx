@@ -1,7 +1,7 @@
 import { requireCtx } from "@/lib/session";
 import { listAdjustments, listCounts } from "@/lib/services/stock-ops";
 import { masters } from "@/lib/services/masters";
-import { can } from "@/lib/access";
+import { can, listScope } from "@/lib/access";
 import { adjustmentAction, startCountAction } from "@/app/actions-ops";
 import { Flash, Link, Money, PageHead, Status, dt, label } from "@/components/ui";
 import { StockTabs } from "@/components/StockTabs";
@@ -10,7 +10,7 @@ import { LineRows } from "@/components/LineRows";
 export default async function Adjustments({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
   const sp = await searchParams;
-  const [rows, counts, m] = await Promise.all([listAdjustments(ctx), listCounts(ctx), masters(ctx)]);
+  const [rows, counts, m] = await Promise.all([listAdjustments(listScope(ctx)), listCounts(listScope(ctx)), masters(ctx)]);
   const here = ctx.currentBranchId;
   const reasons = m.lookups.filter((l) => l.list === "adjustment_reason");
   const cats = [...new Set(m.items.map((i) => i.category))];

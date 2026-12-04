@@ -33,6 +33,8 @@ export type Ctx = {
   allBranches: boolean;
   branchIds: string[];
   currentBranchId: string | null;
+  /** All-branches users only: "All branches" picked in the dropdown (lists show every branch). Off: lists show the current branch. */
+  viewAll?: boolean;
   perms: Map<string, Set<string>>; // roleId -> "screen:action"
   fields: Map<string, Map<string, FieldLevel>>; // roleId -> field group -> level
   sessionId?: string;
@@ -78,7 +80,18 @@ export async function loadCtx(c: PoolClient, userId: string, currentBranchId: st
   return {
     userId, username: u.rows[0].username, fullName: u.rows[0].full_name, language: u.rows[0].language,
     grants, allBranches, branchIds, currentBranchId: cur, perms, fields, ...extra,
+    viewAll: allBranches && (extra?.viewAll ?? true),
   };
+}
+
+/**
+ * 4 Dec: what a list or summary screen shows. A user who works in every branch sees every branch with "All branches"
+ * picked at the top, and only the picked branch otherwise (row-level security narrows the rows). Everyone else is
+ * unchanged. Use it only for lists and counts: opening a record, search and creating keep the full context.
+ */
+export function listScope(ctx: Ctx): Ctx {
+  if (!ctx.allBranches || ctx.viewAll !== false || !ctx.currentBranchId) return ctx;
+  return { ...ctx, allBranches: false, branchIds: [ctx.currentBranchId] };
 }
 
 /** The role that applies at a branch: the branch-specific grant, else the all-branches grant. */

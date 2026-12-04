@@ -42,6 +42,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const style = await getStyle();
   const theme = modeFrom((await cookies()).get("theme")?.value, style);
   const { branches, pending, lowStock, lateJobs, keyDrops, pageSize } = await shellData(ctx);
+  const curCode = branches.find((b: { id: string; code: string }) => b.id === ctx.currentBranchId)?.code ?? "";
   const role = roleAt(ctx, ctx.currentBranchId);
   const can = (s: Parameters<typeof canAnywhere>[1], a: Parameters<typeof canAnywhere>[2] = "view") => canAnywhere(ctx, s, a);
   const seesReports = visibleReports(ctx).length > 0;
@@ -172,8 +173,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             {branches.length > 1 ? (
               <form action={switchBranchAction}>
                 <input type="hidden" name="$back" value="/" />
-                <AutoSubmitSelect name="branch_id" defaultValue={ctx.currentBranchId ?? ""} aria-label="Branch" style={{ minWidth: 190 }}>
-                  {branches.map((b) => <option key={b.id} value={b.id}>{b.code} · {b.name_en}</option>)}
+                <AutoSubmitSelect name="branch_id" defaultValue={ctx.allBranches && ctx.viewAll ? "all" : ctx.currentBranchId ?? ""} aria-label="Branch" style={{ minWidth: 190 }}
+                title={ctx.allBranches && ctx.viewAll ? `Lists show every branch. New documents go to ${curCode}.` : undefined}>
+                  {ctx.allBranches && <option value="all">All branches (new in {curCode})</option>}{branches.map((b) => <option key={b.id} value={b.id}>{b.code} · {b.name_en}</option>)}
                 </AutoSubmitSelect>
               </form>
             ) : (
@@ -226,8 +228,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           {branches.length > 1 ? (
             <form action={switchBranchAction}>
               <input type="hidden" name="$back" value="/" />
-              <AutoSubmitSelect name="branch_id" defaultValue={ctx.currentBranchId ?? ""} aria-label="Branch" style={{ minWidth: 190 }}>
-                {branches.map((b) => <option key={b.id} value={b.id}>{b.code} · {b.name_en}</option>)}
+              <AutoSubmitSelect name="branch_id" defaultValue={ctx.allBranches && ctx.viewAll ? "all" : ctx.currentBranchId ?? ""} aria-label="Branch" style={{ minWidth: 190 }}
+                title={ctx.allBranches && ctx.viewAll ? `Lists show every branch. New documents go to ${curCode}.` : undefined}>
+                {ctx.allBranches && <option value="all">All branches (new in {curCode})</option>}{branches.map((b) => <option key={b.id} value={b.id}>{b.code} · {b.name_en}</option>)}
               </AutoSubmitSelect>
             </form>
           ) : (
