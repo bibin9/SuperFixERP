@@ -205,7 +205,9 @@ export async function supplierOpenItems(ctx: Ctx, supplierId: string) {
 export type SupplierPayIn = { supplier_id: string; method: string; bank_account_id?: string; amount: unknown; reference?: string; cheque_no?: string; cheque_date?: string;
   allocations: { kind: "bill" | "opening"; id: string; amount: unknown }[]; idempotency_key: string;
   /** Client, 4 Dec: an advance against a purchase order names it; nothing is allocated, all of it stays on account. */
-  po_id?: string };
+  po_id?: string;
+  /** PO second list, 4 Dec: the payment date, which can be an earlier day (backdated). Empty is today. */
+  doc_date?: string };
 
 /**
  * Pays a supplier, allocated bill by bill (any rest stays on account). Bills of other branches are
@@ -247,7 +249,9 @@ export async function paySupplier(ctx: Ctx, f: SupplierPayIn) {
         creditLine = { accountId: ba.account_id, credit: amount };
       }
     }
-    const date = today();
+    const date = str(f.doc_date) ? f.doc_date! : today();
+    if (!isDate(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`))) throw invalid("The payment date is not a valid date.");
+    if (date > today()) throw invalid("The payment date cannot be in the future.");
     await assertOpenPeriod(c, date);
     // allocations
     let allocated = D(0);

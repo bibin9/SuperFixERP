@@ -14,9 +14,11 @@ import { poLineAction, poStepAction, poSaveOrderAction, poImportDeclarationActio
 import { isImportSupplier } from "@/lib/services/purchasing";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Popup } from "@/components/Popup";
-import { Flash, Link, Money, PageHead, Status, dt, label } from "@/components/ui";
+import { Flash, Link, Money, PageHead, Status, d, dt, label } from "@/components/ui";
 import { PurchTabs } from "@/components/PurchTabs";
 import { D, fmtAED } from "@/lib/money";
+import { today } from "@/lib/services/stock";
+import { isNonStockLine } from "@/lib/services/purchasing";
 import { ItemTag } from "@/components/ItemTag";
 import { itemTags, tagOf } from "@/lib/services/item-tags";
 
@@ -37,7 +39,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
   const banks = canPay ? await bankAccounts(ctx) : [];
   return (
     <>
-      <PageHead title={`Purchase order ${po.doc_no}`} sub={`${po.supplier_name} · ${po.branch_code}${po.terms ? ` · ${po.terms}` : ""}`}><Status s={po.stage ?? po.status} text={PO_STAGE_LABEL[po.stage]} />{po.pay_status && <Status s={po.pay_status} text={PAY_STATUS_LABEL[po.pay_status]} />}</PageHead>
+      <PageHead title={`Purchase order ${po.doc_no}`} sub={`${po.supplier_name} · ${po.branch_code} · Order date ${po.doc_date ? d(String(po.doc_date).slice(0, 10)) : "—"}${po.terms ? ` · ${po.terms}` : ""}`}><Status s={po.stage ?? po.status} text={PO_STAGE_LABEL[po.stage]} />{po.pay_status && <Status s={po.pay_status} text={PAY_STATUS_LABEL[po.pay_status]} />}</PageHead>
       <PurchTabs at="/purchasing" />
       <Flash sp={sp} />
       {/* Client, 4 Dec: once the order is saved, two plain next steps: receive the goods now, or keep it pending receipt. */}
@@ -60,6 +62,13 @@ export default async function PoPage({ params, searchParams }: { params: Promise
           ) : <p>Import Declaration No.: <b>{po.import_declaration_no ?? "—"}</b></p>}
           <p className="small muted">For imports only: this supplier is outside the UAE. The supplier bill for these goods takes this number.</p>
         </div>
+      )}
+      {["draft", "rejected", "approved"].includes(po.status) && !lines.some((l) => D(l.received_qty).gt(0)) && (can(ctx, "purchasing", "create", b) || can(ctx, "purchasing", "edit", b)) && (
+        <form action={poStepAction} className="card row" style={{ alignItems: "flex-end" }}><input type="hidden" name="po_id" value={id} />
+          <div className="field" style={{ maxWidth: 220 }}><label htmlFor="po-date">Order date</label><input id="po-date" name="doc_date" type="date" defaultValue={String(po.doc_date ?? "").slice(0, 10)} max={today()} /></div>
+          <div className="shrink"><button className="btn ghost" name="step" value="date">Save date</button></div>
+          <div className="small muted">For an order placed on an earlier day (backdated). The date received and the bill date are chosen when you receive and bill.</div>
+        </form>
       )}
       {po.status === "approved" && editable && needsApproval && <div className="flash warn">Approved. Changing a line sends the order back for approval.</div>}
       <div className="card">
@@ -97,13 +106,32 @@ export default async function PoPage({ params, searchParams }: { params: Promise
         </table></div>
         {/* One Save for the lines (UAT, 2 Dec): edits in the table are saved here, or with Submit for approval. */}
         <form action={poLineAction} id="po-lines" hidden><input type="hidden" name="po_id" value={id} /><input type="hidden" name="save" value="1" /></form>
-        <div className="row" style={{ marginTop: 12 }}>
+        <div className="row" id="po-actions" style={{ marginTop: 12 }}>
           {/* UAT, 3 Dec: one Save. With no approval (the default), it makes the order ready to send and receive. */}
           {["draft", "rejected"].includes(po.status) && lines.length > 0 && can(ctx, "purchasing", "create", b)
             ? <div className="shrink"><button form="po-lines" formAction={poSaveOrderAction} className="btn green">{needsApproval ? "Save and send for approval" : "Save order"}</button></div>
             : editable && lines.some((l) => !D(l.received_qty).gt(0)) && <div className="shrink"><button form="po-lines" className="btn green">Save changes</button></div>}
           {["received", "partly_received"].includes(po.status) && (can(ctx, "purchasing", "edit", b) || can(ctx, "accounting", "create", b)) &&
             <Link className="btn shrink" href={`/purchasing/bills/new?supplier_id=${po.supplier_id}&po=${encodeURIComponent(po.doc_no)}`}>Enter the supplier&apos;s bill</Link>}
+          {/* PO second list, 4 Dec: Pay advance is one of the order's own buttons, not at the bottom of the page. */}
+          {canPay && <div className="shrink"><Popup id="po-advance" title={`Advance to ${po.supplier_name} against ${po.doc_no}`} label="Pay advance to supplier" className="btn ghost">
+                <form action={poAdvanceAction}>
+                  <input type="hidden" name="po_id" value={id} /><input type="hidden" name="idempotency_key" value={crypto.randomUUID()} />
+                  <p className="small muted">The advance stays on the supplier&apos;s account against this order. When the supplier&apos;s bill is posted, use it against the bill from the bill&apos;s page. Ledger: Dr Trade payables (supplier), Cr the bank, cheques issued or petty cash.</p>
+                  <div className="row">
+                    <div className="field"><label>Amount (AED)</label><input name="amount" inputMode="decimal" required defaultValue={cost && po.grand_total ? D(po.grand_total).toFixed(2) : ""} /></div>
+                    <div className="field"><label>Method</label><select name="method" data-add="off" data-search="off"><option value="bank_transfer">Bank transfer</option><option value="cheque">Cheque</option><option value="cash">Cash (petty cash)</option></select></div>
+                    <div className="field"><label>From bank account</label><select name="bank_account_id" data-add="off">{banks.map((x) => <option key={x.id} value={x.id}>{x.name} · {x.bank_name}</option>)}</select></div>
+                  </div>
+                  <div className="row">
+                    <div className="field"><label>Transfer reference</label><input name="reference" /></div>
+                    <div className="field"><label>Cheque no.</label><input name="cheque_no" /></div>
+                    <div className="field"><label>Cheque date</label><input name="cheque_date" type="date" /></div>
+                    <div className="field"><label>Payment date</label><input name="doc_date" type="date" defaultValue={today()} max={today()} title="An earlier date posts the payment on that day" /></div>
+                  </div>
+                  <button className="btn green">Pay advance</button>
+                </form>
+              </Popup></div>}
           {!["received", "cancelled", "partly_received"].includes(po.status) && can(ctx, "purchasing", "cancel", b) && <form action={poStepAction} className="shrink"><input type="hidden" name="po_id" value={id} /><ConfirmButton name="step" value="cancel" className="btn ghost red-text" message="Cancel this purchase order?">Cancel order</ConfirmButton></form>}
         </div>
       </div>
@@ -111,13 +139,14 @@ export default async function PoPage({ params, searchParams }: { params: Promise
         <form action={poStepAction} className="card" id="receive"><h2>Goods received</h2><input type="hidden" name="request_key" value={crypto.randomUUID()} />
           <input type="hidden" name="po_id" value={id} />
           <table><thead><tr><th>Item</th><th className="num">Still to come</th><th>Good qty received</th><th>Damaged (not taken)</th>{lines.some((l) => l.category === "tyres") && <th>Tyre DOT (WWYY)</th>}</tr></thead>
-            <tbody>{lines.filter((l) => l.item_id && D(l.received_qty).lt(l.qty)).map((l) => (
-              <tr key={l.id}><td>{l.description}<ItemTag t={tagOf(tags, l)} /></td><td className="num">{D(l.qty).minus(l.received_qty).toString()}</td>
+            <tbody>{lines.filter((l) => D(l.received_qty).lt(l.qty)).map((l) => (
+              <tr key={l.id}><td>{l.description}<ItemTag t={tagOf(tags, l)} />{isNonStockLine(l) && <div className="small muted">Non-stock: received without a stock movement, then billed</div>}</td><td className="num">{D(l.qty).minus(l.received_qty).toString()}</td>
                 <td><input name={`qty[${l.id}]`} defaultValue={D(l.qty).minus(l.received_qty).toString()} style={{ width: 90, minWidth: 70 }} /></td>
                 <td><input name={`damaged[${l.id}]`} placeholder="0" style={{ width: 90, minWidth: 70 }} /></td>
                 {lines.some((x) => x.category === "tyres") && <td>{l.category === "tyres" ? <input name={`dot[${l.id}]`} placeholder="e.g. 2426" maxLength={4} style={{ width: 90, minWidth: 70 }} /> : null}</td>}</tr>
             ))}</tbody></table>
           <div className="row" style={{ marginTop: 10 }}><div className="field"><label>Supplier delivery note</label><input name="delivery_note" /></div>
+            <div className="field"><label htmlFor="received_date">Date received</label><input id="received_date" name="received_date" type="date" defaultValue={today()} max={today()} title="An earlier date posts the receipt on that day" /></div>
             <div className="shrink"><button className="btn green" name="step" value="receive">Receive into stock</button></div></div>
           <p className="small muted">Parts ordered for a job go to that job first.</p>
         </form>
@@ -167,25 +196,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
               <tbody>{money.advances.map((a) => <tr key={a.id}><td>{a.doc_no}{a.cheque_status === "cancelled" && <span className="pill red">cancelled</span>}</td><td className="small">{dt(a.doc_date)}</td><td className="small">{label(a.method)}{a.cheque_no ? ` ${a.cheque_no}` : a.reference ? ` · ${a.reference}` : ""}</td>
                 {cost && <td className="num"><Money v={a.amount} /></td>}{cost && <td className="num"><Money v={a.on_account} /></td>}</tr>)}</tbody></table>
               : <p className="small muted">No advance paid.</p>}
-            {canPay && (
-              <Popup id="po-advance" title={`Advance to ${po.supplier_name} against ${po.doc_no}`} label="Pay advance to supplier" className="btn ghost sm">
-                <form action={poAdvanceAction}>
-                  <input type="hidden" name="po_id" value={id} /><input type="hidden" name="idempotency_key" value={crypto.randomUUID()} />
-                  <p className="small muted">The advance stays on the supplier&apos;s account against this order. When the supplier&apos;s bill is posted, use it against the bill from the bill&apos;s page. Ledger: Dr Trade payables (supplier), Cr the bank, cheques issued or petty cash.</p>
-                  <div className="row">
-                    <div className="field"><label>Amount (AED)</label><input name="amount" inputMode="decimal" required defaultValue={cost && po.grand_total ? D(po.grand_total).toFixed(2) : ""} /></div>
-                    <div className="field"><label>Method</label><select name="method" data-add="off" data-search="off"><option value="bank_transfer">Bank transfer</option><option value="cheque">Cheque</option><option value="cash">Cash (petty cash)</option></select></div>
-                    <div className="field"><label>From bank account</label><select name="bank_account_id" data-add="off">{banks.map((x) => <option key={x.id} value={x.id}>{x.name} · {x.bank_name}</option>)}</select></div>
-                  </div>
-                  <div className="row">
-                    <div className="field"><label>Transfer reference</label><input name="reference" /></div>
-                    <div className="field"><label>Cheque no.</label><input name="cheque_no" /></div>
-                    <div className="field"><label>Cheque date</label><input name="cheque_date" type="date" /></div>
-                  </div>
-                  <button className="btn green">Pay advance</button>
-                </form>
-              </Popup>
-            )}
+            {canPay && <p className="small muted">To pay an advance, use <a href="#po-actions">Pay advance to supplier</a> with the order&apos;s buttons above.</p>}
           </div>
         </div>
       </div>

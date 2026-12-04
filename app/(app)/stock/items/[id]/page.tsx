@@ -20,8 +20,8 @@ export default async function ItemProfile({ params, searchParams }: { params: Pr
       </PageHead>
       <StockTabs at="/stock" />
       <div className="card"><h2>Stock at each branch</h2>
-        {stock.length ? <table><thead><tr><th>Branch</th><th className="num">On hand</th><th className="num">Committed to jobs</th><th className="num">Reserved for transfers</th><th className="num">Free</th><th className="num" title="Ordered from suppliers on saved purchase orders, not received yet">On order</th><th></th></tr></thead>
-          <tbody>{stock.map((s) => <tr key={s.branch_id}><td>{s.code} · {s.name_en}</td><td className="num">{D(s.on_hand).toString()}</td><td className="num">{D(s.committed).toString()}</td><td className="num">{D(s.reserved).toString()}</td><td className="num"><b>{D(s.free).toString()}</b></td><td className="num">{D(s.on_order).gt(0) ? <b>{D(s.on_order).toString()}</b> : "0"}</td>
+        {stock.length ? <table><thead><tr><th>Branch</th><th className="num">On hand</th><th className="num" title="Everything booked: approved job cards and approved transfer orders to other branches">Committed</th><th className="num">Free</th><th className="num" title="Ordered from suppliers on saved purchase orders, not received yet">On order</th><th></th></tr></thead>
+          <tbody>{stock.map((s) => <tr key={s.branch_id}><td>{s.code} · {s.name_en}</td><td className="num">{D(s.on_hand).toString()}</td><td className="num">{D(s.committed).plus(s.reserved).toString()}{D(s.reserved).gt(0) && <div className="small muted">jobs {D(s.committed).toString()} · transfers {D(s.reserved).toString()}</div>}</td><td className="num"><b>{D(s.free).toString()}</b></td><td className="num">{D(s.on_order).gt(0) ? <b>{D(s.on_order).toString()}</b> : "0"}</td>
             <td>{ctx.branchIds.includes(s.branch_id) && <Link className="small" href={`/stock/ledger?item=${id}&branch=${s.branch_id}`}>Stock ledger</Link>}</td></tr>)}</tbody></table>
           : <p className="small muted">Not stocked at any branch yet.</p>}
       </div>

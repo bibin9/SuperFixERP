@@ -5,6 +5,7 @@ import { obj, keyed, run, withQ } from "@/lib/action-run";
 import * as so from "@/lib/services/stock-ops";
 import * as pu from "@/lib/services/purchasing";
 import * as ws from "@/lib/services/workshop";
+import { act, adminDecideTransfer } from "@/lib/services/workflow";
 
 const back = (fd: FormData, fallback = "/") => String(fd.get("$back") || fallback);
 const lines = (fd: FormData, fields: string[]) => {
@@ -29,6 +30,17 @@ export async function transferStepAction(fd: FormData) {
     else if (step === "receive") await so.receiveTransfer(ctx, id, keyed(fd, "recv"), keyed(fd, "why"));
     else if (step === "cancel") await so.cancelTransfer(ctx, id, String(fd.get("reason") ?? ""));
   }, step === "dispatch" ? "Dispatched" : step === "receive" ? "Received into stock" : "Cancelled");
+}
+/** Client, 4 Dec: approve or reject a waiting transfer order on the order itself (the approver, or the Admin). */
+export async function transferDecideAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const id = String(fd.get("id"));
+  const action = fd.get("decision") === "rejected" ? "rejected" : "approved";
+  const comment = String(fd.get("comment") ?? "");
+  await run(`/stock/transfers/${id}`, async () => {
+    if (fd.get("as") === "admin") await adminDecideTransfer(ctx, id, action, comment);
+    else await act(ctx, String(fd.get("task_id")), action, comment);
+  }, action === "approved" ? "Approved: the parts are set aside at the supplying branch" : "Rejected");
 }
 export async function requestFromBranchAction(fd: FormData) {
   const ctx = await requireCtx();
@@ -111,7 +123,7 @@ export async function poAdvanceAction(fd: FormData) {
   const id = String(fd.get("po_id"));
   const f = obj(fd);
   await run(`/purchasing/${id}#money`, async () => {
-    const r = await pu.payPoAdvance(ctx, id, { method: f.method, bank_account_id: f.bank_account_id, amount: f.amount, reference: f.reference, cheque_no: f.cheque_no, cheque_date: f.cheque_date, idempotency_key: f.idempotency_key });
+    const r = await pu.payPoAdvance(ctx, id, { method: f.method, bank_account_id: f.bank_account_id, amount: f.amount, reference: f.reference, cheque_no: f.cheque_no, cheque_date: f.cheque_date, idempotency_key: f.idempotency_key, doc_date: f.doc_date });
     return withQ(`/purchasing/${id}#money`, "ok", r.duplicate ? `Advance ${r.docNo} was already recorded` : `Advance ${r.docNo} paid to the supplier against this order`);
   });
 }
@@ -161,7 +173,8 @@ export async function poStepAction(fd: FormData) {
     if (step === "cancel") await pu.cancelPo(ctx, id);
     if (step === "return") { const r = await pu.returnToSupplier(ctx, String(fd.get("grn_id")), { reason: String(fd.get("reason") ?? ""), note: String(fd.get("note") ?? ""), qty: keyed(fd, "rq") }); return `/purchasing/${id}?ok=${encodeURIComponent(`${r.docNo}: parts returned to the supplier`)}`; }
     if (step === "receive" && stay) { const g = await pu.receiveGoods(ctx, id, { delivery_note: String(fd.get("delivery_note") ?? ""), qty: keyed(fd, "qty"), request_key: String(fd.get("request_key") ?? "") || undefined }); return withQ(stay, "ok", `${g.docNo}: part received and kept for this job. Issue it from the line`); }
-    if (step === "receive") { const g = await pu.receiveGoods(ctx, id, { delivery_note: String(fd.get("delivery_note") ?? ""), qty: keyed(fd, "qty"), damaged: keyed(fd, "damaged"), dot: keyed(fd, "dot"), request_key: String(fd.get("request_key") ?? "") || undefined }); return `/purchasing/${id}?ok=${encodeURIComponent(`${g.docNo} received into stock`)}`; }
+    if (step === "receive") { const g = await pu.receiveGoods(ctx, id, { delivery_note: String(fd.get("delivery_note") ?? ""), qty: keyed(fd, "qty"), damaged: keyed(fd, "damaged"), dot: keyed(fd, "dot"), request_key: String(fd.get("request_key") ?? "") || undefined, received_date: String(fd.get("received_date") ?? "") || undefined }); return `/purchasing/${id}?ok=${encodeURIComponent(`${g.docNo} received into stock`)}`; }
+    if (step === "date") { await pu.setPoDate(ctx, id, String(fd.get("doc_date") ?? "")); return `/purchasing/${id}?ok=${encodeURIComponent("Order date saved")}`; }
   }, step === "cancel" ? "Cancelled" : undefined);
 }
 export async function billAction(fd: FormData) {

@@ -40,7 +40,7 @@ export async function paySupplierAction(fd: FormData) {
   const allocations = Object.entries(amounts).filter(([, v]) => v.trim()).map(([k, v]) => { const [kind, id] = k.split(":"); return { kind: kind as "bill" | "opening", id, amount: v }; });
   await run(`/accounts/payables/pay?supplier=${f.supplier_id}`, async () => {
     const r = await ac.paySupplier(ctx, { supplier_id: f.supplier_id, method: f.method, bank_account_id: f.bank_account_id, amount: f.amount, reference: f.reference,
-      cheque_no: f.cheque_no, cheque_date: f.cheque_date, allocations, idempotency_key: f.idempotency_key });
+      cheque_no: f.cheque_no, cheque_date: f.cheque_date, allocations, idempotency_key: f.idempotency_key, doc_date: f.doc_date });
     return withQ("/accounts/payables/payments", "ok", r.duplicate ? `Payment ${r.docNo} was already recorded` : `Payment ${r.docNo} posted`);
   });
 }
@@ -51,7 +51,7 @@ export async function payBillAction(fd: FormData) {
   const bill = f.bill_id;
   await run(`/purchasing/bills/${bill}#pay`, async () => {
     const r = await ac.paySupplier(ctx, { supplier_id: f.supplier_id, method: f.method, bank_account_id: f.bank_account_id, amount: f.amount, reference: f.reference,
-      cheque_no: f.cheque_no, cheque_date: f.cheque_date, allocations: [{ kind: "bill", id: bill, amount: f.amount }], idempotency_key: f.idempotency_key });
+      cheque_no: f.cheque_no, cheque_date: f.cheque_date, allocations: [{ kind: "bill", id: bill, amount: f.amount }], idempotency_key: f.idempotency_key, doc_date: f.doc_date });
     return withQ(`/purchasing/bills/${bill}`, "ok", r.duplicate ? `Payment ${r.docNo} was already recorded` : `Payment ${r.docNo} posted against this bill`);
   });
 }

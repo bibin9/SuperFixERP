@@ -2,6 +2,7 @@ import { OlderRows } from "@/components/OlderRows";
 import { QuickAdd } from "@/components/QuickAdd";
 import { quickSpec } from "@/lib/services/quick-add";
 import { offsetOf } from "@/lib/paging";
+import { today } from "@/lib/services/stock";
 import { requireCtx } from "@/lib/session";
 import { listPos } from "@/lib/services/purchasing";
 import { masters } from "@/lib/services/masters";
@@ -21,11 +22,11 @@ const STAGES = ["pending_receipt", "pending_billing", "billed"];
 export default async function Pos({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
   const sp = await searchParams;
-  const [rows, m] = await Promise.all([listPos(listScope(ctx), sp.status ?? "", offsetOf(sp)), masters(ctx)]);
+  const [rows, m] = await Promise.all([listPos(listScope(ctx), sp.status ?? "", offsetOf(sp), sp.supplier ?? ""), masters(ctx)]);
   const qs = await quickSpec(ctx, "suppliers");
   const here = ctx.currentBranchId;
   // UAT, 3 Dec: with no orders at all, lead with what the screen is for and the next step; filters and headers come with records.
-  const none = !rows.length && !sp.status && !sp.page;
+  const none = !rows.length && !sp.status && !sp.page && !sp.supplier;
   return (
     <>
       <PageHead title="Purchase orders" sub="Pick the supplier, add the lines and press Save order: the order is ready to send and to receive.">
@@ -41,7 +42,8 @@ export default async function Pos({ searchParams }: { searchParams: Promise<Reco
         <details className="card" id="new-po" open={none || !!sp.new}><summary><b>New purchase order</b></summary>
           <form action={createPoWithLinesAction} style={{ marginTop: 12 }}>
             <div className="row">
-              <div className="field"><label>Supplier</label><div className="picker"><select name="supplier_id" required defaultValue=""><option value="" disabled>Choose a supplier</option>{m.suppliers.map((s) => <option key={s.id} value={s.id}>{s.name_en}</option>)}</select>{qs && <QuickAdd spec={qs} target="supplier_id" label="+ New supplier" />}</div></div>
+              <div className="field" style={{ gridColumn: "span 2" }}><label>Supplier</label><div className="picker"><select name="supplier_id" required defaultValue=""><option value="" disabled>Choose a supplier</option>{m.suppliers.map((s) => <option key={s.id} value={s.id}>{s.name_en}</option>)}</select>{qs && <QuickAdd spec={qs} target="supplier_id" label="+ New supplier" />}</div></div>
+              <div className="field"><label>Order date</label><input type="date" name="doc_date" defaultValue={today()} max={today()} title="An earlier date for an order placed before today" /></div>
               <div className="field"><label>Delivery date</label><input type="date" name="delivery_date" /></div>
               <div className="field"><label>Terms</label><input name="terms" placeholder="e.g. 30 days" /></div>
               <div className="field"><label>Note</label><input name="note" placeholder="Why it is needed" /></div>
@@ -56,6 +58,8 @@ export default async function Pos({ searchParams }: { searchParams: Promise<Reco
         </details>
       )}
       {!none && <>
+      {/* Client, 4 Dec: a supplier found in the search opens its purchase orders. */}
+      {sp.supplier && <div className="flash">Purchase orders of <b>{m.suppliers.find((x) => x.id === sp.supplier)?.name_en ?? rows[0]?.supplier_name ?? "this supplier"}</b>. <Link href="/purchasing">Show all suppliers</Link></div>}
       <div className="tabs">{STATES.map((s) => <Link key={s} className={(sp.status ?? "") === s ? "on" : ""} href={`/purchasing${s ? `?status=${s}` : ""}`}>{s ? label(s) : "All"}</Link>)}
         {STAGES.map((s) => <Link key={s} className={sp.status === s ? "on" : ""} href={`/purchasing?status=${s}`}>{PO_STAGE_LABEL[s]}</Link>)}</div>
       <div className="card">

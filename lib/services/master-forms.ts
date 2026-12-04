@@ -22,7 +22,14 @@ export type MField = {
   rule?: RuleName;
   /** select options: from an admin list (lookup_value), from fixed system values, or from SQL returning (value, label). */
   lookup?: string; values?: [string, string][]; sql?: string;
+  /**
+   * A dropdown whose value is the name itself, from the pick list named here (client, 4 Dec: brand, account group).
+   * Its "+ Add new" adds to that pick list, and a name not in the list yet (an older record, a Tally import) is added to it.
+   */
+  addList?: string;
 };
+/** Options of a dropdown kept as names in a pick list (see MField.addList). */
+const namesOf = (list: string) => `SELECT name_en, name_en FROM lookup_value WHERE list = '${list}' AND active ORDER BY sort, name_en`;
 export type MDef = {
   key: string; title: string; group: string; table: string; note: string;
   pk: string[]; autoId?: boolean; hasActive: boolean; noCreate?: boolean; order: string; fields: MField[];
@@ -62,7 +69,7 @@ export const MASTERS: MDef[] = [
     note: "Item master shared by all branches. Cost is kept per branch by the stock ledger and is not edited here.",
     fields: [
       { name: "part_no", label: "Part no.", type: "text", required: true }, { name: "description", label: "Description", type: "text", required: true },
-      { name: "name_ar", label: "Name (Arabic)", type: "text" }, { name: "brand", label: "Brand", type: "text" },
+      { name: "name_ar", label: "Name (Arabic)", type: "text" }, { name: "brand", label: "Brand", type: "select", sql: namesOf("item_brand"), addList: "item_brand", hint: "Pick the brand, or add a new one with + Add new" },
       { name: "category", label: "Category", type: "select", lookup: "item_category", required: true },
       { name: "uom", label: "Unit", type: "select", lookup: "uom", required: true },
       { name: "list_price", label: "List price (AED, before VAT)", type: "number", dp: 2, min: 0, required: true },
@@ -195,8 +202,10 @@ export const MASTERS: MDef[] = [
   { key: "accounts", title: "Chart of accounts", group: "Accounts", table: "account", pk: ["id"], autoId: true, hasActive: true, order: "code",
     note: "Ledger accounts with Tally-style groups.",
     fields: [
-      { name: "code", label: "Code", type: "text", required: true, pattern: "^[0-9]{3,8}$" }, { name: "name", label: "Name", type: "text", required: true },
-      { name: "account_group", label: "Group", type: "text", required: true },
+      // Client, 4 Dec: the code is optional (left empty, the next free number of the account's type is given) and the
+      // group is picked from a list (Tally's groups and every group already used), with + Add new for another.
+      { name: "code", label: "Code", type: "text", pattern: "^[0-9]{3,8}$", hint: "3 to 8 digits. Leave empty to get the next free number for the type" }, { name: "name", label: "Name", type: "text", required: true },
+      { name: "account_group", label: "Group", type: "select", required: true, sql: namesOf("account_group"), addList: "account_group" },
       { name: "account_type", label: "Type", type: "select", required: true, values: [["asset", "Asset"], ["liability", "Liability"], ["equity", "Equity"], ["income", "Income"], ["expense", "Expense"]] },
       { name: "sub_type", label: "Sub-type", type: "select", required: true,
         values: [["normal", "Normal"], ["cash", "Cash"], ["bank", "Bank"], ["receivable", "Receivable"], ["payable", "Payable"], ["vat_output", "VAT output"], ["vat_input", "VAT input"], ["stock", "Stock"]] },
@@ -370,12 +379,15 @@ export async function saveMaster(ctx: Ctx, mkey: string, form: Record<string, un
     for (const f of d.fields) {
       if (editKey && d.pk.includes(f.name)) continue; // keys are fixed once created
       const v = parse(d, f, form[f.name], stored[f.name]);
+      if (f.addList && v !== null) await keepInList(c, f.addList, String(v));
       const opts = f.values ?? null;
       if (opts && v !== null && !opts.some(([o]) => o === v)) throw invalid(`Choose a valid ${f.label.toLowerCase()}.`, { field: f.name });
       if (f.lookup && v !== null && !(await c.query("SELECT 1 FROM lookup_value WHERE list = $1 AND code = $2 AND active", [f.lookup, v])).rowCount) throw invalid(`Choose a valid ${f.label.toLowerCase()}.`, { field: f.name });
       if (f.sql && v !== null && !(await c.query({ text: f.sql, rowMode: "array" })).rows.some((r) => String(r[0]) === v)) throw invalid(`Choose a valid ${f.label.toLowerCase()}.`, { field: f.name });
       values[f.name] = v;
     }
+    // Client, 4 Dec: a new ledger account without a code gets the next free number of its type (1xxx assets and so on).
+    if (d.key === "accounts" && !values.code) values.code = editKey ? stored.code : await nextAccountCode(c, String(values.account_type ?? ""));
     try {
       if (editKey) {
         const keyVals: unknown[] = JSON.parse(editKey);
@@ -401,6 +413,28 @@ export async function saveMaster(ctx: Ctx, mkey: string, form: Record<string, un
       throw e;
     }
   });
+}
+
+/** Adds a name to a pick list when it is not there yet (see MField.addList). */
+async function keepInList(c: import("pg").PoolClient, list: string, name: string) {
+  if ((await c.query("SELECT 1 FROM lookup_value WHERE list = $1 AND lower(name_en) = lower($2)", [list, name])).rowCount) return;
+  const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 34) || "item";
+  const taken = new Set((await c.query("SELECT code FROM lookup_value WHERE list = $1", [list])).rows.map((r) => r.code as string));
+  let code = base; for (let i = 2; taken.has(code); i++) code = `${base}_${i}`;
+  await c.query("INSERT INTO lookup_value (list, code, name_en, sort) VALUES ($1,$2,$3,100)", [list, code, name]);
+}
+
+const TYPE_START: Record<string, number> = { asset: 1000, liability: 2000, equity: 3000, income: 4000, expense: 5000 };
+/** The next free 4-digit code in the type's range (assets 1000-1999, liabilities 2000-2999, ...; expenses 5000-9999). */
+export async function nextAccountCode(c: import("pg").PoolClient, type: string) {
+  const start = TYPE_START[type];
+  if (!start) throw invalid("Choose the type first.", { field: "account_type" });
+  const end = type === "expense" ? 9999 : start + 999;
+  const used = new Set((await c.query("SELECT code FROM account WHERE code ~ '^[0-9]{4}$'")).rows.map((r) => Number(r.code)));
+  const top = Math.max(start - 10, ...[...used].filter((n) => n >= start && n <= end));
+  for (let n = Math.ceil((top + 1) / 10) * 10; n <= end; n += 10) if (!used.has(n)) return String(n);
+  for (let n = start; n <= end; n++) if (!used.has(n)) return String(n);
+  throw invalid("No free code is left for this type. Type a code.", { field: "code" });
 }
 
 export async function setMasterActive(ctx: Ctx, mkey: string, editKey: string, active: boolean) {

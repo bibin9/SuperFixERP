@@ -50,6 +50,8 @@ const ADD_FROM: Record<string, Screen> = {
   "list:service_category": "jobs", "list:adjustment_reason": "stock", "list:supplier_return_reason": "stock", "list:item_category": "stock", "list:uom": "stock",
   "list:expense_type": "purchasing", "list:credit_note_reason": "invoices", "list:price_level": "customers", "list:licence_authority": "customers",
   "list:emirate": "customers", "list:insurance_category": "customers", "list:bay_type": "jobs",
+  // Client, 4 Dec: brands are a pick list; whoever adds parts can add a brand.
+  "list:item_brand": "stock",
 };
 function addFrom(kind: string): Screen | null {
   if (MASTERS.find((m) => m.key === kind)?.module) return null; // HR lists are kept by HR, who can add them already

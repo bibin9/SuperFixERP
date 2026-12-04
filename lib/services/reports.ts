@@ -320,14 +320,15 @@ const REPORTS: ReportDef[] = [
   },
   // ---------------- Parts
   {
-    code: "stock_by_branch", area: "Parts", name: "Stock by branch", desc: "On hand, committed to jobs, available, back-ordered and on order quantity for each item at each branch, with value at average cost.",
+    code: "stock_by_branch", area: "Parts", name: "Stock by branch", desc: "On hand, committed (to job cards and approved transfer orders), available, back-ordered and on order quantity for each item at each branch, with value at average cost.",
     module: "stock", dates: "none",
     columns: [{ key: "branch", label: "Branch" }, { key: "part_no", label: "Part no." }, { key: "description", label: "Item" }, { key: "category", label: "Category" },
       { key: "on_hand", label: "On hand", type: "num", total: true }, { key: "committed", label: "Committed", type: "num", total: true }, { key: "available", label: "Available", type: "num", total: true },
       { key: "back_ordered", label: "Back-ordered", type: "num", total: true }, { key: "on_order", label: "On order", type: "num", total: true },
       money("avg_cost", "Average cost", "purchase_cost"), money("value", "Value", "purchase_cost"), { key: "last_move", label: "Last movement", type: "date" }],
     // Client, 4 Dec: On order, the quantity on saved purchase orders not received yet; a part only on order is listed too.
-    query: (f, p) => `SELECT * FROM (SELECT b.code branch, it.part_no, it.description, coalesce(it.category, '') category, sb.on_hand, sb.committed, sb.on_hand - sb.committed available,
+    // Client, 4 Dec (second round): Committed is everything booked, job cards and approved transfer orders alike.
+    query: (f, p) => `SELECT * FROM (SELECT b.code branch, it.part_no, it.description, coalesce(it.category, '') category, sb.on_hand, sb.committed + sb.reserved committed, sb.on_hand - sb.committed - sb.reserved available,
         coalesce((SELECT sum(sc.back_ordered) FROM stock_commitment sc WHERE sc.item_id = sb.item_id AND sc.branch_id = sb.branch_id AND sc.status = 'active'), 0) back_ordered,
         coalesce((SELECT sum(pl.qty - pl.received_qty) FROM po_line pl JOIN purchase_order po ON po.id = pl.po_id
                    WHERE pl.item_id = sb.item_id AND po.branch_id = sb.branch_id AND po.status IN ('approved','partly_received')), 0) on_order,

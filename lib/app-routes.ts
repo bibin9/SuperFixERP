@@ -9,6 +9,7 @@ export const APP_ROUTES: string[] = [
   "/accounts/bs",
   "/accounts/budgets",
   "/accounts/cash-flow",
+  "/accounts/chart",
   "/accounts/day-book",
   "/accounts/journal/[id]",
   "/accounts/ledger",

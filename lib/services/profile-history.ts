@@ -2,6 +2,7 @@ import { Ctx, assertCan, canAnywhere, canSee } from "../access";
 import { withTx } from "../db";
 import { notFound } from "../errors";
 import { docLinks } from "./doc-links";
+import { D, Decimal } from "../money";
 
 /** One row of a profile's transaction history; href opens the transaction itself. */
 export type HistoryRow = { kind: string; doc_no: string; date: string; status: string | null; amount: string | null; branch: string; href: string; note?: string | null };
@@ -109,5 +110,58 @@ export async function itemProfile(ctx: Ctx, itemId: string) {
     docs.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
     const links = await docLinks(c, ctx, moves.map((m) => m.doc_ref));
     return { item, stock, onOrder, moves: moves.map((m) => ({ ...m, href: (m.job_id ? `/jobs/${m.job_id}` : null) ?? links[m.doc_ref] ?? null })), docs, cost };
+  });
+}
+
+/**
+ * Client, 4 Dec (Section A #5): the customer's money at a glance on the profile. Balance is what the customer owes on
+ * open invoices less money held for them (deposits, overpayments, credits): Dr when they owe us, Cr when we hold more.
+ * Unbilled orders is approved work on open job cards and trade orders not invoiced yet (VAT included). From the
+ * user's branches; only for people who see invoices and selling prices.
+ */
+export async function customerFinance(ctx: Ctx, customerId: string) {
+  if (!canAnywhere(ctx, "invoices", "view") || !canSee(ctx, "selling_price")) return null;
+  return withTx(ctx, async (c) => {
+    const cust = (await c.query("SELECT credit_limit, payment_terms_days FROM customer WHERE id = $1", [customerId])).rows[0];
+    if (!cust) throw notFound("Customer");
+    const open = (await c.query(
+      `SELECT coalesce(sum(grand_total - paid_amount - credited_amount),0) v, count(*) FILTER (WHERE grand_total > paid_amount + credited_amount) n,
+              coalesce(sum(grand_total - paid_amount - credited_amount) FILTER (WHERE due_date < current_date),0) overdue
+         FROM sales_invoice WHERE customer_id = $1 AND grand_total > paid_amount + credited_amount`, [customerId])).rows[0];
+    const held = (await c.query("SELECT coalesce(sum(amount - used_amount),0) v FROM customer_advance WHERE customer_id = $1", [customerId])).rows[0].v;
+    // Approved job lines not on an invoice yet, priced as on the latest approved quotation line (as invoicing does).
+    const jobs = (await c.query(
+      `SELECT coalesce(sum(ql.line_total),0) v, count(DISTINCT j.id) n FROM job_card j JOIN job_line l ON l.job_card_id = j.id
+         JOIN LATERAL (SELECT ql.line_total FROM quotation_line ql JOIN quotation q ON q.id = ql.quotation_id
+                        WHERE ql.job_line_id = l.id AND ql.decision = 'approved' ORDER BY q.revision DESC LIMIT 1) ql ON true
+        WHERE j.customer_id = $1 AND j.status NOT IN ('cancelled','closed') AND NOT l.removed AND l.approval_status = 'approved' AND l.warranty_claim_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM sales_invoice_line sil WHERE sil.job_line_id = l.id)`, [customerId])).rows[0];
+    const trade = (await c.query(
+      `SELECT coalesce(sum(round(ol.line_total * (ol.qty - ol.invoiced_qty) / ol.qty, 2)),0) v, count(DISTINCT o.id) n
+         FROM sales_order o JOIN sales_order_line ol ON ol.order_id = o.id
+        WHERE o.customer_id = $1 AND o.status IN ('confirmed','partly_delivered','delivered') AND ol.invoiced_qty < ol.qty`, [customerId])).rows[0];
+    const balance = D(open.v).minus(held);
+    return {
+      balance: balance.abs().toFixed(2), side: balance.gt(0) ? "Dr" : balance.lt(0) ? "Cr" : "", openInvoices: D(open.v).toFixed(2), openCount: Number(open.n), overdue: D(open.overdue).toFixed(2),
+      held: D(held).toFixed(2), unbilled: D(jobs.v).plus(trade.v).toFixed(2), unbilledJobs: D(jobs.v).toFixed(2), unbilledJobCount: Number(jobs.n),
+      unbilledTrade: D(trade.v).toFixed(2), unbilledTradeCount: Number(trade.n), creditLimit: D(cust.credit_limit).toFixed(2), terms: Number(cust.payment_terms_days),
+      creditLeft: Number(cust.payment_terms_days) > 0 ? D(cust.credit_limit).minus(Decimal.max(balance, 0)).minus(jobs.v).minus(trade.v).toFixed(2) : null,
+    };
+  });
+}
+
+/** Client, 4 Dec: the customer's transactions sorted by any column. */
+export const TX_SORTS = ["kind", "doc_no", "date", "branch", "status", "amount", "note"] as const;
+export function sortHistory(rows: HistoryRow[], by: string | undefined, dir: string | undefined) {
+  const key = (TX_SORTS as readonly string[]).includes(by ?? "") ? (by as (typeof TX_SORTS)[number]) : null;
+  if (!key) return rows;
+  const sign = dir === "asc" ? 1 : -1;
+  const val = (r: HistoryRow) => (key === "amount" ? (r.amount == null ? null : Number(r.amount)) : (r[key] ?? null));
+  return [...rows].sort((a, b) => {
+    const x = val(a), y = val(b);
+    if (x === y) return 0;
+    if (x === null || x === "") return 1; // blanks last either way
+    if (y === null || y === "") return -1;
+    return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), "en", { numeric: true })) * sign;
   });
 }

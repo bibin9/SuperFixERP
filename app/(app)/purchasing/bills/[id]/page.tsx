@@ -1,5 +1,6 @@
 import { RecordHistory } from "@/components/RecordHistory";
 import { docHistory } from "@/lib/services/history";
+import { today } from "@/lib/services/stock";
 import { requireCtx } from "@/lib/session";
 import { getBill, billPayInfo, PAY_STATUS_LABEL } from "@/lib/services/purchasing";
 import { bankAccounts } from "@/lib/services/accounting";
@@ -62,6 +63,7 @@ export default async function BillPage({ params, searchParams }: { params: Promi
                   <div className="field"><label>Transfer reference</label><input name="reference" /></div>
                   <div className="field"><label>Cheque no.</label><input name="cheque_no" /></div>
                   <div className="field"><label>Cheque date</label><input name="cheque_date" type="date" /></div>
+                  <div className="field"><label>Payment date</label><input name="doc_date" type="date" defaultValue={today()} max={today()} title="An earlier date posts the payment on that day (backdated)" /></div>
                 </div>
                 <button className="btn green">Post payment</button>
               </form>

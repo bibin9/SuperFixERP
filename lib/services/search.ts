@@ -55,11 +55,21 @@ export async function globalSearch(ctx: Ctx, raw: string) {
       for (const r of (await c.query(`SELECT id, part_no, description, oem_part_no, (upper(btrim(barcode)) = upper($2)) by_barcode FROM item WHERE active
           AND (part_no ILIKE $1 OR description ILIKE $1 OR search_codes LIKE '%'||upper($2)||'%' OR fits_vehicles ILIKE $1)
         ORDER BY (upper(btrim(barcode)) = upper($2)) DESC NULLS LAST, part_no LIMIT 8`, [`%${q}%`, q.trim()])).rows)
-        out.push({ type: "Part", label: r.part_no, sub: [r.description, r.oem_part_no && `OEM ${r.oem_part_no}`].filter(Boolean).join(" · "), href: `/stock?q=${encodeURIComponent(r.part_no)}` });
+        out.push({ type: "Part", label: r.part_no, sub: [r.description, r.oem_part_no && `OEM ${r.oem_part_no}`].filter(Boolean).join(" · "), href: canAnywhere(ctx, "stock", "view") ? `/stock/items/${r.id}` : `/stock?q=${encodeURIComponent(r.part_no)}` }); // client, 4 Dec: a part opens its item profile
     if ((canAnywhere(ctx, "stock", "view") || canAnywhere(ctx, "jobs", "view")) && q.length >= 3)
       for (const r of (await c.query(`SELECT ps.serial_no, ps.warranty_until, ps.warranty_until >= current_date ok, i.part_no, j.id job_id, j.doc_no FROM part_serial ps
           JOIN item i ON i.id = ps.item_id LEFT JOIN job_card j ON j.id = ps.job_card_id WHERE upper(ps.serial_no) LIKE upper($1) || '%' LIMIT 8`, [q])).rows)
         out.push({ type: "Serial", label: r.serial_no, sub: `${r.part_no} · ${r.doc_no ?? ""} · ${r.warranty_until ? (r.ok ? `under warranty to ${new Date(r.warranty_until).toISOString().slice(0, 10)}` : "warranty ended") : "no warranty"}`, href: `/stock/tyres?serial=${encodeURIComponent(r.serial_no)}` });
+    // Client, 4 Dec (Section A #2): a supplier (vendor) is found by its name, Arabic name, code, TRN or phone, and
+    // opens the screen this user has for it: the supplier master, its purchase orders, or its statement.
+    const supHref = (id: string) => canAnywhere(ctx, "settings", "view") ? `/admin/masters/suppliers?edit=${encodeURIComponent(JSON.stringify([id]))}`
+      : canAnywhere(ctx, "purchasing", "view") ? `/purchasing?supplier=${id}` : `/accounts/statement?party=supplier&id=${id}`;
+    if (canAnywhere(ctx, "purchasing", "view") || canAnywhere(ctx, "accounting", "view") || canAnywhere(ctx, "settings", "view"))
+      for (const r of (await c.query(
+        `SELECT id::text, code, name_en, name_ar, trn, phone, country_code, active FROM supplier
+          WHERE name_en ILIKE $1 OR name_ar ILIKE $1 OR code ILIKE $1 OR trn ILIKE $1 OR ($2 <> '' AND length($2) >= 4 AND regexp_replace(coalesce(phone,''), '\\D', '', 'g') LIKE '%'||$2||'%')
+          ORDER BY active DESC, (name_en ILIKE $3) DESC, name_en LIMIT 8`, [`%${q}%`, digits, `${q}%`])).rows)
+        out.push({ type: "Supplier", label: r.name_en, sub: [r.code, r.name_ar, r.trn && `TRN ${r.trn}`, r.phone, r.country_code !== "AE" ? r.country_code : null, r.active ? null : "inactive"].filter(Boolean).join(" · "), href: supHref(r.id) });
     if (canAnywhere(ctx, "purchasing", "view")) {
       for (const r of (await c.query("SELECT p.id, p.doc_no, p.status, s.name_en FROM purchase_order p JOIN supplier s ON s.id = p.supplier_id WHERE p.doc_no ILIKE $1 OR s.name_en ILIKE $1 ORDER BY p.created_at DESC LIMIT 8", [`%${q}%`])).rows)
         out.push({ type: "Purchase order", label: r.doc_no, sub: `${r.name_en} · ${r.status}`, href: `/purchasing/${r.id}` });

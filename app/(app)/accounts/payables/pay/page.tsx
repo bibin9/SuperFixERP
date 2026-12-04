@@ -49,6 +49,7 @@ export default async function PaySupplier({ searchParams }: { searchParams: Prom
               <div className="field"><label>Transfer reference</label><input name="reference" /></div>
               <div className="field"><label>Cheque no.</label><input name="cheque_no" /></div>
               <div className="field"><label>Cheque date</label><input name="cheque_date" type="date" /></div>
+              <div className="field"><label>Payment date</label><input name="doc_date" type="date" defaultValue={today()} max={today()} title="An earlier date posts the payment on that day (backdated)" /></div>
               <div className="shrink" style={{ alignSelf: "flex-end" }}><button className="btn green">Post payment</button></div>
             </div>) : <p className="small muted">Choose a branch you can pay from in the branch switcher to make a payment.</p>}
           <p className="small muted">The payment is made by the branch you are working in ({ctx.currentBranchId ? "current branch" : "none chosen"}). A cheque stays under "cheques issued" until the bank pays it.</p>
