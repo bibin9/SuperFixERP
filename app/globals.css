@@ -1080,3 +1080,4 @@ html:has(.savebar.sticky),html:has(.main > .nextact){scroll-padding-bottom:150px
 .backbtn:hover{text-decoration:none;border-color:#c9d3e0;color:var(--ink)}
 @media(max-width:900px){.backbar{margin:-4px 0 8px}.backbtn{height:36px}}
 @media print{.backbar{display:none!important}}
+@media(max-width:900px){.top>form:not(.search){flex:1 1 100%;order:4}}
