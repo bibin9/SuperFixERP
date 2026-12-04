@@ -1,4 +1,4 @@
--- 059 Menu position and PROfix name: the main menu goes across the top by default (each client can switch
+-- 060 Menu position and PROfix name: the main menu goes across the top by default (each client can switch
 -- back to the left menu on the Look page), and the product name shown in the menu becomes PROfix
 -- unless the company already typed its own name.
 INSERT INTO setting (key, value, grp, description)
