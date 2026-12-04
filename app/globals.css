@@ -947,3 +947,4 @@ html{scroll-padding-bottom:150px}
    tap is scrolled to sit above the bar, and the bar's note is folded away on short screens. */
 html:has(.savebar.sticky),html:has(.main > .nextact){scroll-padding-bottom:150px}
 @media (max-height:800px){.savebar.sticky .savenote{display:none}}
+.savebar.sticky.unstick{position:static;box-shadow:none}

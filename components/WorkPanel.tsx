@@ -1,5 +1,6 @@
 import { stockText } from "@/lib/services/masters";
 import { AutoAddPick } from "./AutoAddPick";
+import { StickyGuard } from "./StickyGuard";
 import { SaveSwitch } from "./SaveSwitch";
 import { AnswerTally } from "./AnswerTally";
 import { ScanBox } from "@/components/ScanBox";
@@ -384,6 +385,7 @@ export function SaveQuoteForm(p: { enquiryId: string; back: string; discountEdit
     {p.isJob ? " Parts for extra work are committed when the customer approves it." : " Parts are committed when the job card is created from the approved quotation."}</>;
   return (
     <form action={saveQuotationAction} className="savebar sticky" id="save-quote">
+      <StickyGuard bar="save-quote" first="#lines table.linetable tbody tr" />
       <input type="hidden" name="enquiry_id" value={p.enquiryId} /><input type="hidden" name="$back" value={p.back} />
       {/* Third UAT report, 3 Dec: the bar stays low so it does not cover the lines at 1280 × 720; the rarely changed
           overall discount and validity open on request, and the buttons wrap on a narrow screen. */}
