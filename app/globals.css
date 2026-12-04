@@ -1040,3 +1040,20 @@ html:has(.savebar.sticky),html:has(.main > .nextact){scroll-padding-bottom:150px
   .app-top .topwrap{display:contents}
   .app-top .tbar{position:sticky;top:0;z-index:20}
 }
+/* Personal menu position, in the name menu */
+.who-pop .menuchoice{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin:4px 0}
+.who-pop .menuchoice .seg{gap:2px;background:var(--bg2,#f1f4f8);padding:3px;border-radius:9px}
+.who-pop .menuchoice .seg button{display:inline-block;width:auto;padding:4px 12px;border-radius:7px;font-size:13px;color:var(--ink2)}
+.who-pop .menuchoice .seg button.on{background:var(--card);color:var(--ink);font-weight:600;box-shadow:0 1px 3px rgba(15,23,42,.12)}
+.who-pop .menuchoice .seg button:hover{background:var(--card)}
+/* One PROfix mark (4 Dec): the company logo leads the bar; the menu button sits beside it on phones */
+.brand.brand-co{gap:10px}
+.brand.brand-co .client{margin:0}
+.side .brand.brand-co{padding:16px 14px 6px}
+.side .brand.brand-co .client{flex:1;min-width:0}
+@media(max-width:900px){
+  .side .brand.brand-co .client,.tbar .brand.brand-co .client{display:flex;flex:0 1 auto;min-width:0}
+  .brand.brand-co .client img{height:32px}
+  .brand.brand-co{padding:8px 0}
+  .side .brand.brand-co{padding:8px 12px}
+}

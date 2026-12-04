@@ -51,7 +51,7 @@ export function StyleForm({ s }: { s: Style }) {
         <div className="card"><h2>Menu</h2>
           <label htmlFor="menu_layout"><b>Menu position</b></label>
           <select id="menu_layout" name="menu_layout" defaultValue={s.menu_layout}><option value="top">Top: sections across the top bar</option><option value="left">Left: the side menu</option></select>
-          <p className="muted" style={{ fontSize: "0.9em" }}>For everyone in the company. Top is the default.</p>
+          <p className="muted" style={{ fontSize: "0.9em" }}>The company default. Top is the default. Each person can also pick their own under their name at the top right.</p>
         </div>
         <div className="card"><h2>Reading</h2>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(3,minmax(0,1fr))", gap: 12 }}>
