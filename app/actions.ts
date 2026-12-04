@@ -17,7 +17,7 @@ import { receiveStock, issueToJobLine, returnFromJobLine } from "@/lib/services/
 import { prepareMessage, confirmMessageSent } from "@/lib/services/messaging";
 import { addBundle, saveBundle, addServices, setBundleActive } from "@/lib/services/bundles";
 import * as admin from "@/lib/services/admin";
-import { saveStyle } from "@/lib/services/style";
+import { saveStyle, setMyMenuLayout } from "@/lib/services/style";
 import * as tablets from "@/lib/services/tablets";
 import { saveMaster, setMasterActive } from "@/lib/services/master-forms";
 
@@ -524,4 +524,17 @@ export async function saveStyleAction(fd: FormData) {
   const logo = fd.get("logo");
   const fields = Object.fromEntries([...fd.entries()].filter(([k, v]) => !k.startsWith("$") && typeof v === "string"));
   await run("/admin/style", () => saveStyle(ctx, fields, logo instanceof File ? logo : null), "Style saved. Everyone sees it on their next page.");
+}
+
+/** The person's own menu position (top, left, or "" for the company default), from their name menu. */
+export async function setMyMenuAction(value: string): Promise<{ ok: boolean; error?: string }> {
+  const ctx = await requireCtx();
+  try {
+    await setMyMenuLayout(ctx, value);
+    revalidatePath("/", "layout");
+    return { ok: true };
+  } catch (e) {
+    if (e instanceof AppError) return { ok: false, error: e.message };
+    throw e;
+  }
 }

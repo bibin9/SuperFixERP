@@ -5,7 +5,7 @@ import { resetTestDb, adminQuery } from "./helpers";
 import { closePool } from "../lib/db";
 import { ctxFor } from "../lib/ctx-helper";
 import { AppError } from "../lib/errors";
-import { getStyle, saveStyle, modeFrom, STYLE_DEFAULTS } from "../lib/services/style";
+import { getStyle, saveStyle, modeFrom, STYLE_DEFAULTS, myMenuLayout, setMyMenuLayout } from "../lib/services/style";
 
 before(async () => { await resetTestDb(); });
 after(async () => { await closePool(); });
@@ -46,4 +46,19 @@ test("style: defaults, admin saves, others are refused, bad values rejected", as
   assert.equal((await getStyle()).menu_color, STYLE_DEFAULTS.menu_color);
 
   assert.equal(modeFrom("dark", s), "dark"); assert.equal(modeFrom(undefined, s), "auto"); assert.equal(modeFrom("evil", s), "auto");
+});
+
+test("menu position per person: own choice, back to the company default, bad values refused", async () => {
+  const priya = await ctxFor("priya", "YAS");
+  assert.equal(await myMenuLayout(priya), null, "follows the company default at first");
+  await setMyMenuLayout(priya, "left");
+  assert.equal(await myMenuLayout(priya), "left");
+  const sara = await ctxFor("sara", "QUS");
+  assert.equal(await myMenuLayout(sara), null, "one person's choice does not change another's");
+  await assert.rejects(setMyMenuLayout(priya, "middle"), AppError);
+  assert.equal(await myMenuLayout(priya), "left");
+  await setMyMenuLayout(priya, "");
+  assert.equal(await myMenuLayout(priya), null);
+  const a = await adminQuery("SELECT count(*)::int n FROM audit_log WHERE entity = 'app_user' AND action = 'menu_layout'");
+  assert.ok(a[0].n >= 2, "changes are audited");
 });

@@ -101,3 +101,26 @@ async function getStyleIn(c: import("pg").PoolClient) {
 }
 
 export const modeFrom = (cookie: string | undefined, s: Style): Mode => (cookie === "light" || cookie === "dark" || cookie === "auto" ? cookie : s.default_mode);
+
+/** The person's own menu position, or null to follow the company default. */
+export async function myMenuLayout(ctx: Ctx): Promise<"top" | "left" | null> {
+  try {
+    return await withAnonTx(async (c) => {
+      const v = (await c.query("SELECT menu_layout FROM app_user WHERE id = $1", [ctx.userId])).rows[0]?.menu_layout;
+      return v === "top" || v === "left" ? v : null;
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** A person picks the menu at the top or on the left for themselves; "" goes back to the company default. */
+export async function setMyMenuLayout(ctx: Ctx, raw: string) {
+  const v = str(raw);
+  if (v !== "" && v !== "top" && v !== "left") throw invalid("Choose top or left.", { field: "menu_layout" });
+  const before = await myMenuLayout(ctx);
+  await withAnonTx(async (c) => {
+    await c.query("UPDATE app_user SET menu_layout = $2 WHERE id = $1", [ctx.userId, v || null]);
+  });
+  await withTx(ctx, async (c) => { await audit(c, ctx, "app_user", ctx.userId, "menu_layout", { menu_layout: { old: before ?? "company default", new: v || "company default" } }, ctx.currentBranchId); });
+}

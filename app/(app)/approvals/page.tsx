@@ -42,7 +42,7 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
         ))}
       </div>
       <div className="card"><h2>Sent by me</h2>
-        <table><tbody>{mine.map((r) => <tr key={r.id}><td>{LABEL[r.doc_type] ?? r.doc_type.replace(/_/g, " ")}</td><td>{r.doc_ref}</td><td>{r.branch_code}</td><td><Status s={r.status} /></td><td className="small muted">{dt(r.created_at)}</td></tr>)}</tbody></table>
+        <table className="sentlist"><tbody>{mine.map((r) => <tr key={r.id}><td>{LABEL[r.doc_type] ?? r.doc_type.replace(/_/g, " ")}</td><td>{r.doc_ref}</td><td>{r.branch_code}</td><td><Status s={r.status} /></td><td className="small muted">{dt(r.created_at)}</td></tr>)}</tbody></table>
         {!mine.length && <p className="muted small">None.</p>}
         <p className="small muted">Approvers act from this inbox; <Link href="/admin/workflows">workflow set-up</Link> decides who approves what.</p>
       </div>

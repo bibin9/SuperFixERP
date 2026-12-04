@@ -1008,3 +1008,52 @@ html:has(.savebar.sticky),html:has(.main > .nextact){scroll-padding-bottom:150px
 /* PROfix brand mark */
 .brand .mk.pf{background:none;box-shadow:none;padding:0;overflow:hidden}
 .brand .mk.pf img{width:100%;height:100%;display:block}
+/* ---------- Phone menu (4 Dec): the open menu covers the screen with its Close button always in reach;
+   the page behind does not scroll; top-menu sections open one at a time, like the left menu ---------- */
+.menubtn .mb-close{display:none}
+.navtoggle:checked~.brand .menubtn .mb-open{display:none}
+.navtoggle:checked~.brand .menubtn .mb-close{display:inline}
+@media(max-width:900px){
+  html:has(#navtoggle:checked){overflow:hidden}
+  .side:has(.navtoggle:checked),.tbar:has(.navtoggle:checked){position:fixed;inset:0;z-index:60;height:100dvh;max-height:none;overflow-y:auto;overscroll-behavior:contain}
+  .side:has(.navtoggle:checked) .brand,.tbar:has(.navtoggle:checked) .brand{position:sticky;top:0;z-index:2;background:var(--navy)}
+  .tbar:has(.navtoggle:checked){align-content:flex-start;padding-top:0}
+  .tbar:has(.navtoggle:checked) .brand{flex:1 1 100%;padding:8px 0}
+  .side .navtoggle:checked~.nav{max-height:none;overflow:visible;flex:none}
+  .tbar .navtoggle:checked~.tnav{max-height:none;overflow:visible}
+  .tbar .navtoggle:checked~.tbar-end{padding:6px 0 14px}
+  .tnav .tdrop{display:none}
+  .tnav .tgrp.open .tdrop{display:block}
+  .tnav .tbtn{cursor:pointer;font-size:12px;padding:14px 12px 10px}
+  .tnav .tbtn::after{content:"›";margin-left:auto;font-size:18px;line-height:1;color:#a9bad2;transition:transform .15s}
+  .tnav .tgrp.open .tbtn::after{transform:rotate(90deg)}
+  .tnav .tgrp.open .tbtn,.tnav .tgrp.here .tbtn{color:#fff}
+  .tb-row{flex-wrap:wrap}
+  .tb-row .tb-count{flex:1 1 100%;margin-left:0}
+  table.sentlist tr{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+  table.sentlist td{border:0;padding:0}
+  table.sentlist td:nth-child(2){white-space:nowrap;font-weight:600}
+  table.sentlist td:last-child{flex:1 1 100%}
+}
+@media(max-width:900px){
+  /* Top menu on phones: the bar with the Menu button stays in reach while the page scrolls, like the left menu's bar. */
+  .app-top .topwrap{display:contents}
+  .app-top .tbar{position:sticky;top:0;z-index:20}
+}
+/* Personal menu position, in the name menu */
+.who-pop .menuchoice{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin:4px 0}
+.who-pop .menuchoice .seg{gap:2px;background:var(--bg2,#f1f4f8);padding:3px;border-radius:9px}
+.who-pop .menuchoice .seg button{display:inline-block;width:auto;padding:4px 12px;border-radius:7px;font-size:13px;color:var(--ink2)}
+.who-pop .menuchoice .seg button.on{background:var(--card);color:var(--ink);font-weight:600;box-shadow:0 1px 3px rgba(15,23,42,.12)}
+.who-pop .menuchoice .seg button:hover{background:var(--card)}
+/* One PROfix mark (4 Dec): the company logo leads the bar; the menu button sits beside it on phones */
+.brand.brand-co{gap:10px}
+.brand.brand-co .client{margin:0}
+.side .brand.brand-co{padding:16px 14px 6px}
+.side .brand.brand-co .client{flex:1;min-width:0}
+@media(max-width:900px){
+  .side .brand.brand-co .client,.tbar .brand.brand-co .client{display:flex;flex:0 1 auto;min-width:0}
+  .brand.brand-co .client img{height:32px}
+  .brand.brand-co{padding:8px 0}
+  .side .brand.brand-co{padding:8px 12px}
+}

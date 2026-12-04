@@ -22,6 +22,15 @@ export function TopNav({ groups }: { groups: NavGroup[] }) {
     const t = document.getElementById("navtoggle") as HTMLInputElement | null;
     if (t) t.checked = false;
   }, [path]);
+  // On phones the sections open one at a time, like the left menu: opening the menu shows the current section.
+  const hereKey = groups.find((g) => g.items.some((i) => i.href === best?.href))?.key ?? groups[0]?.key ?? null;
+  useEffect(() => {
+    const t = document.getElementById("navtoggle") as HTMLInputElement | null;
+    if (!t) return;
+    const onToggle = () => { if (t.checked && window.matchMedia("(max-width: 900px)").matches) setOpen(hereKey); };
+    t.addEventListener("change", onToggle);
+    return () => t.removeEventListener("change", onToggle);
+  }, [hereKey]);
   useEffect(() => {
     if (!open) return;
     const away = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(null); };

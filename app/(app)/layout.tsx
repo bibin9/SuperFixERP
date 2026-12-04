@@ -32,7 +32,8 @@ import { KeepPlace } from "@/components/KeepPlace";
 import { LiveTotals } from "@/components/LiveTotals";
 import { cookies } from "next/headers";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import { getStyle, modeFrom } from "@/lib/services/style";
+import { getStyle, modeFrom, myMenuLayout } from "@/lib/services/style";
+import { MenuChoice } from "@/components/MenuChoice";
 
 export const dynamic = "force-dynamic";
 
@@ -149,16 +150,19 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     ...groups.flatMap((g) => g.items.filter((i) => !i.href.startsWith("--")).map((i): Feature => ({ k: "Screen", t: i.label, d: g.label, href: i.href, text: `${g.label} ${i.label}` }))),
     ...TOPICS.filter(sees).map((t): Feature => ({ k: "How to", t: t.title, d: t.summary, href: `/help/${t.slug}`, text: `${t.title} ${t.summary} ${t.who} ${t.parts.map((p) => p.h).join(" ")} ${topicText(t).slice(0, 500)}` })),
   ];
-  if (style.menu_layout === "top") {
+  // The person's own choice wins; otherwise the company default from the Look page (top unless changed).
+  const myMenu = ctx.pinOnly ? null : await myMenuLayout(ctx);
+  const menuLayout = myMenu ?? style.menu_layout;
+  if (menuLayout === "top") {
     // Top menu (the default): the name, the company logo and the menu sections in one bar, the usual search bar under it.
     return (
       <div className="app app-top">
         <div className="topwrap">
           <div className="tbar">
             <input type="checkbox" id="navtoggle" className="navtoggle" aria-hidden />
-            <div className="brand"><div className="mk pf" aria-hidden>{/* eslint-disable-next-line @next/next/no-img-element */}<img src="/profix-icon.png" alt="" width={40} height={40} /></div><div><b>{style.app_name}</b>{style.app_tagline && <small>{style.app_tagline}</small>}</div>
-              <label htmlFor="navtoggle" className="menubtn" aria-label="Open or close the menu">☰ Menu</label></div>
-            <div className="client">{/* eslint-disable-next-line @next/next/no-img-element */}<img src={style.logo || "/sflogo.png"} alt="Company logo" width={74} height={40} style={{ objectFit: "contain" }} /><span><b>Superfix</b>{branches.length} branch{branches.length === 1 ? "" : "es"}</span></div>
+            {/* The company logo leads the bar; PROfix shows once, as "Powered by PROfix". */}
+            <div className="brand brand-co"><div className="client">{/* eslint-disable-next-line @next/next/no-img-element */}<img src={style.logo || "/sflogo.png"} alt="Company logo" width={74} height={40} style={{ objectFit: "contain" }} /><span><b>Superfix</b>{branches.length} branch{branches.length === 1 ? "" : "es"}</span></div>
+              <label htmlFor="navtoggle" className="menubtn" aria-label="Open or close the menu"><span className="mb-open">☰ Menu</span><span className="mb-close">✕ Close</span></label></div>
             <TopNav groups={groups} />
             <div className="tbar-end"><PoweredBy dark /></div>
           </div>
@@ -188,6 +192,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
                 <a href="/help#flows">Process flows</a>
                 {!ctx.pinOnly && <a href="/me">My HR</a>}
                 {!ctx.pinOnly && <a href="/me/pin">Tablet PIN</a>}
+                {!ctx.pinOnly && <MenuChoice mine={myMenu} company={style.menu_layout} />}
                 <form action={logoutAction}><button type="submit">Sign out</button></form>
               </div>
             </details>
@@ -205,9 +210,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <div className="app">
       <aside className="side">
         <input type="checkbox" id="navtoggle" className="navtoggle" aria-hidden />
-        <div className="brand"><div className="mk pf" aria-hidden>{/* eslint-disable-next-line @next/next/no-img-element */}<img src="/profix-icon.png" alt="" width={40} height={40} /></div><div><b>{style.app_name}</b>{style.app_tagline && <small>{style.app_tagline}</small>}</div>
-          <label htmlFor="navtoggle" className="menubtn" aria-label="Open or close the menu">☰ Menu</label></div>
-        <div className="client">{/* eslint-disable-next-line @next/next/no-img-element */}<img src={style.logo || "/sflogo.png"} alt="Company logo" width={74} height={40} style={{ objectFit: "contain" }} /><span><b>Superfix</b>{branches.length} branch{branches.length === 1 ? "" : "es"}</span></div>
+        {/* The company logo leads the bar; PROfix shows once, as "Powered by PROfix". */}
+        <div className="brand brand-co"><div className="client">{/* eslint-disable-next-line @next/next/no-img-element */}<img src={style.logo || "/sflogo.png"} alt="Company logo" width={74} height={40} style={{ objectFit: "contain" }} /><span><b>Superfix</b>{branches.length} branch{branches.length === 1 ? "" : "es"}</span></div>
+          <label htmlFor="navtoggle" className="menubtn" aria-label="Open or close the menu"><span className="mb-open">☰ Menu</span><span className="mb-close">✕ Close</span></label></div>
         <div className="side-powered"><PoweredBy dark /></div>
         <SideNav groups={groups} />
         <div className="side-foot">
@@ -242,6 +247,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               <a href="/help#flows">Process flows</a>
               {!ctx.pinOnly && <a href="/me">My HR</a>}
               {!ctx.pinOnly && <a href="/me/pin">Tablet PIN</a>}
+              {!ctx.pinOnly && <MenuChoice mine={myMenu} company={style.menu_layout} />}
               <form action={logoutAction}><button type="submit">Sign out</button></form>
             </div>
           </details>
