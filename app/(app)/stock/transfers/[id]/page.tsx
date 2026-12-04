@@ -21,7 +21,7 @@ export default async function TransferPage({ params, searchParams }: { params: P
     <>
       <PageHead title={`Transfer order ${t.doc_no}`} sub={`From ${t.from_code} · ${t.from_name} to ${t.to_code} · ${t.to_name}${t.note ? ` · ${t.note}` : ""}`}><Status s={t.status} /></PageHead>
       <Flash sp={sp} />
-      {t.status === "requested" && <div className="flash warn">Waiting for the {t.from_code} branch manager to approve. Nothing has moved yet.</div>}
+      {t.status === "requested" && <div className="flash warn">Waiting for approval (Approvals screen) before {t.from_code} sends the parts. Nothing has moved yet.</div>}
       {t.reason && <div className="flash warn">{label(t.status)}: {t.reason}</div>}
       <form action={transferStepAction} className="card">
         <input type="hidden" name="id" value={id} />

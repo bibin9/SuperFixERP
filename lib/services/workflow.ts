@@ -199,8 +199,10 @@ export async function inbox(ctx: Ctx) {
          FROM approval_task t JOIN approval_request r ON r.id = t.request_id
          JOIN branch b ON b.id = r.branch_id JOIN app_user u ON u.id = r.requested_by
         WHERE t.status = 'pending' AND r.status = 'pending' AND t.seq = r.current_seq AND ${ELIGIBLE_SQL}
+          -- UAT, 4 Dec: a transfer is approved by someone who works at the supplying branch (approving sets the parts aside there).
+          AND (r.doc_type <> 'stock_transfer' OR $2 OR r.approver_branch_id = ANY($3::uuid[]))
         ORDER BY t.created_at`,
-      [ctx.userId],
+      [ctx.userId, ctx.allBranches, ctx.branchIds],
     );
     // HR requests carry no prices; salary documents follow the salary field; the rest follow selling prices.
     const field = (t: string) => (["leave_request", "overtime_request", "hr_letter", "loan"].includes(t) ? null : ["salary_revision", "payroll_run", "final_settlement"].includes(t) ? "salary" : "selling_price");
