@@ -11,6 +11,7 @@ import { menuReports, unreadInbox } from "@/lib/services/report-saved";
 import { logoutAction, switchBranchAction } from "@/app/actions";
 import { AutoSubmitSelect } from "@/components/AutoSubmit";
 import { SideNav, type NavGroup } from "@/components/SideNav";
+import { TopNav, PoweredBy } from "@/components/TopNav";
 import { PhoneTables } from "@/components/PhoneTables";
 import { FileSizeGuard } from "@/components/FileSizeGuard";
 import { HelpLink } from "@/components/HelpLink";
@@ -24,7 +25,7 @@ export const dynamic = "force-dynamic";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const ctx = await requireCtx();
-  const { branches, pending, lowStock, lateJobs, keyDrops } = await shellData(ctx);
+  const { branches, pending, lowStock, lateJobs, keyDrops, menuLayout } = await shellData(ctx);
   const role = roleAt(ctx, ctx.currentBranchId);
   const can = (s: Parameters<typeof canAnywhere>[1], a: Parameters<typeof canAnywhere>[2] = "view") => canAnywhere(ctx, s, a);
   const seesReports = visibleReports(ctx).length > 0;
@@ -134,6 +135,52 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     ...groups.flatMap((g) => g.items.map((i): Feature => ({ k: "Screen", t: i.label, d: g.label, href: i.href, text: `${g.label} ${i.label}` }))),
     ...TOPICS.filter(sees).map((t): Feature => ({ k: "How to", t: t.title, d: t.summary, href: `/help/${t.slug}`, text: `${t.title} ${t.summary} ${t.who} ${t.parts.map((p) => p.h).join(" ")} ${topicText(t).slice(0, 500)}` })),
   ];
+  if (menuLayout === "top") {
+    // Top menu (the default): brand, Superfix logo and the menu in one bar, the usual search bar under it.
+    return (
+      <div className="app app-top">
+        <div className="topwrap">
+          <div className="tbar">
+            <input type="checkbox" id="navtoggle" className="navtoggle" aria-hidden />
+            <div className="brand"><div className="mk" aria-hidden><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 15 12 4l9 11M7 15h10l-2 5H9z" /></svg></div><div><b>AUTOVIQO</b><small>for Superfix Auto Centers</small></div>
+              <label htmlFor="navtoggle" className="menubtn" aria-label="Open or close the menu">☰ Menu</label></div>
+            <div className="client">{/* eslint-disable-next-line @next/next/no-img-element */}<img src="/sflogo.png" alt="Superfix" width={74} height={40} /><span><b>Superfix</b>{branches.length} branch{branches.length === 1 ? "" : "es"}</span></div>
+            <TopNav groups={groups} />
+            <div className="tbar-end">
+              <PoweredBy dark />
+            </div>
+          </div>
+          <header className="top">
+            <form className="search" action="/search" role="search">
+              <Icon name="search" size={18} className="sicon" />
+              <input type="search" name="q" placeholder="Search plate, mobile, VIN, name, job card, invoice, part no." aria-label="Search" />
+            </form>
+            {branches.length > 1 ? (
+              <form action={switchBranchAction}>
+                <input type="hidden" name="$back" value="/" />
+                <AutoSubmitSelect name="branch_id" defaultValue={ctx.currentBranchId ?? ""} aria-label="Branch" style={{ minWidth: 190 }}>
+                  {branches.map((b) => <option key={b.id} value={b.id}>{b.code} · {b.name_en}</option>)}
+                </AutoSubmitSelect>
+              </form>
+            ) : (
+              <span className="pill">{branches[0]?.code} · {branches[0]?.name_en}</span>
+            )}
+            {!ctx.pinOnly && <><FindFeature items={features} />
+            <HelpLink />
+            <Bell alerts={alerts} /></>}
+            <div className="clock" title="Today"><Icon name="clock" size={16} className="cicon" />{new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "Asia/Dubai" }).format(new Date())}</div>
+            <div className="who"><span className="avatar" aria-hidden>{ctx.fullName.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase()}</span><span><b>{ctx.fullName}</b><br />{role?.roleName}{ctx.allBranches ? " · all branches" : ""}</span></div>
+            <form action={logoutAction}><button type="submit" className="tsignout">Sign out</button></form>
+          </header>
+        </div>
+        <div>
+          <main className="main">{children}</main>
+          {/* Labels the phone card lists before first paint, so nothing shifts when the page hydrates. */}
+          <script dangerouslySetInnerHTML={{ __html: PHONE_TABLES_INLINE }} /><PhoneTables /><AutoLabels /><FileSizeGuard /><Suspense fallback={null}><FormErrors /></Suspense>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="app">
       <aside className="side">
@@ -141,6 +188,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <div className="brand"><div className="mk" aria-hidden><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 15 12 4l9 11M7 15h10l-2 5H9z" /></svg></div><div><b>AUTOVIQO</b><small>for Superfix Auto Centers</small></div>
           <label htmlFor="navtoggle" className="menubtn" aria-label="Open or close the menu">☰ Menu</label></div>
         <div className="client">{/* eslint-disable-next-line @next/next/no-img-element */}<img src="/sflogo.png" alt="Superfix" width={74} height={40} /><span><b>Superfix</b>{branches.length} branch{branches.length === 1 ? "" : "es"}</span></div>
+        <div className="side-powered"><PoweredBy dark /></div>
         <SideNav groups={groups} />
         <div className="side-foot">
           <div>Signed in as <b>{ctx.fullName}</b><br />{role?.roleName}{ctx.allBranches ? " · All branches" : ""}</div>

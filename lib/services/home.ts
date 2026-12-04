@@ -1,6 +1,7 @@
 import { Ctx, canAnywhere } from "../access";
 import { withTx } from "../db";
 import { missingPunches, listDevices } from "./punch-devices";
+import { getSetting } from "./settings";
 
 export async function shellData(ctx: Ctx) {
   return withTx(ctx, async (c) => {
@@ -19,7 +20,9 @@ export async function shellData(ctx: Ctx) {
     const lateJobs = b && (canAnywhere(ctx, "workshop", "view") || canAnywhere(ctx, "jobs", "view")) ? Number((await c.query(
       `SELECT count(*) n FROM job_card WHERE branch_id = $1 AND promised_at < now() AND status NOT IN ('ready','delivered','invoiced','closed','cancelled')`, [b])).rows[0].n) : 0;
     const keyDrops = b && canAnywhere(ctx, "customers", "view") ? Number((await c.query("SELECT count(*) n FROM key_drop WHERE branch_id = $1 AND status = 'waiting'", [b])).rows[0].n) : 0;
-    return { branches, pending, lowStock, lateJobs, keyDrops };
+    // Main menu across the top (default) or down the left side: Administration, Settings, Appearance.
+    const menuLayout = (await getSetting<string>(c, "ui.menu_layout", b, "top")) === "left" ? "left" : "top";
+    return { branches, pending, lowStock, lateJobs, keyDrops, menuLayout };
   });
 }
 
