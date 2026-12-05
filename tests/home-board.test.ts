@@ -38,6 +38,6 @@ test("admin viewing all branches: one board per branch with cars, empty branches
 
 test("a user without the workshop board permission gets no board", async () => {
   const ctx = await ctxFor("yousef", "YAS");
-  const none = { ...ctx, perms: {}, grants: [] } as typeof ctx;
+  const none: typeof ctx = { ...ctx, perms: new Map(), grants: [] };
   assert.equal(await homeBoards(none), null);
 });
