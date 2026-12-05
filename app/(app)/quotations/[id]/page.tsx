@@ -1,3 +1,4 @@
+import { PdfButton } from "@/components/PdfButton";
 import { summaryOf } from "@/lib/services/quote-flow";
 import { KeepAbove } from "@/components/KeepAbove";
 import { headers } from "next/headers";
@@ -109,6 +110,7 @@ export default async function QuotationPage({ params, searchParams }: { params: 
         {view.job && <Link className="btn ghost sm" href={`/jobs/${view.job.id}`}>Job card {view.job.doc_no}</Link>}
         <details className="moreacts"><summary className="btn ghost sm">More actions</summary><div className="moremenu">
         {canSeePrices && view.lines.length > 0 && <Link className="btn ghost sm" href={`/print/quotation/${q.id}`}>Print</Link>}
+        {canSeePrices && view.lines.length > 0 && <PdfButton kind="quotation" id={q.id} className="btn ghost sm" />}
         {open && !converted && can(ctx, "customers", "edit", b) && <CancelDoc id="cancel-quotation" label="Cancel quotation" title={`Cancel quotation ${q.doc_no}`} action={lostEnquiryAction}
           fields={{ id: e.id, $back: back, $done: "Quotation cancelled" }} reasons={m0.lookups.filter((l: { list: string }) => l.list === "lost_reason")} button="Cancel the quotation"
           confirm="Cancel this quotation? The enquiry is closed with it."

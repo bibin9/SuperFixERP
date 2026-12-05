@@ -1,3 +1,4 @@
+import { PdfButton } from "@/components/PdfButton";
 import { requireCtx } from "@/lib/session";
 import { deliveryNotePrint } from "@/lib/services/trade-sales";
 import { Bi, BiText, PrintHead, PrintPage, PrintSign, PrintTerms } from "@/components/PrintDoc";
@@ -17,7 +18,7 @@ export default async function DeliveryNotePrint({ params }: { params: Promise<{ 
   const L = s.lang;
   return (
     <>
-      <div className="no-print row" style={{ marginBottom: 10 }}><PrintButton label="Print or save as PDF" /></div>
+      <div className="no-print row" style={{ marginBottom: 10 }}><PrintButton label="Print or save as PDF" /><PdfButton kind="delivery_note" id={id} /></div>
       <PrintPage lang={L}>
         <PrintHead s={s} title="deliveryNote" meta={<>
           <div><b>{n.doc_no}</b></div>

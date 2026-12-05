@@ -1,3 +1,4 @@
+import { PdfButton } from "@/components/PdfButton";
 import { RecordHistory } from "@/components/RecordHistory";
 import { docHistory } from "@/lib/services/history";
 import { requireCtx } from "@/lib/session";
@@ -17,7 +18,7 @@ export default async function Voucher({ params, searchParams }: { params: Promis
       <PageHead title={`${VOUCHER_TYPES[v.voucher_type]} voucher ${v.doc_no ?? ""}`} sub={`${d(String(v.voucher_date).slice(0, 10))} · ${v.branch_code} · entered by ${v.created_by_name} on ${dt(v.created_at)}`}>
         <Status s={v.status} />{v.journal_id && <Link className="btn ghost" href={`/accounts/journal/${v.journal_id}`}>Journal</Link>}
         {/* Client, 4 Dec: Edit on a saved voucher. The corrected voucher replaces this one. */}
-        {voucherEditable(v, r.pendingFix) && can(ctx, "accounting", "create", v.branch_id) && <Link className="btn" href={`/accounts/vouchers/new?edit=${v.id}`}>Edit</Link>}<PrintButton />
+        {voucherEditable(v, r.pendingFix) && can(ctx, "accounting", "create", v.branch_id) && <Link className="btn" href={`/accounts/vouchers/new?edit=${v.id}`}>Edit</Link>}<PrintButton /><PdfButton kind="voucher" id={v.id} className="btn ghost" />
       </PageHead>
       <Flash sp={sp} />
       {v.status === "pending_approval" && <div className="flash warn">Waiting for approval. It is not numbered or posted until approved.</div>}

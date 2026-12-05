@@ -1,3 +1,4 @@
+import { PdfButton } from "@/components/PdfButton";
 import { RecordHistory } from "@/components/RecordHistory";
 import { docHistory } from "@/lib/services/history";
 import { requireCtx } from "@/lib/session";
@@ -22,6 +23,7 @@ export default async function CreditNotePage({ params, searchParams }: { params:
       <Flash sp={sp} />
       <div className="row no-print" style={{ marginBottom: 10 }}>
         {cn.status === "posted" && <PrintButton label="Print or save as PDF" />}
+        <PdfButton kind="credit_note" id={cn.id} />
         <Link className="btn ghost shrink" href={`/invoices/${cn.invoice_id}`}>Back to invoice</Link>
         {cn.status === "pending_approval" && <Link className="btn ghost shrink" href="/approvals">Approvals</Link>}
       </div>

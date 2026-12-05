@@ -1,3 +1,4 @@
+import { PdfButton } from "@/components/PdfButton";
 import { RecordHistory } from "@/components/RecordHistory";
 import { docHistory } from "@/lib/services/history";
 import { today } from "@/lib/services/stock";
@@ -27,7 +28,7 @@ export default async function BillPage({ params, searchParams }: { params: Promi
   return (
     <>
       <PageHead title={`Supplier bill ${bill.doc_no}`} sub={`${bill.supplier_name} · invoice ${bill.supplier_invoice_no} of ${d(new Date(bill.invoice_date).toISOString().slice(0, 10))}${bill.import_declaration_no ? ` · Import Declaration No. ${bill.import_declaration_no}` : ""}`}>
-        <Status s={bill.match_status} /><Status s={bill.status} />{pay.payStatus && <Status s={pay.payStatus} text={PAY_STATUS_LABEL[pay.payStatus]} />}</PageHead>
+        <Status s={bill.match_status} /><Status s={bill.status} />{pay.payStatus && <Status s={pay.payStatus} text={PAY_STATUS_LABEL[pay.payStatus]} />}<PdfButton kind="supplier_bill" id={bill.id} className="btn ghost sm" /></PageHead>
       <PurchTabs at="/purchasing/bills" />
       <Flash sp={sp} />
       {bill.status === "pending_approval" && <div className="flash warn">Does not match the order or receipt. Waiting for the accountant; nothing is posted yet.</div>}

@@ -1,3 +1,4 @@
+import { PdfButton } from "@/components/PdfButton";
 import { RecordHistory } from "@/components/RecordHistory";
 import { docHistory } from "@/lib/services/history";
 import { requireCtx } from "@/lib/session";
@@ -24,7 +25,7 @@ export default async function TransferPage({ params, searchParams }: { params: P
   const decide = ap && (ap.canAct || ap.asAdmin);
   return (
     <>
-      <PageHead title={`Transfer order ${t.doc_no}`} sub={`From ${t.from_code} · ${t.from_name} to ${t.to_code} · ${t.to_name}${t.note ? ` · ${t.note}` : ""}`}><Status s={t.status} /></PageHead>
+      <PageHead title={`Transfer order ${t.doc_no}`} sub={`From ${t.from_code} · ${t.from_name} to ${t.to_code} · ${t.to_name}${t.note ? ` · ${t.note}` : ""}`}><Status s={t.status} /><PdfButton kind="transfer" id={t.id} className="btn ghost sm" /></PageHead>
       <Flash sp={sp} />
       {t.status === "requested" && <div className="flash warn">Waiting for approval{ap ? <> by <b>{ap.waitingFor}</b>{ap.names.length > 0 && ` (${ap.names.join(", ")})`}</> : ""} before {t.from_code} sends the parts. Nothing has moved yet.
         {ap?.own && !ap.asAdmin && " You raised it, so someone else approves it."}</div>}

@@ -1,3 +1,4 @@
+import { PdfButton } from "@/components/PdfButton";
 import { RecordHistory } from "@/components/RecordHistory";
 import { docHistory } from "@/lib/services/history";
 import crypto from "node:crypto";
@@ -90,6 +91,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
       <ManualMessage ctx={ctx} id={sp.msg} back={`${back}?msg=${sp.msg ?? ""}`} />
       <div className="row no-print" style={{ marginBottom: 10 }}>
         <PrintButton label="Print or save as PDF" />
+        <PdfButton kind="invoice" id={id} />
         {i.job_card_id && can(ctx, "jobs", "edit", i.branch_id) && (
           <form action={invoiceWhatsappAction} className="shrink"><input type="hidden" name="invoice_id" value={id} /><button className="btn wa">Prepare WhatsApp</button></form>)}
         {canTake && D(i.grand_total).gt(i.credited_amount) && <Link className="btn ghost shrink" href={`/invoices/${id}/credit-note`}>Credit note</Link>}

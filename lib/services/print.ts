@@ -13,7 +13,9 @@ import { itemTagsIn } from "./item-tags";
  * OT-08: printed documents in English and Arabic. The admin sets the language (both, en, ar) and the
  * terms at the foot of each document under Settings, Printing; a branch setting overrides the company one.
  */
-export type DocKind = "invoice" | "quotation" | "job_card" | "receipt" | "credit_note" | "delivery_note";
+export type DocKind = "invoice" | "quotation" | "job_card" | "receipt" | "credit_note" | "delivery_note"
+  // PDF export (client, 5 Dec): purchase and accounting documents read the same print settings.
+  | "purchase_order" | "grn" | "supplier_return" | "supplier_bill" | "supplier_payment" | "voucher" | "journal" | "transfer";
 export type PrintSetup = {
   lang: PrintLang; terms: { en: string; ar: string };
   company: { name_en: string; name_ar: string; trn: string };

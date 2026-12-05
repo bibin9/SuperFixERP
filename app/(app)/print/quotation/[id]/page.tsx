@@ -1,3 +1,4 @@
+import { PdfButton } from "@/components/PdfButton";
 import { requireCtx } from "@/lib/session";
 import { quotationPrint } from "@/lib/services/print";
 import { displayName } from "@/lib/services/customers";
@@ -19,7 +20,7 @@ export default async function QuotationPrint({ params }: { params: Promise<{ id:
   const back = q.job_card_id ? `/jobs/${q.job_card_id}` : `/quotations/${q.id}`;
   return (
     <>
-      <div className="no-print row" style={{ marginBottom: 10 }}><PrintButton label="Print or save as PDF" /><Link className="btn ghost shrink" href={back}>Back</Link></div>
+      <div className="no-print row" style={{ marginBottom: 10 }}><PrintButton label="Print or save as PDF" /><PdfButton kind="quotation" id={q.id} /><Link className="btn ghost shrink" href={back}>Back</Link></div>
       <PrintPage lang={L}>
         <PrintHead s={s} title="quotation" meta={<>
           <div><b>{q.doc_no}{q.revision > 1 ? ` rev ${q.revision}` : ""}</b></div>

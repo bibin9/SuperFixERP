@@ -191,3 +191,7 @@ The `uat` branch deploys to Railway with `railway.json`:
 - **Refused pages answer 403, missing or hidden records 404** (not 500).
 - **Public form limits** (key drop, feedback, quotation decision) are counted in the database (`rate_hit`, migration 044), so they hold across restarts and with more than one app server.
 - The key-drop QR code is made from a cryptographic random source; payroll register and WPS downloads are never cached.
+
+## Export to PDF
+
+Every main document has a **Download PDF** button that saves a real A4 PDF file, made on the server (the same on every computer and phone): tax invoices, credit notes, quotations, receipts, job cards, trade sales orders and delivery notes, purchase orders, goods received notes, returns to the supplier, supplier bills, supplier payment vouchers, accounting vouchers, journals and stock transfers. The PDF follows the print language set under Settings, Printing (English, Arabic or both) and the terms for the document. It shows only what the user may see on the screen (no purchase costs for a role that cannot see them), and each download is recorded in the audit log. The link is `/api/pdf/<kind>/<id>`; add `?view=1` to open it in the browser instead of downloading it.
