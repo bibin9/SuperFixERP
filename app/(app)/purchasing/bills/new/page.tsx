@@ -8,6 +8,7 @@ import { today } from "@/lib/services/stock";
 import { D } from "@/lib/money";
 import { ItemTag } from "@/components/ItemTag";
 import { itemTags, tagOf } from "@/lib/services/item-tags";
+import { BulkSet } from "@/components/BulkSet";
 
 export default async function NewBill({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
@@ -32,6 +33,7 @@ export default async function NewBill({ searchParams }: { searchParams: Promise<
           <div className="field"><label>Invoice date</label><input type="date" name="invoice_date" defaultValue={today()} required /></div>
           {imp.isImport && <div className="field"><label htmlFor="import_declaration_no">Import Declaration No. (imports)</label><input id="import_declaration_no" name="import_declaration_no" defaultValue={imp.declarationNo ?? ""} maxLength={40} placeholder="Taken from the purchase order if left empty" /></div>}</div>
         <h3>Received and not yet billed</h3>
+        {open.length > 1 && <BulkSet kind="fill" prefix="bq[" testId="bulk-bill-lines" title="Billed qty:" buttons={[{ label: "Bill every open line in full", value: "full" }, { label: "Clear", value: "clear" }]} />}
         <table><thead><tr><th>Receipt</th><th>Item</th><th className="num">Open qty</th><th className="num">Received at</th><th>Billed qty</th><th>Bill unit price</th></tr></thead>
           <tbody>{open.map((l) => (
             <tr key={l.id}><td>{l.grn_no}<div className="small muted">{l.po_no}</div></td><td>{l.part_no}<div className="small muted">{l.description}</div><ItemTag t={tagOf(tags, l)} /></td>

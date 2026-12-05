@@ -22,6 +22,7 @@ import { quoteStep } from "@/lib/next-step";
 import { D } from "@/lib/money";
 import { itemTags, tagOf } from "@/lib/services/item-tags";
 import { ItemTag } from "@/components/ItemTag";
+import { BulkSet } from "@/components/BulkSet";
 
 const STEPS = ["Draft", "Ready to send", "Sent", "Customer answered", "Job card created"];
 
@@ -169,6 +170,7 @@ export default async function QuotationPage({ params, searchParams }: { params: 
             <form action={addSuggestedAction} className="callout info">
               <input type="hidden" name="enquiry_id" value={e.id} /><input type="hidden" name="$back" value={back} />
               <div style={{ flex: 1 }}><b>Suggested from the complaints:</b>{" "}
+                {suggested.length > 1 && <BulkSet kind="check" name="service_id" testId="bulk-suggested" title="Suggestions:" buttons={[{ label: "Select all", value: "on" }, { label: "Clear", value: "off" }]} />}
                 {suggested.map((s) => <label key={s.id} className="shrink" style={{ marginRight: 12, whiteSpace: "nowrap" }}><input type="checkbox" name="service_id" value={s.id} defaultChecked /> {s.name}</label>)}</div>
               <button className="btn sm">Add to quotation</button>
             </form>

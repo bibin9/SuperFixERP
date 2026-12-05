@@ -22,6 +22,7 @@ import { today } from "@/lib/services/stock";
 import { isNonStockLine } from "@/lib/services/purchasing";
 import { ItemTag } from "@/components/ItemTag";
 import { itemTags, tagOf } from "@/lib/services/item-tags";
+import { BulkSet } from "@/components/BulkSet";
 
 export default async function PoPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
@@ -139,10 +140,11 @@ export default async function PoPage({ params, searchParams }: { params: Promise
       {receivable && (
         <form action={poStepAction} className="card" id="receive"><h2>Goods received</h2><input type="hidden" name="request_key" value={crypto.randomUUID()} />
           <input type="hidden" name="po_id" value={id} />
+          {lines.filter((l) => D(l.received_qty).lt(l.qty)).length > 1 && <BulkSet kind="fill" prefix="qty[" testId="bulk-po-receive" title="Good qty received:" buttons={[{ label: "All that is still to come", value: "full" }, { label: "Set all to 0", value: "zero" }]} />}
           <table><thead><tr><th>Item</th><th className="num">Still to come</th><th>Good qty received</th><th>Damaged (not taken)</th>{lines.some((l) => l.category === "tyres") && <th>Tyre DOT (WWYY)</th>}</tr></thead>
             <tbody>{lines.filter((l) => D(l.received_qty).lt(l.qty)).map((l) => (
               <tr key={l.id}><td>{l.description}<ItemTag t={tagOf(tags, l)} />{isNonStockLine(l) && <div className="small muted">Non-stock: received without a stock movement, then billed</div>}</td><td className="num">{D(l.qty).minus(l.received_qty).toString()}</td>
-                <td><input name={`qty[${l.id}]`} defaultValue={D(l.qty).minus(l.received_qty).toString()} style={{ width: 90, minWidth: 70 }} /></td>
+                <td><input name={`qty[${l.id}]`} defaultValue={D(l.qty).minus(l.received_qty).toString()} data-full={D(l.qty).minus(l.received_qty).toString()} style={{ width: 90, minWidth: 70 }} /></td>
                 <td><input name={`damaged[${l.id}]`} placeholder="0" style={{ width: 90, minWidth: 70 }} /></td>
                 {lines.some((x) => x.category === "tyres") && <td>{l.category === "tyres" ? <input name={`dot[${l.id}]`} placeholder="e.g. 2426" maxLength={4} style={{ width: 90, minWidth: 70 }} /> : null}</td>}</tr>
             ))}</tbody></table>
@@ -161,8 +163,9 @@ export default async function PoPage({ params, searchParams }: { params: Promise
                 <form action={poStepAction}>
                   <input type="hidden" name="po_id" value={po.id} /><input type="hidden" name="grn_id" value={g.id} />
                   <p className="small muted">Send back parts that are not billed yet. They leave stock now, and the order line opens again for a replacement. For parts already billed, raise a debit note to the supplier.</p>
+                  {gl.length > 1 && <BulkSet kind="fill" prefix="rq[" testId="bulk-po-return" title="Quantity to return:" buttons={[{ label: "Return all", value: "full" }, { label: "Clear", value: "clear" }]} />}
                   <table><thead><tr><th>Part</th><th className="num">Can go back</th><th>Quantity to return</th></tr></thead><tbody>
-                    {gl.map((x) => <tr key={x.id}><td>{x.part_no} · {x.description}</td><td className="num">{Number(x.returnable)}</td><td><input name={`rq[${x.id}]`} inputMode="decimal" placeholder="0" style={{ width: 90, minWidth: 70 }} /></td></tr>)}
+                    {gl.map((x) => <tr key={x.id}><td>{x.part_no} · {x.description}</td><td className="num">{Number(x.returnable)}</td><td><input name={`rq[${x.id}]`} inputMode="decimal" placeholder="0" data-full={String(Number(x.returnable))} style={{ width: 90, minWidth: 70 }} /></td></tr>)}
                   </tbody></table>
                   <div className="row" style={{ marginTop: 8 }}>
                     <div className="field"><label>Reason</label><select name="reason" data-add="list:supplier_return_reason" required defaultValue=""><option value="" disabled>Choose</option>{returnReasons.map((r) => <option key={r.code} value={r.code}>{r.name_en}</option>)}</select></div>
