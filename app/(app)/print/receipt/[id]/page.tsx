@@ -26,7 +26,7 @@ export default async function ReceiptPrint({ params }: { params: Promise<{ id: s
         <div className="printgrid">
           <div><span className="k"><Bi k="receivedFrom" lang={L} /></span><span>{displayName(r)}{r.customer_name_ar && L !== "en" && <div dir="rtl" lang="ar">{r.customer_name_ar}</div>}{r.customer_trn && <div className="small"><Bi k="trn" lang={L} inline /> {r.customer_trn}</div>}</span></div>
           <div><span className="k"><Bi k="mobile" lang={L} /></span><span>{r.mobile}</span></div>
-          <div><span className="k"><Bi k="method" lang={L} /></span><span>{r.method_name ?? r.method}{r.cheque_no && <> · <Bi k="cheque" lang={L} inline /> {r.cheque_no}{r.cheque_bank ? `, ${r.cheque_bank}` : ""}{r.cheque_date ? `, ${day(r.cheque_date)}` : ""}</>}</span></div>
+          <div><span className="k"><Bi k="method" lang={L} /></span><span>{r.method_name ?? r.method}{r.cheque_no && <> · <Bi k="cheque" lang={L} inline /> {r.cheque_no}{r.cheque_bank ? `, ${r.cheque_bank}` : ""}{r.cheque_date ? `, ${day(r.cheque_date)}` : ""}</>}{(r.card_type_name || r.card_last4) && <> · {[r.card_type_name, r.card_last4 && `•••• ${r.card_last4}`].filter(Boolean).join(" ")}</>}</span></div>
           {r.reference && <div><span className="k"><Bi k="reference" lang={L} /></span><span>{r.reference}</span></div>}
           {r.job_no && <div><span className="k"><Bi k="jobNo" lang={L} /></span><span>{r.job_no}</span></div>}
         </div>

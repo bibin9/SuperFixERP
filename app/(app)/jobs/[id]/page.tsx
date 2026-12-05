@@ -33,6 +33,7 @@ import { D } from "@/lib/money";
 import { itemTags } from "@/lib/services/item-tags";
 import { withTx } from "@/lib/db";
 import { Popup } from "@/components/Popup";
+import { PaymentForm } from "@/components/PaymentForm";
 import { CancelDoc } from "@/components/CancelDoc";
 import { SaveSwitch } from "@/components/SaveSwitch";
 import { quickSpec } from "@/lib/services/quick-add";
@@ -314,7 +315,15 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         } else if (openInv) {
           title = "Take payment"; hint = `Invoice ${openInv.doc_no} still has money owing.`;
           if (!delivered) hint += release?.canRelease ? " The car leaves once it is paid, or you can release it on credit under Delivery below." : " The car leaves once it is paid, or a manager can release it on credit.";
-          if (canInvoice) primary = go(`/invoices/${openInv.id}`, "Take payment"); else who = "The cashier or the service advisor takes the payment.";
+          // Client, 5 Dec: the payment is taken right here in a popup (cash, card, transfer, cheque, or split over several).
+          if (canInvoice) {
+            const due = D(openInv.grand_total).minus(openInv.paid_amount).minus(openInv.credited_amount);
+            primary = <Popup id="take-payment" wide title={`Take payment: invoice ${openInv.doc_no}`} label="Take payment" className="btn green">
+              <p className="small" style={{ marginTop: 0 }}>Invoice <b>{openInv.doc_no}</b> · {openInv.bill_to_name} · total <Money v={openInv.grand_total} /> · paid <Money v={openInv.paid_amount} /> · <b>AED {due.toFixed(2)} to pay</b></p>
+              <PaymentForm invoiceId={openInv.id} open={due.toFixed(2)} methods={m.paymentMethods} cardTypes={m.cardTypes} back={`/jobs/${id}`} id="job-payment-form" />
+              <p className="small muted" style={{ marginTop: 8 }}>To use money held for the customer or print the invoice, <Link href={`/invoices/${openInv.id}`}>open invoice {openInv.doc_no}</Link>.</p>
+            </Popup>;
+          } else who = "The cashier or the service advisor takes the payment.";
         } else if (!delivered) { title = "Hand the car over"; hint = "Fill in the delivery checklist below."; if (canEdit) primary = go("#delivery", "Open delivery"); else who = "The service advisor hands the car over."; }
         else { title = "Waiting to close"; hint = "The job closes by itself once every invoice is paid."; }
         const current = at ? steps.findIndex(([n]) => n === at) : steps.findIndex(([, done]) => !done);

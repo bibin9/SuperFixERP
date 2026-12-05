@@ -21,7 +21,9 @@ export async function masters(ctx: Ctx) {
     suppliers: (await c.query("SELECT id, code, name_en FROM supplier WHERE active ORDER BY name_en")).rows,
     taxCodes: (await c.query("SELECT code, name, rate FROM tax_code WHERE active ORDER BY code")).rows,
     bays: ctx.currentBranchId ? (await c.query("SELECT id, code FROM bay WHERE branch_id = $1 AND active ORDER BY code", [ctx.currentBranchId])).rows : [],
-    paymentMethods: (await c.query("SELECT code, name, needs_reference FROM payment_method WHERE active ORDER BY sort, name")).rows,
+    paymentMethods: (await c.query("SELECT code, name, needs_reference, posting_event FROM payment_method WHERE active ORDER BY sort, name")).rows,
+    // Client, 5 Dec: card types offered on a card payment (Admin, Master forms, Pick lists, card_type).
+    cardTypes: (await c.query("SELECT code, name_en FROM lookup_value WHERE list = 'card_type' AND active ORDER BY sort, name_en")).rows,
     lookups: (await c.query("SELECT list, code, name_en FROM lookup_value WHERE active ORDER BY list, sort")).rows,
     technicians: ctx.currentBranchId ? await techniciansAt(c, ctx.currentBranchId) : [],
     ...(await carLists(c)),
