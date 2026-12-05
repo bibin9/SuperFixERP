@@ -8,7 +8,6 @@
 //   omar (Branch user, QUS) dispatches the transfer from QUS.
 // Test data: three parts added to the item list by SQL (one only at QUS, one nowhere, one non-stock); the rest is
 // done on the screens. Needs the app (B, default :3000) and a fresh demo database (PG_URL).
-// Covered so far (16 steps): enquiry to issue and the technician rule. Still to add: assign, clock in/out, QC, invoice, payment.
 // Run: node tests/uat/job-flow-roles.mjs [evidence dir]
 import { createRequire } from "node:module"; const require = createRequire(import.meta.url);
 import fs from "node:fs";
@@ -49,8 +48,10 @@ sql(`INSERT INTO item (part_no, description, list_price, vat_code, item_type, ca
    WHERE NOT EXISTS (SELECT 1 FROM item WHERE part_no = x.p)`);
 sql(`INSERT INTO stock_balance (item_id, branch_id, on_hand, avg_cost) SELECT i.id, b.id, 3, 150 FROM item i, branch b WHERE i.part_no = 'E2E-TRF' AND b.code = 'QUS' ON CONFLICT DO NOTHING`);
 
-let jobUrl = "", quoteUrl = "", trNo = "", poNo = "", poUrl = "";
-const openParts = async (p) => { await p.goto(jobUrl + "#job-parts"); await p.waitForTimeout(700); return dlg(p); };
+let jobNo = "", jobUrl = "", quoteUrl = "", trNo = "", poNo = "", poUrl = "";
+// A fresh load each time (a change of the #hash alone would not reload the page or open the popup).
+const openHash = async (p, hash) => { await p.goto(`${jobUrl}?t=${Date.now()}#${hash}`); await p.waitForTimeout(700); return dlg(p); };
+const openParts = (p) => openHash(p, "job-parts");
 const partRow = (p, code) => dlg(p).locator("tbody > tr").filter({ has: p.locator("td:nth-child(2)", { hasText: code }) });
 
 await step("E2E-01", "Service advisor: enquiry for a customer's car, the concern and the car's check-in details", async () => {
@@ -92,7 +93,7 @@ await step("E2E-03", "Service advisor: the customer at the counter approves ever
   await d.locator("select[name=channel]").selectOption({ label: "In person" });
   await shot(p, "advisor-customer-answer");
   await Promise.all([p.waitForURL(/\/jobs\/[0-9a-f-]{36}/), d.locator("button:has-text('Record answer')").click()]); await settle(p);
-  jobUrl = p.url().split("?")[0].split("#")[0];
+  jobUrl = p.url().split("?")[0].split("#")[0]; jobNo = (await p.locator("h1").innerText()).replace("Job card ", "").trim();
   must(/complete the job card when the car arrives/i.test(await nextStep(p)), "next step: " + await nextStep(p));
   must(!has(await btns(p), /Assign technician/), "Assign technicians shown on a draft job card");
   await shot(p, "advisor-job-card-draft");
@@ -146,7 +147,7 @@ await step("E2E-07", "Branch manager: asks QUS for the brake disc (transfer) fro
 
 await step("E2E-08", "Branch manager: orders the wiper motor and the non-stock part on one purchase order from the job card", async () => {
   const p = await as("yousef");
-  await p.goto(jobUrl + "#raise-po"); await p.waitForTimeout(700); const d = dlg(p);
+  const d = await openHash(p, "raise-po");
   const row = (code) => d.locator("tbody tr").filter({ hasText: code }).last();
   must(/coming on transfer/.test(await row("E2E-TRF").innerText()), "the transfer part is not marked as coming on transfer");
   for (const code of ["E2E-PO", "E2E-NS"]) await row(code).locator("input[type=checkbox]").check();
@@ -275,6 +276,123 @@ await step("E2E-16", "Store keeper: issues every stock part from the parts panel
   must(sql(`SELECT count(*) FROM job_line l JOIN job_card j ON j.id = l.job_card_id WHERE j.id = '${jobUrl.split("/jobs/")[1]}' AND l.line_type = 'part' AND l.issued_qty < l.qty`) === "0", "a part line is not issued in the database");
   await shot(p, "storekeeper-all-parts-issued");
   return "all issued";
+});
+
+await step("E2E-17", "Service advisor: assigns the technician; the next step becomes Start the work", async () => {
+  const p = await as("priya"); await p.goto(jobUrl); await settle(p);
+  must(/Assign technicians/.test(await nextStep(p)), "next step: " + await nextStep(p));
+  await openHash(p, "assign-all");
+  await dlg(p).locator("label", { hasText: "Ramesh" }).locator("input").check();
+  await shot(p, "advisor-assign-technician");
+  await dlg(p).locator("button", { hasText: /^Assign$/ }).click(); await settle(p);
+  must(/Technicians assigned/.test(await flash(p)), "flash: " + await flash(p));
+  must(/Start the work/.test(await nextStep(p)), "next step: " + await nextStep(p));
+  must(sql(`SELECT status FROM job_card WHERE id = '${jobUrl.split("/jobs/")[1]}'`) === "approved", "job not Approved once all parts are here");
+  await shot(p, "advisor-technician-assigned");
+  return await nextStep(p);
+});
+
+await step("E2E-18", "Technician: now opens the job card, read-only; the parts panel has no buttons", async () => {
+  const p = await as("ramesh"); await p.goto(jobUrl); await settle(p);
+  must(/Job card/.test(await p.locator("h1").innerText()), "job card did not open for the assigned technician");
+  await openParts(p);
+  const b = await btns(p, "dialog[open]");
+  must(!has(b, /Issue|Transfer|Order it|Raise purchase order|Receive|Place the order/), "technician sees action buttons: " + b.join(", "));
+  await shot(p, "technician-job-card-read-only");
+  return "read-only";
+});
+
+await step("E2E-19", "Technician: clocks in on My jobs, then Work finished (clock out)", async () => {
+  const p = await as("ramesh"); await p.goto(B + "/my-jobs"); await settle(p);
+  const card = () => p.locator(".techjob").filter({ hasText: jobNo });
+  must(await card().locator("button", { hasText: "Clock in" }).isVisible(), "no Clock in on the assigned job");
+  must(!await card().locator("button", { hasText: "Work finished" }).count(), "Work finished shown before clocking in");
+  await shot(p, "technician-my-jobs");
+  await card().locator("button", { hasText: "Clock in" }).click(); await settle(p);
+  must(/Clocked in/.test(await flash(p)), "flash: " + await flash(p));
+  must(await card().locator("button", { hasText: "Work finished" }).isVisible(), "no Work finished after clocking in");
+  await shot(p, "technician-clocked-in");
+  await card().locator("button", { hasText: "Work finished" }).click(); await settle(p);
+  await shot(p, "technician-work-finished");
+  return await flash(p);
+});
+
+const sign = async (p, scope) => { const cv = p.locator(`${scope} canvas`).first(); await cv.scrollIntoViewIfNeeded(); const bb = await cv.boundingBox();
+  await p.mouse.move(bb.x + 20, bb.y + 30); await p.mouse.down(); await p.mouse.move(bb.x + 120, bb.y + 60, { steps: 8 }); await p.mouse.move(bb.x + 200, bb.y + 25, { steps: 8 }); await p.mouse.up(); };
+let invUrl = "";
+
+await step("E2E-20", "Service advisor: no invoice before the quality check; sends the job to quality check", async () => {
+  const p = await as("priya"); await p.goto(jobUrl); await settle(p);
+  must(/Send to quality check/.test(await nextStep(p)), "next step: " + await nextStep(p));
+  must(!await p.locator("main a", { hasText: "Prepare the invoice" }).count(), "invoice offered before the quality check");
+  await shot(p, "advisor-send-to-qc");
+  await p.locator(".nextstep button[name=to]", { hasText: "Send to quality check" }).first().click(); await settle(p);
+  must(/Record the quality check/.test(await nextStep(p)), "next step: " + await nextStep(p));
+  return await nextStep(p);
+});
+
+await step("E2E-21", "Technician cannot record the quality check; the branch manager records it (all Done) and the car is Ready", async () => {
+  const t = await as("ramesh"); await t.goto(jobUrl); await settle(t);
+  must(!await t.locator("button[data-popup=qc-form]:visible").count(), "technician can record the quality check");
+  const p = await as("yousef"); await openHash(p, "qc-form");
+  for (const x of await dlg(p).locator("select[name^='qc[']").all()) await x.selectOption({ label: "Done" });
+  await shot(p, "manager-quality-check");
+  await dlg(p).locator("button", { hasText: "Record check" }).click(); await settle(p);
+  must(/passed/.test(await flash(p)), "flash: " + await flash(p));
+  must(/Prepare the invoice/.test(await nextStep(p)), "next step: " + await nextStep(p));
+  await shot(p, "manager-car-ready");
+  return await flash(p);
+});
+
+await step("E2E-22", "Service advisor: invoice checks all pass (every part issued, the non-stock part included); posts the invoice", async () => {
+  const p = await as("priya"); await p.goto(jobUrl); await settle(p);
+  await p.locator("main a", { hasText: "Prepare the invoice" }).first().click(); await settle(p);
+  must(/Checks: all passed/.test(await p.locator("main").first().innerText()), "invoice checks did not all pass");
+  await shot(p, "advisor-invoice-checks", true);
+  await p.locator("button", { hasText: "Post invoice" }).click(); await settle(p);
+  must(/Invoice YAS-INV-.* posted/.test(await flash(p)), "flash: " + await flash(p));
+  invUrl = p.url().split("?")[0];
+  await shot(p, "advisor-invoice-posted");
+  return await flash(p);
+});
+
+await step("E2E-23", "Service advisor: takes the payment in cash; the job shows Paid and the next step is to hand the car over", async () => {
+  const p = await as("priya"); await p.goto(invUrl); await settle(p);
+  await p.locator("#payment-form select[name=method]").selectOption({ label: "Cash" });
+  must(Number(await p.locator("#payment-form input[name=amount]").inputValue()) > 0, "no amount due");
+  await p.locator("#payment-form button", { hasText: "Record payment" }).click(); await settle(p);
+  must(/Receipt YAS-RC-.* posted/.test(await flash(p)), "flash: " + await flash(p));
+  await shot(p, "advisor-payment-recorded");
+  await p.goto(jobUrl); await settle(p);
+  must(/Hand the car over/.test(await nextStep(p)), "next step: " + await nextStep(p));
+  must(!await p.locator("main a", { hasText: "Prepare the invoice" }).count(), "invoice still offered after it is posted");
+  return await nextStep(p);
+});
+
+await step("E2E-24", "Service advisor: hands the car over with the delivery checklist and the customer's signature", async () => {
+  const p = await as("priya"); await p.goto(jobUrl); await settle(p);
+  const form = p.locator("form", { has: p.locator("button", { hasText: "Deliver the car" }) });
+  for (const c of await form.locator("input[type=checkbox][name^=chk_]").all()) await c.check();
+  await form.locator("select[name=old_parts]").selectOption("returned");
+  await sign(p, "form:has(button:has-text('Deliver the car'))");
+  await shot(p, "advisor-delivery-checklist");
+  await form.locator("button", { hasText: "Deliver the car" }).click(); await settle(p);
+  const st = sql(`SELECT status FROM job_card WHERE id = '${jobUrl.split("/jobs/")[1]}'`);
+  must(["delivered", "closed"].includes(st), "job status after hand-over: " + st);
+  await shot(p, "advisor-car-handed-over", true);
+  return st;
+});
+
+await step("E2E-25", "Admin: sees the finished job card: all steps ticked, parts all done, the order billed, invoice paid", async () => {
+  const p = await as("admin"); await p.goto(jobUrl); await settle(p);
+  const t = await p.locator("main").first().innerText();
+  must(/Parts: all done/.test(t), "parts not all done");
+  must(/Received|Billed/.test(t), "purchase order not shown on the job card");
+  await shot(p, "admin-job-card-finished", true);
+  await p.goto(poUrl); await settle(p);
+  must(/Billed/.test(await p.locator("main").first().innerText()) && !await p.locator("a", { hasText: "Enter the supplier's bill" }).count(), "order not Billed for admin");
+  await shot(p, "admin-po-billed");
+  return "done";
 });
 
 console.log(`\n${pass} passed, ${fail} failed`); fs.writeFileSync(`${EV}/state.json`, JSON.stringify({ jobUrl, quoteUrl, trNo, poNo }));
