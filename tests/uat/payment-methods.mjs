@@ -1,5 +1,5 @@
 // Client, 5 Dec: payment methods on the payment record. Browser check against a running app with open invoices.
-// Run: JOBS='[{"jobId":..,"invoiceId":..} x4]' node tests/uat/payment-methods.mjs <outdir>
+// Run: JOBS='[{"jobId":..,"invoiceId":..} x4]' node tests/uat/payment-methods.mjs <outdir>   (tests/uat/seed-payment-jobs.ts makes the 4 jobs)
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
