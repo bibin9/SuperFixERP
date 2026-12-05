@@ -98,7 +98,9 @@ function Steps({ r }: { r: JobPartRow }) {
   return <>
     {cell(fromStock || ordered.gt(0), fromStock ? "From stock" : live.length ? live.map((p) => `${p.docNo}${p.status === "draft" ? " (draft)" : p.status === "pending_approval" ? " (approval)" : ""}`).join(", ") : r.transfer ? `Transfer ${r.transfer.docNo}` : "Not ordered")}
     {cell(fromStock || (live.length > 0 && received.gte(ordered) && ordered.gt(0)), fromStock ? "In the store" : live.length ? `${received.toString()} of ${ordered.toString()}` : "—")}
-    {cell(r.stock && D(r.issued).gte(r.qty), r.stock ? `${r.issued} of ${r.qty}` : "Not a stock part")}
+    {r.stock || r.lineType === "outside"
+      ? cell(r.stock && D(r.issued).gte(r.qty), r.stock ? `${r.issued} of ${r.qty}` : "Not a stock part")
+      : cell(D(r.issued).gte(r.qty), `${r.issued} of ${r.qty} (on the job when received)`)}
   </>;
 }
 
@@ -111,7 +113,7 @@ export function JobPartsPanel({ jobId, back, f, canSeePo, canRaise }: {
 }) {
   const here = `${back}#job-parts`;
   const steps = f.rows.map((r) => ({ r, s: partNextStep(r) }));
-  const todo = steps.filter((x) => ["place", "receive", "issue", "transfer_receive"].includes(x.s.action) || (x.s.action === "order" && x.r.stock)).length;
+  const todo = steps.filter((x) => ["place", "receive", "issue", "transfer_receive"].includes(x.s.action) || (x.s.action === "order" && (x.r.stock || x.r.lineType !== "outside"))).length;
   return (
     <Popup id="job-parts" side title="Parts for this job: order, receive, issue" label={todo ? `Parts: ${todo} to do` : "Parts: all done"} className={todo ? "btn green sm" : "btn ghost sm"}>
       <p className="small muted" style={{ marginTop: 0 }}>Every part follows three steps, all done here: <b>1. Order</b> it (only if it is not in stock) → <b>2. Receive</b> it when the supplier delivers → <b>3. Issue</b> it to this job. The button on each line is the next step.</p>
@@ -142,13 +144,19 @@ export function JobPartsPanel({ jobId, back, f, canSeePo, canRaise }: {
               )}
               {r.typedReceipts.length > 0 && D(r.issued).lt(r.qty) && <p className="flash warn small" style={{ margin: "6px 0 0" }}>
                 {r.typedReceipts.join(", ")} was received as a typed line, not as this part, so no stock came in and there is nothing to issue. Receive the part into stock under Stock, Opening stock or a receipt without a purchase order (it is kept for this job), then issue it here.</p>}
-              {f.open && s.action === "place" && s.po && f.canOrder && (f.seeCost ? (
-                <form action={poSaveOrderAction} className="row" style={{ marginTop: 6, alignItems: "flex-end" }}>
+              {f.open && s.action === "place" && s.po && f.canOrder && (f.seeCost ? (() => {
+                // Client, 5 Dec: one order can hold several of the job's lines; the order is placed once, with a price for every line.
+                const same = steps.flatMap((x) => x.r.pos.filter((q) => q.poId === s.po!.poId).map((q) => ({ r: x.r, q })));
+                if (same[0]?.r.id !== r.id) return <div className="small muted">Placed together with line {same[0]?.r.lineNo} ({s.po.docNo}): put in the prices there.</div>;
+                return <form action={poSaveOrderAction} style={{ marginTop: 6 }}>
                   <input type="hidden" name="po_id" value={s.po.poId} /><input type="hidden" name="$back" value={here} />
-                  <div className="field"><label>Qty</label><input name={`ln.${s.po.poLineId}.qty`} defaultValue={s.po.qty} inputMode="decimal" /></div>
-                  <div className="field"><label>Unit cost AED</label><input name={`ln.${s.po.poLineId}.unit_price`} defaultValue={s.po.unitPrice ?? ""} inputMode="decimal" required /></div>
-                  <button className="btn green shrink">Place the order</button></form>
-              ) : <div className="small muted">Procurement puts in the price and places it.</div>)}
+                  {same.map(({ r: x, q }) => <div key={q.poLineId} className="row" style={{ alignItems: "flex-end" }}>
+                    {same.length > 1 && <div className="small shrink" style={{ minWidth: 90 }}>Line {x.lineNo}{x.partNo ? ` · ${x.partNo}` : ""}</div>}
+                    <div className="field"><label>Qty</label><input name={`ln.${q.poLineId}.qty`} defaultValue={q.qty} inputMode="decimal" /></div>
+                    <div className="field"><label>Unit cost AED</label><input name={`ln.${q.poLineId}.unit_price`} defaultValue={q.unitPrice && D(q.unitPrice).gt(0) ? q.unitPrice : ""} inputMode="decimal" required /></div>
+                  </div>)}
+                  <button className="btn green shrink">Place the order</button></form>;
+              })() : <div className="small muted">Procurement puts in the price and places it.</div>)}
               {s.action === "receive" && s.po && f.canReceive && (
                 <form action={poStepAction} className="row" style={{ marginTop: 6, alignItems: "flex-end" }}>
                   <input type="hidden" name="po_id" value={s.po.poId} /><input type="hidden" name="$back" value={here} /><input type="hidden" name="request_key" value={crypto.randomUUID()} />
