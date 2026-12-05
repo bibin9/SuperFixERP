@@ -260,6 +260,41 @@ export async function issueToLineIn(c: PoolClient, ctx: Ctx, lineId: string, qty
 }
 
 /**
+ * Client, 5 Dec (HQ-0013): a part bought for a job on a non-stock order line (a non-stock item, or a line typed
+ * without an item) brings no stock in, so the store could never issue it and the job stayed on "Issue the
+ * parts". Its cost is already on the job (cost of sales at the receipt), so the received quantity goes straight to
+ * the job line: issued goes up, the line's waiting quantity goes down, and nothing moves in stock or the ledger.
+ * Returns the quantity counted on the line (never more than the line still needs).
+ */
+export async function receivedForJobLine(c: PoolClient, ctx: Ctx, lineId: string, qty: Decimal, ref: string) {
+  const line = (await c.query(
+    `SELECT l.* FROM job_line l JOIN job_card j ON j.id = l.job_card_id
+      WHERE l.id = $1 AND NOT l.removed AND l.line_type IN ('part','consumable') AND j.status NOT IN ('closed','cancelled')
+        AND NOT EXISTS (SELECT 1 FROM item si WHERE si.id = l.item_id AND si.item_type = 'service') FOR NO KEY UPDATE OF l`, [lineId])).rows[0];
+  if (!line) return D(0);
+  const take = Decimal.min(qty, D(line.qty).minus(line.issued_qty));
+  if (take.lte(0)) return D(0);
+  const sc = (await c.query("SELECT * FROM stock_commitment WHERE job_line_id = $1 AND status = 'active' FOR UPDATE", [lineId])).rows[0];
+  if (sc) {
+    // The waiting (back-ordered) quantity is met first; any stock still held for the line goes back to free stock.
+    const back = Decimal.max(D(sc.back_ordered).minus(take), 0);
+    const freeUp = Decimal.min(D(sc.qty), Decimal.max(take.minus(sc.back_ordered), 0));
+    const left = D(sc.qty).minus(freeUp);
+    if (freeUp.gt(0)) {
+      await lockBalance(c, sc.item_id, sc.branch_id);
+      await c.query("UPDATE stock_balance SET committed = committed - $3 WHERE item_id = $1 AND branch_id = $2", [sc.item_id, sc.branch_id, freeUp.toFixed(3)]);
+    }
+    if (left.lte(0) && back.lte(0)) await c.query("UPDATE stock_commitment SET qty = 0, back_ordered = 0, status = 'issued', closed_at = now(), source_type = NULL, source_ref = NULL WHERE id = $1", [sc.id]);
+    else await c.query("UPDATE stock_commitment SET qty = $2, back_ordered = $3 WHERE id = $1", [sc.id, left.toFixed(3), back.toFixed(3)]);
+  }
+  await c.query("UPDATE job_line SET issued_qty = issued_qty + $2, version = version + 1 WHERE id = $1", [lineId, take.toFixed(3)]);
+  if (D(line.issued_qty).plus(take).gte(line.qty)) await c.query(
+    "UPDATE part_request SET status = 'issued', closed_by = $2, closed_at = now(), outcome_note = 'Received for the job on a purchase order' WHERE job_line_id = $1 AND status = 'open'", [lineId, ctx.userId]);
+  await audit(c, ctx, "job_line", lineId, "received_for_job", { qty: take.toFixed(3), ref }, line.branch_id);
+  return take;
+}
+
+/**
  * Returns issued parts from a job line to the store: the work is not going ahead (job cancelled, customer
  * withdrew the line) or the wrong part went out. Stock comes back at the cost it went out at, work in
  * progress is reversed, and the line's issued quantity goes down. Not on a line already billed.
@@ -285,6 +320,8 @@ export async function returnFromJobLine(ctx: Ctx, lineId: string, qtyIn: unknown
     const moves = (await c.query(
       "SELECT coalesce(sum(CASE WHEN move_type = 'issue' THEN qty_out ELSE -qty_in END),0) q, coalesce(sum(CASE WHEN move_type = 'issue' THEN value ELSE -value END),0) v FROM stock_move WHERE job_line_id = $1 AND move_type IN ('issue','return')",
       [lineId])).rows[0];
+    // A part received for the job on a non-stock order line never came from the store, so it cannot go back into it.
+    if (qty.gt(moves.q)) throw invalid(`Only ${D(moves.q).toString()} on this line came from the store. A part bought for the job on a purchase order goes back to the supplier instead.`);
     const unitCost = D(moves.q).gt(0) ? D(moves.v).div(moves.q).toDecimalPlaces(4) : D(0);
     const r = await stockIn(c, ctx, { branchId: line.branch_id, itemId: line.item_id, qty, unitCost, moveType: "return", ref: line.doc_no, jobLineId: lineId });
     await c.query("UPDATE job_line SET issued_qty = issued_qty - $2, version = version + 1 WHERE id = $1", [lineId, qty.toFixed(3)]);

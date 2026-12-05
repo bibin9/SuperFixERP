@@ -98,7 +98,9 @@ function Steps({ r }: { r: JobPartRow }) {
   return <>
     {cell(fromStock || ordered.gt(0), fromStock ? "From stock" : live.length ? live.map((p) => `${p.docNo}${p.status === "draft" ? " (draft)" : p.status === "pending_approval" ? " (approval)" : ""}`).join(", ") : r.transfer ? `Transfer ${r.transfer.docNo}` : "Not ordered")}
     {cell(fromStock || (live.length > 0 && received.gte(ordered) && ordered.gt(0)), fromStock ? "In the store" : live.length ? `${received.toString()} of ${ordered.toString()}` : "—")}
-    {cell(r.stock && D(r.issued).gte(r.qty), r.stock ? `${r.issued} of ${r.qty}` : "Not a stock part")}
+    {r.stock || r.lineType === "outside"
+      ? cell(r.stock && D(r.issued).gte(r.qty), r.stock ? `${r.issued} of ${r.qty}` : "Not a stock part")
+      : cell(D(r.issued).gte(r.qty), `${r.issued} of ${r.qty} (on the job when received)`)}
   </>;
 }
 
@@ -111,7 +113,7 @@ export function JobPartsPanel({ jobId, back, f, canSeePo, canRaise }: {
 }) {
   const here = `${back}#job-parts`;
   const steps = f.rows.map((r) => ({ r, s: partNextStep(r) }));
-  const todo = steps.filter((x) => ["place", "receive", "issue", "transfer_receive"].includes(x.s.action) || (x.s.action === "order" && x.r.stock)).length;
+  const todo = steps.filter((x) => ["place", "receive", "issue", "transfer_receive"].includes(x.s.action) || (x.s.action === "order" && (x.r.stock || x.r.lineType !== "outside"))).length;
   return (
     <Popup id="job-parts" side title="Parts for this job: order, receive, issue" label={todo ? `Parts: ${todo} to do` : "Parts: all done"} className={todo ? "btn green sm" : "btn ghost sm"}>
       <p className="small muted" style={{ marginTop: 0 }}>Every part follows three steps, all done here: <b>1. Order</b> it (only if it is not in stock) → <b>2. Receive</b> it when the supplier delivers → <b>3. Issue</b> it to this job. The button on each line is the next step.</p>
