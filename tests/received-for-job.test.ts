@@ -136,3 +136,17 @@ test("migration 065 brings parts already received that way (before the fix) onto
   assert.equal(Number((await line(part)).issued_qty), 1);
   assert.equal((await adminQuery("SELECT count(*) n FROM audit_log WHERE entity_id = $1 AND action = 'received_for_job'", [part]))[0].n, "2");
 });
+
+test("supplier bill entered: the order is Billed and no longer asks for the bill (only while something received is unbilled)", async () => {
+  const { job: j, part } = await job("TOY-5", "non_stock");
+  const maryam = await ctxFor("maryam", "YAS");
+  const po = await raiseJobPo(await ctxFor("yousef", "YAS"), j.id, { supplier_id: supplier, [`pick.${part}`]: "on", [`price.${part}`]: "40" }, true);
+  const pl = await adminQuery("SELECT id FROM po_line WHERE po_id = $1", [po.id]);
+  await pu.receiveGoods(await ctxFor("anil", "YAS"), po.id, { qty: { [pl[0].id]: "1" }, request_key: crypto.randomUUID() });
+  const before = (await pu.getPo(maryam, po.id)).po;
+  assert.equal(before.stage, "pending_billing"); assert.equal(Number(before.unbilled_qty), 1, "received, not billed: the page offers Enter the supplier's bill");
+  const gl = (await adminQuery("SELECT gl.id, gl.unit_cost FROM grn_line gl JOIN grn g ON g.id = gl.grn_id WHERE g.po_id = $1", [po.id]))[0];
+  await pu.createBill(maryam, { supplier_id: supplier, supplier_invoice_no: `INV-${Date.now()}`, invoice_date: "2026-12-05", lines: [{ grn_line_id: gl.id, qty: "1", unit_price: String(gl.unit_cost) }] });
+  const after = (await pu.getPo(maryam, po.id)).po;
+  assert.equal(after.stage, "billed"); assert.equal(Number(after.unbilled_qty), 0, "billed: the page no longer asks for the bill");
+});

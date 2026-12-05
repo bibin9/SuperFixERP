@@ -396,7 +396,8 @@ export async function poMoney(ctx: Ctx, poId: string) {
 export async function getPo(ctx: Ctx, id: string) {
   assertCan(ctx, "purchasing", "view");
   return withTx(ctx, async (c) => {
-    const po = (await c.query(`SELECT p.*, s.name_en supplier_name, s.code supplier_code, s.country_code supplier_country, s.reverse_charge supplier_rc, b.code branch_code, ${PO_STAGE_COLS}
+    const po = (await c.query(`SELECT p.*, s.name_en supplier_name, s.code supplier_code, s.country_code supplier_country, s.reverse_charge supplier_rc, b.code branch_code, ${PO_STAGE_COLS},
+             (bq.billable - bq.billed)::text unbilled_qty
       FROM purchase_order p JOIN supplier s ON s.id = p.supplier_id JOIN branch b ON b.id = p.branch_id ${PO_STAGE_JOINS} WHERE p.id = $1`, [id])).rows[0];
     if (!po) throw notFound("Purchase order");
     const lines = (await c.query(
