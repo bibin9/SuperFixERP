@@ -39,6 +39,8 @@ import { requestsOf } from "@/lib/services/quote-flow";
 import { technicianGaps, techniciansAt } from "@/lib/services/technicians";
 import { PR_STAGE_SQL, PR_UNDECIDED } from "@/lib/services/workshop";
 import { jobSourcing } from "@/lib/services/part-sourcing";
+import { jobLinePos, jobPoForm } from "@/lib/services/job-po";
+import { JobPoBar } from "@/components/JobPoPanel";
 
 export default async function JobPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
@@ -93,6 +95,9 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const toFind = shortLines.filter((l) => !sourcing!.lines[l.id].status);
   const onTheWay = shortLines.filter((l) => sourcing!.lines[l.id].status);
   const toIssueNow = lines.filter((l) => !l.removed && l.approval_status === "approved" && l.item_id && l.item_type !== "service" && !sourcing?.lines[l.id] && D(l.issued_qty).lt(l.qty));
+  // Client, 5 Dec: purchase orders are raised from the job card (side panel) and their status shows on each line.
+  const [linePos, poForm] = await Promise.all([jobLinePos(ctx, id), jobPoForm(ctx, id)]);
+  const poLink = canAnywhere(ctx, "purchasing", "view");
   const left = job.status === "in_progress" ? await withTx(ctx, (c) => unfinishedWork(c, id)) : [];
   // UAT, 3 Dec ("issue parts coming where?"): one press in the next-step spot issues every approved part in stock,
   // each line's open quantity, instead of opening each part's line on its own. A repeat press issues nothing twice.
@@ -133,6 +138,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         <Link className="btn ghost sm" href={`/vehicles/${job.vehicle_id}`}>Vehicle page</Link>
         <details className="moreacts"><summary className="btn ghost sm">More actions</summary><div className="moremenu">
         <Link className="btn ghost sm" href={`/print/job-card/${job.id}`}>Print job card</Link>
+        {poForm && <a className="btn ghost sm" href="#raise-po">Raise purchase order</a>}
         {/* UAT, 3 Dec: one button on the job card; other status moves live here. */}
         {canEdit && !draft && manual.length > 0 && <form action={statusAction} className="moves">
           <input type="hidden" name="job_id" value={id} /><input type="hidden" name="version" value={job.version} />
@@ -337,7 +343,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
 
       <WorkLines tags={tags} techCells={await jobTechCells({ ctx, job, lines, m, back, canAddUsers: can(ctx, "admin", "edit") })} save={needsSave(canEdit, open, lines) ? <SaveQuoteForm enquiryId={job.enquiry_id} back={back} discountEdit={discountEdit} isJob q={quotations[0]}
         next={extraStep?.links.length ? <StepLinks links={extraStep.links} /> : undefined}
-        saved={!!quotations[0] && ["ready_to_send", "sent", "pending_internal_approval"].includes(quotations[0].status) && quoteIsCurrent(lines, quotationLines.filter((x: { quotation_id: string }) => x.quotation_id === quotations[0].id))} /> : null} quick={quick} sourcing={sourcing} owner={{ kind: "job", id }} back={back} lines={lines} m={m} canEdit={canEdit} canSeePrices={canSeePrices} canIssue={canIssue && !draft} canWithdraw={can(ctx, "jobs", "cancel", b) && !["closed", "cancelled"].includes(job.status)} billedIds={invoicedLineIds}
+        saved={!!quotations[0] && ["ready_to_send", "sent", "pending_internal_approval"].includes(quotations[0].status) && quoteIsCurrent(lines, quotationLines.filter((x: { quotation_id: string }) => x.quotation_id === quotations[0].id))} /> : null} quick={quick} sourcing={sourcing} poStatus={linePos} poLink={poLink} toolbar={<JobPoBar jobId={id} back={back} form={poForm} pos={linePos} canSeePo={poLink} />} owner={{ kind: "job", id }} back={back} lines={lines} m={m} canEdit={canEdit} canSeePrices={canSeePrices} canIssue={canIssue && !draft} canWithdraw={can(ctx, "jobs", "cancel", b) && !["closed", "cancelled"].includes(job.status)} billedIds={invoicedLineIds}
         discountEdit={discountEdit} priceEdit={fieldLevel(ctx, "selling_price", b) === "edit"} open={open} reports={reports} requests={requestsOf(job.enquiry_asked, job.enquiry_complaints ?? job.complaints)} />
 
       <details className="card fold" id="checkin" open={checkinOpen}>

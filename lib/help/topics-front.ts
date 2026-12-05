@@ -431,6 +431,12 @@ export const FRONT: HelpTopic[] = [
         "If no branch has it, raise the **purchase order** from the same popup. Above the head-office limit (AED 2,500, set by the Admin under Settings) it goes to Procurement for approval first.",
         "When the part arrives it is kept for the job. Issue it from the line, then assign the technician.",
       ] },
+      { h: "Raise a purchase order from the job card", steps: [
+        "On the job card, under **Job lines**, press **+ Raise purchase order** (also under **More actions**). The order form slides in from the left, over the job card.",
+        "Choose the supplier, tick the part, consumable or outside-work lines to order, and check the quantity and cost. Parts short at this branch are ticked for you.",
+        "Press **Place the order**, or **Save as draft** to finish it later. A line with no cost stays a draft until the price is put in.",
+        "Each job line then shows its order and status, for example **PO YAS-PO-26-00002 · Ordered · 0 of 1 received**. Press it to open the purchase order.",
+      ] },
       { h: "Assign technicians and a bay", steps: [
         "Open the job card. Under **Technicians**, each approved labour line is listed.",
         "Choose one or more technicians and the **Bay** for the line, then press **Assign**.",

@@ -10,6 +10,8 @@ import { addBundleAction, removeBundleAction, removeLineAction, saveQuotationAct
 import { serialAction, poSaveOrderAction, poStepAction } from "@/app/actions-ops";
 import { addPickedLineAction, requestPartFromBranchAction, orderPartAction } from "@/app/actions-quote";
 import type { LineSourcing } from "@/lib/services/part-sourcing";
+import type { JobLinePo } from "@/lib/services/job-po";
+import { PoPill } from "./JobPoPanel";
 import { Link, Money, Status } from "./ui";
 import { D, fmtAED } from "@/lib/money";
 import { QuickAdd } from "./QuickAdd";
@@ -55,6 +57,12 @@ export function WorkLines(p: {
   save?: React.ReactNode;
   /** Job card: the technician column (who, clock, time, Choose / Change), from jobTechCells. */
   techCells?: Record<string, React.ReactNode>;
+  /** Job card (client, 5 Dec): the purchase orders each line is on, shown on the line with their status. */
+  poStatus?: Record<string, JobLinePo[]>;
+  /** Whether the line's purchase order opens (the user can see purchase orders). */
+  poLink?: boolean;
+  /** Job card (client, 5 Dec): Raise purchase order and the job's orders, right under the heading. */
+  toolbar?: React.ReactNode;
 }) {
   const isJob = p.owner.kind === "job";
   // UAT retest, 3 Dec: each line is linked to one of the customer's concerns, picked from a list (one concern: picked for you).
@@ -93,6 +101,7 @@ export function WorkLines(p: {
   return (
     <div className="card" id="lines">
       <h2>{isJob ? "Job lines" : "Work to quote"}</h2>
+      {p.toolbar}
       {/* Lines are changed in the table itself (UAT, 2 Dec): a line the customer has not answered can be edited in
           place, and the empty row at the bottom adds work: pick the work or part first, then qty and price. */}
       {/* UAT retest, 3 Dec: on a quotation, discount and stock details stay folded until asked for. */}
@@ -147,6 +156,7 @@ export function WorkLines(p: {
               );
             })()}<ItemTag t={p.tags ? tagOf(p.tags, l) : undefined} />
               <div className="small muted">{service ? "service item" : l.line_type === "outside" ? "outside work" : l.line_type}{l.bundle_group ? ` · from ${bundleName(l.bundle_id)}` : ""}{l.standard_hours ? ` · std ${D(l.standard_hours).toFixed(2)} h` : ""}</div>
+              {p.poStatus?.[l.id]?.length ? <div className="linepo">{p.poStatus[l.id].map((x, i) => <PoPill key={`${x.poId}-${i}`} p={x} link={!!p.poLink} />)}</div> : null}
               {l.extra_work && <span className="pill violet">Extra work{l.approval_status === "pending" ? ": waiting for the customer" : l.approval_status === "approved" ? ": customer approved" : ""}</span>}
               {l.below_margin && <span className="pill red">Needs manager approval: price below allowed level</span>}</td>
             <td className="small">{ed ? concernPick(`ln.${l.id}.for_request`, "save-quote", l.for_request ?? "", false) : (l.for_request ?? <span className="muted">Not linked</span>)}</td>

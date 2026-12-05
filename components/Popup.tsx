@@ -10,8 +10,10 @@ import { useBackdropClose } from "./backdrop";
  */
 const KEY = "sf-popup";
 
-export function Popup({ label, title, children, className, wide, id, noButton }: {
+export function Popup({ label, title, children, className, wide, id, noButton, side }: {
   label: React.ReactNode; title: string; children: React.ReactNode; className?: string; wide?: boolean; id?: string;
+  /** Client, 5 Dec: opens as a panel sliding in from the left edge instead of in the middle of the screen. */
+  side?: boolean;
   /** Opened only from elsewhere (a "#id" link, e.g. the next-step button at the bottom): no button of its own. */
   noButton?: boolean;
 }) {
@@ -54,7 +56,7 @@ export function Popup({ label, title, children, className, wide, id, noButton }:
   const backdrop = useBackdropClose(ref, close, busy);
   return (
     <>
-      <dialog ref={ref} className={`popup${wide ? " wide" : ""}`} aria-label={title} aria-busy={busy}
+      <dialog ref={ref} className={`popup${wide ? " wide" : ""}${side ? " slide" : ""}`} aria-label={title} aria-busy={busy}
         // Closed any way (×, outside click or Esc): forget "#id" so the same next-step button opens it again.
         onClose={() => { if (id && window.location.hash === `#${id}`) history.replaceState(history.state, "", window.location.pathname + window.location.search); }}
         {...backdrop}
