@@ -1,3 +1,4 @@
+import { PdfButton } from "@/components/PdfButton";
 import { requireCtx } from "@/lib/session";
 import { getOrder } from "@/lib/services/trade-sales";
 import { docHistory } from "@/lib/services/history";
@@ -28,6 +29,7 @@ export default async function TradeOrder({ params, searchParams }: { params: Pro
     <>
       <PageHead title={`${quote ? "Trade quotation" : "Sales order"} ${o.doc_no}`} sub={`${o.customer_name} · ${o.customer_no} · price level ${o.price_level} · ${Number(o.payment_terms_days) > 0 ? `${o.payment_terms_days} days credit` : "no credit terms"}`}>
         <Link className="btn ghost sm" href="/billing/trade">All trade orders</Link>
+        <PdfButton kind="sales_order" id={o.id} className="btn ghost sm" />
       </PageHead>
       <BillingTabs at="/billing/trade" />
       <Flash sp={sp} />
@@ -110,7 +112,7 @@ export default async function TradeOrder({ params, searchParams }: { params: Pro
           <table><thead><tr><th>Delivery note</th><th>When</th><th>By</th><th>Received by</th><th>Invoice</th><th><span className="vh">Print</span></th></tr></thead>
             <tbody>{g.notes.map((n) => (
               <tr key={n.id}><td>{n.doc_no}</td><td className="small">{dt(n.delivered_at)}</td><td className="small">{n.full_name}</td><td className="small">{n.received_by_name}</td>
-                <td>{n.invoice_no ? n.invoice_no : <span className="pill amber">Not invoiced</span>}</td><td><Link className="btn ghost sm" href={`/print/delivery-note/${n.id}`}>Print</Link></td></tr>
+                <td>{n.invoice_no ? n.invoice_no : <span className="pill amber">Not invoiced</span>}</td><td><Link className="btn ghost sm" href={`/print/delivery-note/${n.id}`}>Print</Link> <PdfButton kind="delivery_note" id={n.id} label="PDF" className="btn ghost sm" /></td></tr>
             ))}</tbody></table>
           {g.invoices.length > 0 && <p className="small" style={{ marginTop: 8 }}>Invoices: {g.invoices.map((i) => <span key={i.id} style={{ marginRight: 12 }}><Link href={`/invoices/${i.id}`}>{i.doc_no}</Link> <Money v={i.grand_total} /> due {day(i.due_date)}</span>)}</p>}
           {toInvoice && g.canEdit && g.showPrices && (

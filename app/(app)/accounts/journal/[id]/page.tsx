@@ -1,3 +1,4 @@
+import { PdfButton } from "@/components/PdfButton";
 import { requireCtx } from "@/lib/session";
 import { getJournal, SOURCE_NAMES } from "@/lib/services/financials";
 import { Link, Money, PageHead, d, dt } from "@/components/ui";
@@ -11,7 +12,7 @@ export default async function Journal({ params }: { params: Promise<{ id: string
   return (
     <>
       <PageHead title={`Journal ${j.doc_no}`} sub={`${SOURCE_NAMES[j.source_type] ?? j.source_type} · ${d(j.journal_date)} · ${j.branch_code} · posted by ${j.posted_by_name ?? "the system"} on ${dt(j.posted_at)}`}>
-        {j.link && <Link className="btn ghost" href={j.link}>Open the document</Link>}<PrintButton />
+        {j.link && <Link className="btn ghost" href={j.link}>Open the document</Link>}<PrintButton /><PdfButton kind="journal" id={j.id} className="btn ghost" />
       </PageHead>
       <div className="card">
         <p>{j.narration}</p>

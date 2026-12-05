@@ -1,3 +1,4 @@
+import { PdfButton } from "@/components/PdfButton";
 import { NameSelect } from "@/components/CarFields";
 import { KeepAbove } from "@/components/KeepAbove";
 import { PhotoUpload } from "@/components/PhotoUpload";
@@ -138,6 +139,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         <Link className="btn ghost sm" href={`/vehicles/${job.vehicle_id}`}>Vehicle page</Link>
         <details className="moreacts"><summary className="btn ghost sm">More actions</summary><div className="moremenu">
         <Link className="btn ghost sm" href={`/print/job-card/${job.id}`}>Print job card</Link>
+        <PdfButton kind="job_card" id={job.id} label="Job card PDF" className="btn ghost sm" />
         {poForm && <a className="btn ghost sm" href="#raise-po">Raise purchase order</a>}
         {/* UAT, 3 Dec: one button on the job card; other status moves live here. */}
         {canEdit && !draft && manual.length > 0 && <form action={statusAction} className="moves">

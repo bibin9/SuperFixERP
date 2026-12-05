@@ -1,3 +1,4 @@
+import { PdfButton } from "@/components/PdfButton";
 import { requireCtx } from "@/lib/session";
 import { receiptPrint } from "@/lib/services/print";
 import { displayName } from "@/lib/services/customers";
@@ -16,7 +17,7 @@ export default async function ReceiptPrint({ params }: { params: Promise<{ id: s
   const L = s.lang;
   return (
     <>
-      <div className="no-print row" style={{ marginBottom: 10 }}><PrintButton label="Print or save as PDF" /></div>
+      <div className="no-print row" style={{ marginBottom: 10 }}><PrintButton label="Print or save as PDF" /><PdfButton kind="receipt" id={id} /></div>
       <PrintPage lang={L}>
         <PrintHead s={s} title={r.kind === "advance" ? "advanceReceipt" : "receipt"} meta={<>
           <div><b>{r.doc_no}</b></div>

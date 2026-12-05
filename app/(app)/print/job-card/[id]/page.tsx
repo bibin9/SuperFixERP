@@ -1,3 +1,4 @@
+import { PdfButton } from "@/components/PdfButton";
 import { requireCtx } from "@/lib/session";
 import { jobCardPrint } from "@/lib/services/print";
 import { displayName } from "@/lib/services/customers";
@@ -68,7 +69,7 @@ export default async function JobCardPrint({ params }: { params: Promise<{ id: s
   const draft = !j.checked_in_at;
   return (
     <>
-      <div className="no-print row" style={{ marginBottom: 10 }}><PrintButton label="Print or save as PDF" /><Link className="btn ghost shrink" href={`/jobs/${id}`}>Back to the job card</Link></div>
+      <div className="no-print row" style={{ marginBottom: 10 }}><PrintButton label="Print or save as PDF" /><PdfButton kind="job_card" id={id} /><Link className="btn ghost shrink" href={`/jobs/${id}`}>Back to the job card</Link></div>
       <PrintPage lang={L} className="jobcard-print">
         <PrintHead s={s} title="jobCard" meta={<>
           <div className="jc-no">{j.doc_no}</div>

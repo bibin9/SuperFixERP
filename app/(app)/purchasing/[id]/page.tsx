@@ -1,3 +1,4 @@
+import { PdfButton } from "@/components/PdfButton";
 import { ScanBox } from "@/components/ScanBox";
 import { RecordHistory } from "@/components/RecordHistory";
 import { QuickAdd } from "@/components/QuickAdd";
@@ -39,7 +40,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
   const banks = canPay ? await bankAccounts(ctx) : [];
   return (
     <>
-      <PageHead title={`Purchase order ${po.doc_no}`} sub={`${po.supplier_name} · ${po.branch_code} · Order date ${po.doc_date ? d(String(po.doc_date).slice(0, 10)) : "—"}${po.terms ? ` · ${po.terms}` : ""}`}><Status s={po.stage ?? po.status} text={PO_STAGE_LABEL[po.stage]} />{po.pay_status && <Status s={po.pay_status} text={PAY_STATUS_LABEL[po.pay_status]} />}</PageHead>
+      <PageHead title={`Purchase order ${po.doc_no}`} sub={`${po.supplier_name} · ${po.branch_code} · Order date ${po.doc_date ? d(String(po.doc_date).slice(0, 10)) : "—"}${po.terms ? ` · ${po.terms}` : ""}`}><Status s={po.stage ?? po.status} text={PO_STAGE_LABEL[po.stage]} />{po.pay_status && <Status s={po.pay_status} text={PAY_STATUS_LABEL[po.pay_status]} />}<PdfButton kind="purchase_order" id={po.id} label="Download PO as PDF" className="btn ghost sm" /></PageHead>
       <PurchTabs at="/purchasing" />
       <Flash sp={sp} />
       {/* Client, 4 Dec: once the order is saved, two plain next steps: receive the goods now, or keep it pending receipt. */}
@@ -155,7 +156,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
         <div className="card"><h2>Receipts</h2>
           <table><tbody>{grns.map((g) => {
             const gl = grnLines.filter((x) => x.grn_id === g.id && D(x.returnable).gt(0));
-            return <tr key={g.id}><td>{g.doc_no}</td><td className="small">{g.delivery_note}</td><td className="small">{g.full_name}</td><td className="small muted">{dt(g.received_at)}</td>
+            return <tr key={g.id}><td>{g.doc_no} <PdfButton kind="grn" id={g.id} label="PDF" className="btn ghost sm" /></td><td className="small">{g.delivery_note}</td><td className="small">{g.full_name}</td><td className="small muted">{dt(g.received_at)}</td>
               <td>{gl.length > 0 && (can(ctx, "stock", "create", b) || can(ctx, "purchasing", "edit", b)) && <Popup id={`return-${g.id}`} title={`Return to supplier: ${g.doc_no}`} label="Return to supplier" className="btn ghost sm">
                 <form action={poStepAction}>
                   <input type="hidden" name="po_id" value={po.id} /><input type="hidden" name="grn_id" value={g.id} />
@@ -172,7 +173,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
               </Popup>}</td></tr>;
           })}</tbody></table>
           {!grns.length && <p className="muted small">Nothing received yet.</p>}
-          {returns.length > 0 && <><h3>Returned to the supplier</h3><table><tbody>{returns.map((r) => <tr key={r.id}><td>{r.doc_no}</td><td className="small">from {r.grn_no}</td><td className="small">{r.reason_name}{r.note ? `: ${r.note}` : ""}</td><td className="small">{r.full_name}</td><td className="small muted">{dt(r.created_at)}</td></tr>)}</tbody></table></>}
+          {returns.length > 0 && <><h3>Returned to the supplier</h3><table><tbody>{returns.map((r) => <tr key={r.id}><td>{r.doc_no} <PdfButton kind="supplier_return" id={r.id} label="PDF" className="btn ghost sm" /></td><td className="small">from {r.grn_no}</td><td className="small">{r.reason_name}{r.note ? `: ${r.note}` : ""}</td><td className="small">{r.full_name}</td><td className="small muted">{dt(r.created_at)}</td></tr>)}</tbody></table></>}
         </div>
         <div className="card"><h2>Approval history</h2>
           <table><tbody>{approvals.map((a) => <tr key={a.id}><td>{label(a.action)}</td><td>{a.step_name ?? ""}</td><td>{a.full_name}</td><td className="small">{a.comment}</td><td className="small muted">{dt(a.at)}</td></tr>)}</tbody></table>
@@ -193,7 +194,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
           <div>
             <h3>Advances paid against this order</h3>
             {money.advances.length ? <table><thead><tr><th>Payment</th><th>Date</th><th>Method</th>{cost && <th className="num">Paid</th>}{cost && <th className="num">Not used yet</th>}</tr></thead>
-              <tbody>{money.advances.map((a) => <tr key={a.id}><td>{a.doc_no}{a.cheque_status === "cancelled" && <span className="pill red">cancelled</span>}</td><td className="small">{dt(a.doc_date)}</td><td className="small">{label(a.method)}{a.cheque_no ? ` ${a.cheque_no}` : a.reference ? ` · ${a.reference}` : ""}</td>
+              <tbody>{money.advances.map((a) => <tr key={a.id}><td>{a.doc_no}{a.cheque_status === "cancelled" && <span className="pill red">cancelled</span>} <PdfButton kind="supplier_payment" id={a.id} label="PDF" className="btn ghost sm" /></td><td className="small">{dt(a.doc_date)}</td><td className="small">{label(a.method)}{a.cheque_no ? ` ${a.cheque_no}` : a.reference ? ` · ${a.reference}` : ""}</td>
                 {cost && <td className="num"><Money v={a.amount} /></td>}{cost && <td className="num"><Money v={a.on_account} /></td>}</tr>)}</tbody></table>
               : <p className="small muted">No advance paid.</p>}
             {canPay && <p className="small muted">To pay an advance, use <a href="#po-actions">Pay advance to supplier</a> with the order&apos;s buttons above.</p>}
