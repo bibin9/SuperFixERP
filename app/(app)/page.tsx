@@ -7,6 +7,9 @@ import { whatsappAction } from "@/app/actions";
 import { canSee, roleAt, can, canAnywhere } from "@/lib/access";
 import { Link, Money, Status, dt, PageHead } from "@/components/ui";
 import { STATUS_LABEL } from "@/lib/services/jobs";
+import { homeBoards } from "@/lib/services/workshop";
+import { AutoRefresh } from "@/components/AutoRefresh";
+import { BoardTiles } from "./workshop/BoardTiles";
 
 export default async function Home({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
@@ -27,8 +30,9 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
   // UAT, 3 Dec: Procurement Home shows the store and buying work, each tile with its count.
   const storeRole = ["procurement", "purchasing", "stock_keeper"];
   const store = (storeRole.includes(roleAt(ctx, ctx.currentBranchId)?.roleCode ?? "") || storeRole.includes(roleAt(ctx, null)?.roleCode ?? "")) && (any("stock") || any("purchasing"));
-  if (store && !sp.scope && !sp.view) return <ProcurementHome name={ctx.fullName.split(" ")[0]} n={await procurementCounts(ctx)} stock={any("stock")} buy={any("purchasing")} />;
-  if (Object.values(tiles).some(Boolean) && !sp.scope && !sp.view) return <BranchHome name={ctx.fullName.split(" ")[0]} t={tiles} />;
+  // 5 Dec: the workshop board of the current branch sits under the Home tiles for anyone who may see it.
+  if (store && !sp.scope && !sp.view) return <><ProcurementHome name={ctx.fullName.split(" ")[0]} n={await procurementCounts(ctx)} stock={any("stock")} buy={any("purchasing")} /><HomeBoard w={await homeBoards(ctx)} /></>;
+  if (Object.values(tiles).some(Boolean) && !sp.scope && !sp.view) return <><BranchHome name={ctx.fullName.split(" ")[0]} t={tiles} /><HomeBoard w={await homeBoards(ctx)} /></>;
   const scope = ctx.allBranches && ctx.viewAll !== false && sp.scope !== "current" ? "all" : "current";
   const [d, m] = await Promise.all([dashboard(ctx, scope), myDay(ctx, scope)]);
   const front = can(ctx, "customers", "view") || can(ctx, "jobs", "view");
@@ -164,5 +168,24 @@ function ProcurementHome({ name, n, stock, buy }: { name: string; n: { parts: nu
         {stock && <Link href="/stock/reorder" className="card qa"><span className="qi violet"><Icon name="alert" /></span><b>Low stock <Cnt v={n.low} /></b><span>Parts at or below the reorder level: replenish them</span></Link>}
       </div>
     </>
+  );
+}
+
+/** The workshop board (same tiles as Workshop, Workshop board) on Home; each tile opens its job card. */
+function HomeBoard({ w }: { w: Awaited<ReturnType<typeof homeBoards>> }) {
+  if (!w) return null;
+  return (
+    <section className="home-board" data-testid="home-board" style={{ marginTop: 22 }}>
+      <AutoRefresh seconds={w.refresh} />
+      <div className="needs-head"><h2>Workshop board{w.all ? " · all branches" : ""}</h2><Link className="btn ghost sm" href="/workshop">Open full board</Link></div>
+      <p className="small"><span className="pill green">On time</span> <span className="pill amber">Due soon</span> <span className="pill red">Late in the workshop</span> · cars under Ready are waiting for the customer, not late.</p>
+      {!w.boards.length && <p className="muted">No cars in the workshop{w.all ? " at any branch" : ""}.</p>}
+      {w.boards.map((b) => (
+        <div key={b.branch.id} data-testid="home-board-branch" style={{ marginBottom: 12 }}>
+          <h3 style={{ fontSize: 16, margin: "8px 0" }}>{b.branch.code} · {b.branch.name_en}</h3>
+          <BoardTiles jobs={b.jobs} link />
+        </div>
+      ))}
+    </section>
   );
 }
