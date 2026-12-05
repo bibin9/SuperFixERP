@@ -135,3 +135,19 @@ export async function linkConcernAction(fd: FormData) {
     return withQ(b, "ok", `Linked to "${concern}"`);
   });
 }
+
+/** Client, 5 Dec: a purchase order raised from the job card's side panel, for the lines ticked there. */
+export async function raiseJobPoAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const jobId = String(fd.get("job_id"));
+  const b = back(fd, `/jobs/${jobId}`);
+  await run(b, async () => {
+    const { raiseJobPo } = await import("@/lib/services/job-po");
+    const r = await raiseJobPo(ctx, jobId, obj(fd), fd.get("save") === "1");
+    if (r.noCost) return withQ(b, "ok", `Purchase order ${r.docNo} made as a draft: a line has no cost yet, so put in the price on the order and save it`);
+    return withQ(b, "ok", r.status === "draft" ? `Purchase order ${r.docNo} saved as a draft. Open it from the line to finish and place it`
+      : r.status === "approved" ? `Purchase order ${r.docNo} placed. Its status shows on the job lines; when the goods arrive they are kept for this job`
+        : r.headOffice ? `Purchase order ${r.docNo} is above the branch limit, so it went to head office (Procurement) for approval`
+          : `Purchase order ${r.docNo} raised and waiting for approval`);
+  });
+}
