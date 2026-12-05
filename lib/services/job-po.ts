@@ -36,6 +36,12 @@ const LINE_SQL = `
      AND l.line_type IN ('part','consumable','outside') AND coalesce(i.item_type, '') <> 'service'
    ORDER BY l.line_no`;
 
+/**
+ * Client, 5 Dec ("Raise purchase order: no need once we raised it"): a line still needs ordering when part of it is not
+ * on order yet and it is either a part short at this branch or outside work. A part in stock here needs no order.
+ */
+export const needsOrder = (l: JobPoCandidate) => D(l.open).gt(0) && !l.sourcedBy && (l.lineType === "outside" || D(l.shortHere).gt(0));
+
 /** Job statuses in which parts and outside work can still be ordered for the job. */
 export const JOB_PO_OPEN = ["approved", "awaiting_parts", "in_progress", "quality_check", "ready"];
 
@@ -146,6 +152,10 @@ export type JobPartPo = JobLinePo & { poLineId: string; toReceive: string; unitP
 export type JobPartRow = {
   id: string; lineNo: number; description: string; partNo: string | null; lineType: string; approval: string;
   stock: boolean; qty: string; issued: string; short: string; transfer: { id: string; docNo: string; status: string } | null; pos: JobPartPo[];
+  /** Other branches' free stock of the part (client, 5 Dec: "received but not in stock": it may be at another branch). */
+  elsewhere: { branchId: string; code: string; free: string }[];
+  /** Orders for this stock part received as a typed (non-stock) line: no stock came in, so there is nothing to issue. */
+  typedReceipts: string[];
 };
 
 /**
@@ -156,6 +166,8 @@ export async function jobPartsFlow(ctx: Ctx, jobId: string) {
   return withTx(ctx, async (c) => {
     const j = (await c.query("SELECT id, branch_id, status FROM job_card WHERE id = $1", [jobId])).rows[0];
     if (!j) throw notFound("Job card");
+    // A technician opens the job cards they work on (workshop view): they see the parts too, without any buttons.
+    if (!can(ctx, "jobs", "view", j.branch_id) && !can(ctx, "stock", "view", j.branch_id) && !can(ctx, "workshop", "view", j.branch_id)) throw forbidden();
     const seeCost = canSee(ctx, "purchase_cost", j.branch_id);
     const lines = (await c.query(
       `SELECT l.id, l.line_no, l.description, l.line_type, l.item_id, l.approval_status, l.qty, l.issued_qty, i.part_no, i.item_type,
@@ -172,10 +184,21 @@ export async function jobPartsFlow(ctx: Ctx, jobId: string) {
                 WHERE ar.doc_type = 'purchase_order' AND ar.doc_id = p.id AND at.status = 'pending' ORDER BY at.created_at DESC LIMIT 1) waiting
          FROM po_line pl JOIN purchase_order p ON p.id = pl.po_id JOIN supplier s ON s.id = p.supplier_id JOIN job_line l ON l.id = pl.job_line_id
         WHERE l.job_card_id = $1 ORDER BY p.created_at, pl.line_no`, [jobId])).rows;
+    const items = [...new Set(lines.filter((l) => l.item_id).map((l) => l.item_id))];
+    const free = items.length ? (await c.query(
+      `SELECT sb.item_id, sb.branch_id, b.code, (sb.on_hand - sb.committed - sb.reserved)::text free FROM stock_balance sb JOIN branch b ON b.id = sb.branch_id
+        WHERE sb.item_id = ANY($1::uuid[]) AND sb.branch_id <> $2 AND b.active AND sb.on_hand - sb.committed - sb.reserved > 0
+        ORDER BY sb.on_hand - sb.committed - sb.reserved DESC`, [items, j.branch_id])).rows : [];
+    const typed = (await c.query(
+      `SELECT pl.job_line_id, p.doc_no FROM po_line pl JOIN purchase_order p ON p.id = pl.po_id JOIN job_line l ON l.id = pl.job_line_id
+         LEFT JOIN item pi ON pi.id = pl.item_id
+        WHERE l.job_card_id = $1 AND l.item_id IS NOT NULL AND pl.received_qty > 0 AND (pl.item_id IS NULL OR pi.item_type IN ('non_stock','service'))`, [jobId])).rows;
     const rows: JobPartRow[] = lines.map((l) => ({
       id: l.id, lineNo: l.line_no, description: l.description, partNo: l.part_no ?? null, lineType: l.line_type, approval: l.approval_status,
       stock: !!l.item_id && !["non_stock", "service"].includes(l.item_type ?? ""), qty: D(l.qty).toString(), issued: D(l.issued_qty).toString(),
       short: D(l.back_ordered).toString(), transfer: l.transfer_id ? { id: l.transfer_id, docNo: l.transfer_no, status: l.transfer_status } : null,
+      elsewhere: free.filter((f) => f.item_id === l.item_id).map((f) => ({ branchId: f.branch_id, code: f.code, free: D(f.free).toString() })),
+      typedReceipts: typed.filter((t) => t.job_line_id === l.id).map((t) => t.doc_no),
       pos: pos.filter((p) => p.job_line_id === l.id).map((p) => ({
         poId: p.po_id, poLineId: p.po_line_id, docNo: p.doc_no, status: p.status, supplier: p.supplier, waiting: p.waiting ?? null,
         qty: D(p.qty).toString(), received: D(p.received_qty).toString(), toReceive: D(p.qty).minus(p.received_qty).toString(),
@@ -187,12 +210,13 @@ export async function jobPartsFlow(ctx: Ctx, jobId: string) {
       canOrder: can(ctx, "purchasing", "create", j.branch_id),
       canReceive: can(ctx, "stock", "create", j.branch_id) || can(ctx, "purchasing", "edit", j.branch_id),
       canIssue: can(ctx, "stock", "edit", j.branch_id),
+      canTransfer: can(ctx, "stock", "create", j.branch_id),
     };
   });
 }
 
 /** The one next step of a line, in plain words, and which button the panel shows for it. */
-export type PartStep = { text: string; tone: "green" | "amber" | "blue" | "grey"; action: "none" | "order" | "place" | "receive" | "issue" | "transfer"; po?: JobPartPo };
+export type PartStep = { text: string; tone: "green" | "amber" | "blue" | "grey"; action: "none" | "order" | "place" | "receive" | "issue" | "transfer" | "transfer_receive"; po?: JobPartPo };
 
 export function partNextStep(r: JobPartRow): PartStep {
   const live = r.pos.filter((p) => !["cancelled", "rejected"].includes(p.status));
@@ -206,7 +230,10 @@ export function partNextStep(r: JobPartRow): PartStep {
   if (arriving) return { text: `Ordered on ${arriving.docNo}: when it arrives, receive it here`, tone: "blue", action: "receive", po: arriving };
   if (draft) return { text: `Order ${draft.docNo} is a draft: place it`, tone: "amber", action: "place", po: draft };
   if (pending) return { text: `Order ${pending.docNo} is waiting for approval${pending.waiting ? ` (${pending.waiting})` : ""}`, tone: "amber", action: "none", po: pending };
-  if (r.transfer && r.transfer.status !== "received") return { text: `Coming from another branch on transfer ${r.transfer.docNo}`, tone: "blue", action: "transfer" };
+  if (r.transfer && r.transfer.status === "dispatched") return { text: `Transfer ${r.transfer.docNo} is on its way: when it arrives, receive it here`, tone: "blue", action: "transfer_receive" };
+  if (r.transfer && r.transfer.status !== "received") return { text: `Coming from another branch on transfer ${r.transfer.docNo} (${r.transfer.status === "requested" ? "waiting for that branch to approve" : "that branch is picking it"})`, tone: "blue", action: "transfer" };
+  if (r.stock && D(r.short).gt(0) && r.typedReceipts.length) return { text: "Received as a typed line: no stock came in", tone: "amber", action: "none" };
+  if (r.stock && D(r.short).gt(0) && r.elsewhere.length) return { text: `Not in stock here (${r.short} short), but ${r.elsewhere.map((e) => `${e.code} has ${e.free}`).join(", ")}: ask for a transfer, or order it`, tone: "amber", action: "order" };
   if (r.stock && D(r.short).gt(0)) return { text: `Not in stock here (${r.short} short): order it`, tone: "amber", action: "order" };
   if (r.stock) return { text: `In stock: issue ${toIssue.toString()} to the job`, tone: "blue", action: "issue" };
   return { text: "Outside work: order it from the supplier if it is bought in", tone: "grey", action: "order" };

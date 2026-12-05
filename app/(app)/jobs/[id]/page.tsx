@@ -39,7 +39,7 @@ import { requestsOf } from "@/lib/services/quote-flow";
 import { technicianGaps, techniciansAt } from "@/lib/services/technicians";
 import { PR_STAGE_SQL, PR_UNDECIDED } from "@/lib/services/workshop";
 import { jobSourcing } from "@/lib/services/part-sourcing";
-import { jobLinePos, jobPoForm, jobPartsFlow } from "@/lib/services/job-po";
+import { jobLinePos, jobPoForm, jobPartsFlow, needsOrder } from "@/lib/services/job-po";
 import { JobPoBar } from "@/components/JobPoPanel";
 
 export default async function JobPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
@@ -98,7 +98,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   // Client, 5 Dec: purchase orders are raised from the job card (side panel) and their status shows on each line.
   const [linePos, poForm] = await Promise.all([jobLinePos(ctx, id), jobPoForm(ctx, id)]);
   // Client, 5 Dec: ordered, received and issued for every part, with the next button, in one panel on the job card.
-  const parts = canEdit || canIssue || can(ctx, "purchasing", "create", b) ? await jobPartsFlow(ctx, id) : null;
+  // Everyone who can open the job sees where its parts are; only the buttons follow each person's permissions.
+  const parts = await jobPartsFlow(ctx, id);
   const poLink = canAnywhere(ctx, "purchasing", "view");
   const left = job.status === "in_progress" ? await withTx(ctx, (c) => unfinishedWork(c, id)) : [];
   // UAT, 3 Dec ("issue parts coming where?"): one press in the next-step spot issues every approved part in stock,
@@ -140,7 +141,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         <Link className="btn ghost sm" href={`/vehicles/${job.vehicle_id}`}>Vehicle page</Link>
         <details className="moreacts"><summary className="btn ghost sm">More actions</summary><div className="moremenu">
         <Link className="btn ghost sm" href={`/print/job-card/${job.id}`}>Print job card</Link>
-        {poForm && poForm.lines.some((l) => D(l.open).gt(0) && !l.sourcedBy) && <a className="btn ghost sm" href="#raise-po">Raise purchase order</a>}
+        {poForm && poForm.lines.some(needsOrder) && <a className="btn ghost sm" href="#raise-po">Raise purchase order</a>}
         {parts && parts.rows.length > 0 && <a className="btn ghost sm" href="#job-parts">Parts: order, receive, issue</a>}
         {/* UAT, 3 Dec: one button on the job card; other status moves live here. */}
         {canEdit && !draft && manual.length > 0 && <form action={statusAction} className="moves">

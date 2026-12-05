@@ -151,3 +151,14 @@ export async function raiseJobPoAction(fd: FormData) {
           : `Purchase order ${r.docNo} raised and waiting for approval`);
   });
 }
+
+/** Client, 5 Dec: a transfer for a job's part received from the job card's Parts panel (the whole dispatched quantity). */
+export async function receiveJobTransferAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const b = back(fd);
+  await run(b, async () => {
+    const { receiveTransfer } = await import("@/lib/services/stock-ops");
+    await receiveTransfer(ctx, String(fd.get("transfer_id")), {}, {});
+    return withQ(b, "ok", "Transfer received: the part is in stock here and kept for this job. Now issue it to the job");
+  });
+}

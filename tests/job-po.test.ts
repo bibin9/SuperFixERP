@@ -12,7 +12,7 @@ import { createEnquiry } from "../lib/services/enquiries";
 import { saveQuotation, recordDecisionsByStaff } from "../lib/services/quotations";
 import { createQuotation } from "../lib/services/quote-flow";
 import { jobSourcing } from "../lib/services/part-sourcing";
-import { jobPoForm, raiseJobPo, jobLinePos, poLineText, jobPartsFlow, partNextStep } from "../lib/services/job-po";
+import { jobPoForm, raiseJobPo, jobLinePos, poLineText, jobPartsFlow, partNextStep, needsOrder } from "../lib/services/job-po";
 import { issueToJobLine } from "../lib/services/stock";
 import * as pu from "../lib/services/purchasing";
 
@@ -64,6 +64,7 @@ test("the side panel offers the part and outside-work lines (not labour), with w
   assert.equal(p.open, "2");
   assert.equal(p.supplierId, supplier, "the part's preferred supplier is suggested");
   assert.equal(p.unitCost, "80.00", "its known cost is filled in");
+  assert.ok(needsOrder(p), "short here: Raise purchase order is offered");
   // A technician does not raise orders: no panel.
   assert.equal(await jobPoForm(await ctxFor("ramesh", "YAS"), j.id), null);
 });
@@ -109,6 +110,7 @@ test("one order for the ticked lines: linked to the job, the short part waits fo
 test("more than is left is refused; a draft is kept as a draft; a cancelled order frees the line again", async () => {
   const { job: j, part, outside } = await job("JPO-3", 5);
   const yousef = await ctxFor("yousef", "YAS");
+  assert.ok(!needsOrder((await jobPoForm(yousef, j.id))!.lines.find((l) => l.id === part)!), "in stock here: no Raise purchase order needed for it");
   await fails(raiseJobPo(yousef, j.id, { supplier_id: supplier, [`pick.${part}`]: "on", [`qty.${part}`]: "3" }, true), /only 2 is left/);
   const d = await raiseJobPo(yousef, j.id, { supplier_id: supplier, [`pick.${part}`]: "on", [`qty.${part}`]: "1", [`price.${part}`]: "70" }, false);
   assert.equal(d.status, "draft");
@@ -160,4 +162,42 @@ test("the parts panel walks each line through order, receive and issue with one 
   // Everything ordered: the Raise purchase order form has nothing left to order.
   const f = await jobPoForm(yousef, j.id);
   assert.ok(f!.lines.every((l) => Number(l.open) === 0));
+});
+
+test("stuck cases on the parts panel: the part at another branch (transfer, then receive it here), a typed receipt, no store permission", async () => {
+  const qus = await branchId("QUS");
+  const { job: j, part } = await job("JPO-6", 0);
+  await adminQuery("INSERT INTO stock_balance (item_id, branch_id, on_hand, avg_cost) SELECT item_id, $2, 5, 80 FROM job_line WHERE id = $1", [part, qus]);
+  const admin = await ctxFor("admin", "YAS");
+  const row = async () => (await jobPartsFlow(admin, j.id)).rows.find((r) => r.id === part)!;
+  let r = await row();
+  assert.deepEqual(r.elsewhere.map((e) => [e.code, e.free]), [["QUS", "5"]]);
+  assert.match(partNextStep(r).text, /QUS has 5: ask for a transfer, or order it/);
+  const { requestPartFromBranch } = await import("../lib/services/part-sourcing");
+  const so = await import("../lib/services/stock-ops");
+  const t = await requestPartFromBranch(admin, part, qus);
+  const tid = (await adminQuery("SELECT id FROM transfer WHERE doc_no = $1", [t.docNo]))[0].id;
+  assert.equal(partNextStep(await row()).action, "transfer", "requested: waiting for the other branch");
+  const task = (await adminQuery(`SELECT t.id FROM approval_task t JOIN approval_request r ON r.id = t.request_id WHERE r.doc_type = 'stock_transfer' AND r.doc_id = $1 AND t.status = 'pending'`, [tid]))[0];
+  if (task) { const { act } = await import("../lib/services/workflow"); await act(await ctxFor("omar", "QUS"), task.id, "approved"); }
+  assert.equal((await adminQuery("SELECT status FROM transfer WHERE id = $1", [tid]))[0].status, "approved");
+  {
+    await so.dispatchTransfer(await ctxFor("omar", "QUS"), tid);
+    r = await row();
+    assert.equal(partNextStep(r).action, "transfer_receive");
+    await so.receiveTransfer(admin, tid, {}, {});
+    assert.equal(partNextStep(await row()).action, "issue", "received from the other branch: issue it");
+  }
+  // A purchase for a stock part received as a typed line: the panel says why nothing can be issued.
+  const k = await job("JPO-7", 0);
+  const yousef = await ctxFor("yousef", "YAS");
+  const po = await pu.createPo(yousef, { supplier_id: supplier });
+  await adminQuery("INSERT INTO po_line (po_id, branch_id, line_no, description, qty, unit_price, discount, vat_code, net_amount, vat_amount, line_total, job_line_id, received_qty) VALUES ($1,$2,1,'Brake pads',2,10,0,'SR',20,1,21,$3,2)", [po.id, yas, k.part]);
+  const kr = (await jobPartsFlow(yousef, k.job.id)).rows.find((x) => x.id === k.part)!;
+  assert.deepEqual(kr.typedReceipts, [po.docNo]);
+  // No store permission: the panel is still shown to the advisor, without the store's buttons.
+  // A technician sees the parts of a job (read only): no buttons, and the job card still opens for them.
+  const tech = await jobPartsFlow(await ctxFor("ramesh", "YAS"), k.job.id);
+  assert.ok(tech.rows.some((r) => r.id === k.part));
+  assert.ok(!tech.canIssue && !tech.canOrder && !tech.canReceive && !tech.canTransfer);
 });
