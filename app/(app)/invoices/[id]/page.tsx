@@ -1,13 +1,12 @@
 import { PdfButton } from "@/components/PdfButton";
 import { RecordHistory } from "@/components/RecordHistory";
 import { docHistory } from "@/lib/services/history";
-import crypto from "node:crypto";
 import { headers } from "next/headers";
 import { requireCtx } from "@/lib/session";
 import { getInvoice } from "@/lib/services/billing";
 import { masters } from "@/lib/services/masters";
 import { can } from "@/lib/access";
-import { receiptAction, applyAdvanceAction, invoiceWhatsappAction } from "@/app/actions-billing";
+import { applyAdvanceAction, invoiceWhatsappAction } from "@/app/actions-billing";
 import { Flash, Link, Money, Status, d, dt } from "@/components/ui";
 import { InvoiceDoc } from "@/components/InvoiceDoc";
 import { ManualMessage } from "@/components/ManualMessage";
@@ -15,6 +14,7 @@ import { PrintButton } from "@/components/PrintButton";
 import { D } from "@/lib/money";
 import { withTx } from "@/lib/db";
 import { KeepAbove } from "@/components/KeepAbove";
+import { PaymentForm } from "@/components/PaymentForm";
 
 const ymd = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v ?? ""));
 
@@ -45,28 +45,12 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
           {!receipts.length && !applied.length && <p className="small muted">No payments yet.</p>}
           <table><tbody>
             {receipts.map((r) => (
-              <tr key={r.doc_no + r.reversed}><td><Link href={`/print/receipt/${r.id}`} title="Print the receipt">{r.doc_no}</Link></td><td>{r.method_name ?? r.method}{r.cheque_no && <> · cheque {r.cheque_no} <Status s={r.cheque_status} /></>}</td><td>{d(ymd(r.doc_date))}</td>
+              <tr key={r.doc_no + r.reversed}><td><Link href={`/print/receipt/${r.id}`} title="Print the receipt">{r.doc_no}</Link></td><td>{r.method_name ?? r.method}{r.cheque_no && <> · cheque {r.cheque_no} <Status s={r.cheque_status} /></>}{(r.card_type_name || r.card_last4) && <> · {[r.card_type_name, r.card_last4 && `•••• ${r.card_last4}`].filter(Boolean).join(" ")}</>}{r.split_group && <span className="small muted"> · part of a split payment</span>}</td><td>{d(ymd(r.doc_date))}</td>
                 <td className="num">{r.reversed ? <s><Money v={r.amount} /></s> : <Money v={r.amount} />}</td></tr>))}
             {applied.map((a, k) => <tr key={`ap${k}`}><td>{a.source_no}</td><td>{a.source === "credit_note" ? "Credit held for the customer" : "Advance applied"}</td><td>{dt(a.applied_at)}</td><td className="num"><Money v={a.amount} /></td></tr>)}
           </tbody></table>
           {canTake && open.gt(0) && (
-            <form action={receiptAction} id="payment-form" style={{ marginTop: 10 }}>
-              <input type="hidden" name="invoice_id" value={id} /><input type="hidden" name="idempotency_key" value={crypto.randomUUID()} />
-              <div className="row">
-                <div className="field"><label>Method</label><select name="method">{m.paymentMethods.map((pm) => <option key={pm.code} value={pm.code}>{pm.name}{pm.needs_reference ? " (reference needed)" : ""}</option>)}</select></div>
-                <div className="field"><label>Amount (AED)</label><input name="amount" defaultValue={open.toFixed(2)} inputMode="decimal" /></div>
-                <div className="field"><label>Reference</label><input name="reference" placeholder="Card slip or transfer reference" /></div>
-              </div>
-              <details><summary className="small">Cheque details (needed for a cheque)</summary>
-                <div className="row">
-                  <div className="field"><label>Cheque number</label><input name="cheque_no" /></div>
-                  <div className="field"><label>Bank</label><input name="cheque_bank" /></div>
-                  <div className="field"><label>Cheque date</label><input name="cheque_date" type="date" /></div>
-                </div>
-              </details>
-              <button className="btn green" style={{ marginTop: 8 }}>Record payment</button>
-              <span className="small muted"> Paying more than is open keeps the rest on the customer&apos;s account.</span>
-            </form>
+            <PaymentForm invoiceId={id} open={open.toFixed(2)} methods={m.paymentMethods} cardTypes={m.cardTypes} />
           )}
           {canTake && open.gt(0) && advances.length > 0 && (
             <form action={applyAdvanceAction} className="row" style={{ marginTop: 12 }}>

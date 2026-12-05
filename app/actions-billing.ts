@@ -11,7 +11,19 @@ import { notFound } from "@/lib/errors";
 const back = (fd: FormData, fallback = "/") => String(fd.get("$back") || fallback);
 const pay = (f: Record<string, string>): bl.PayIn => ({
   method: f.method, amount: f.amount, reference: f.reference, cheque_no: f.cheque_no, cheque_bank: f.cheque_bank, cheque_date: f.cheque_date || undefined, idempotency_key: f.idempotency_key,
+  card_type: f.card_type, card_last4: f.card_last4,
 });
+/** Client, 5 Dec: the extra lines of a split payment (p2_*, p3_* …); a line left without an amount is ignored. */
+const splitLines = (f: Record<string, string>) => {
+  const out: Omit<bl.PayIn, "idempotency_key">[] = [];
+  for (let n = 2; n <= 5; n++) {
+    const g = (k: string) => f[`p${n}_${k}`];
+    if (!g("method") || !String(g("amount") ?? "").trim()) continue;
+    out.push({ method: g("method"), amount: g("amount"), reference: g("reference"), cheque_no: g("cheque_no"), cheque_bank: g("cheque_bank"), cheque_date: g("cheque_date") || undefined,
+      card_type: g("card_type"), card_last4: g("card_last4") });
+  }
+  return out;
+};
 const origin = async () => {
   const h = await headers();
   const host = (h.get("host") ?? "localhost:3000").replace(/[^a-zA-Z0-9.:-]/g, "");
@@ -101,8 +113,18 @@ export async function postInvoiceAction(fd: FormData) {
 export async function receiptAction(fd: FormData) {
   const ctx = await requireCtx();
   const f = obj(fd);
-  await run(`/invoices/${f.invoice_id}`, async () => {
+  // Client, 5 Dec: taken from the job card's Take payment popup, the user goes back to the job card.
+  const fromJob = String(fd.get("$back") ?? "");
+  const back = fromJob.startsWith("/jobs/") ? fromJob : `/invoices/${f.invoice_id}`;
+  const more = splitLines(f);
+  await run(back, async () => {
+    if (more.length) {
+      const s = await bl.recordSplitReceipt(ctx, { invoice_id: f.invoice_id, idempotency_key: f.idempotency_key, parts: [pay(f), ...more] });
+      const list = s.receipts.map((r) => `${r.docNo} (AED ${r.amount})`).join(", ");
+      return withQ(back.split("#")[0], "ok", `Split payment posted: receipts ${list}${Number(s.onAccount) > 0 ? `; AED ${s.onAccount} kept on the customer's account` : ""}`);
+    }
     const r = await bl.recordReceipt(ctx, { ...pay(f), invoice_id: f.invoice_id });
+    if (back !== `/invoices/${f.invoice_id}`) return withQ(back.split("#")[0], "ok", `Receipt ${r.docNo} posted${Number(r.onAccount) > 0 ? `; AED ${r.onAccount} kept on the customer's account` : ""}`);
     return `/invoices/${f.invoice_id}?ok=${encodeURIComponent(`Receipt ${r.docNo} posted${Number(r.onAccount) > 0 ? `; AED ${r.onAccount} kept on the customer's account` : ""}`)}`;
   });
 }

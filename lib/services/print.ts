@@ -109,7 +109,7 @@ export async function jobCardPrint(ctx: Ctx, jobId: string) {
 export async function receiptPrint(ctx: Ctx, receiptId: string) {
   return withTx(ctx, async (c) => {
     const r = (await c.query(
-      `SELECT r.*, pm.name method_name, c.customer_type, c.title, c.first_name, c.last_name, c.company_name, c.name_ar customer_name_ar, c.mobile, c.trn customer_trn,
+      `SELECT r.*, pm.name method_name, (SELECT name_en FROM lookup_value WHERE list = 'card_type' AND code = r.card_type) card_type_name, c.customer_type, c.title, c.first_name, c.last_name, c.company_name, c.name_ar customer_name_ar, c.mobile, c.trn customer_trn,
               j.doc_no job_no
          FROM receipt r JOIN customer c ON c.id = r.customer_id LEFT JOIN payment_method pm ON pm.code = r.method LEFT JOIN job_card j ON j.id = r.job_card_id
         WHERE r.id = $1`, [receiptId])).rows[0];
