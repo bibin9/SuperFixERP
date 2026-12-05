@@ -138,3 +138,76 @@ export async function raiseJobPo(ctx: Ctx, jobId: string, f: Record<string, unkn
       noCost: save && zero, headOffice: status !== "approved" && status !== "draft" && limit !== null && D(total).gt(limit) };
   });
 }
+
+/** One order line of a job line, with what is still to arrive (client, 5 Dec: receive it from the job card). */
+export type JobPartPo = JobLinePo & { poLineId: string; toReceive: string; unitPrice: string | null };
+
+/** A part, consumable or outside-work line of a job, with each step: ordered, received, issued. */
+export type JobPartRow = {
+  id: string; lineNo: number; description: string; partNo: string | null; lineType: string; approval: string;
+  stock: boolean; qty: string; issued: string; short: string; transfer: { id: string; docNo: string; status: string } | null; pos: JobPartPo[];
+};
+
+/**
+ * Client, 5 Dec ("moving around multiple places, getting confused"): the whole parts story of a job on one panel of
+ * the job card: what is ordered, what has arrived and what is issued to the job, with the next button for each line.
+ */
+export async function jobPartsFlow(ctx: Ctx, jobId: string) {
+  return withTx(ctx, async (c) => {
+    const j = (await c.query("SELECT id, branch_id, status FROM job_card WHERE id = $1", [jobId])).rows[0];
+    if (!j) throw notFound("Job card");
+    const seeCost = canSee(ctx, "purchase_cost", j.branch_id);
+    const lines = (await c.query(
+      `SELECT l.id, l.line_no, l.description, l.line_type, l.item_id, l.approval_status, l.qty, l.issued_qty, i.part_no, i.item_type,
+              coalesce(sc.back_ordered, 0) back_ordered, t.id transfer_id, t.doc_no transfer_no, t.status transfer_status
+         FROM job_line l LEFT JOIN item i ON i.id = l.item_id
+         LEFT JOIN stock_commitment sc ON sc.job_line_id = l.id AND sc.status = 'active'
+         LEFT JOIN transfer t ON sc.source_type = 'transfer' AND t.doc_no = sc.source_ref
+        WHERE l.job_card_id = $1 AND NOT l.removed AND l.approval_status IN ('approved','pending')
+          AND l.line_type IN ('part','consumable','outside') AND coalesce(i.item_type, '') <> 'service'
+        ORDER BY l.line_no`, [jobId])).rows;
+    const pos = (await c.query(
+      `SELECT pl.id po_line_id, pl.job_line_id, p.id po_id, p.doc_no, p.status, s.name_en supplier, pl.qty, pl.received_qty, pl.unit_price,
+              (SELECT step_name FROM approval_task at JOIN approval_request ar ON ar.id = at.request_id
+                WHERE ar.doc_type = 'purchase_order' AND ar.doc_id = p.id AND at.status = 'pending' ORDER BY at.created_at DESC LIMIT 1) waiting
+         FROM po_line pl JOIN purchase_order p ON p.id = pl.po_id JOIN supplier s ON s.id = p.supplier_id JOIN job_line l ON l.id = pl.job_line_id
+        WHERE l.job_card_id = $1 ORDER BY p.created_at, pl.line_no`, [jobId])).rows;
+    const rows: JobPartRow[] = lines.map((l) => ({
+      id: l.id, lineNo: l.line_no, description: l.description, partNo: l.part_no ?? null, lineType: l.line_type, approval: l.approval_status,
+      stock: !!l.item_id && !["non_stock", "service"].includes(l.item_type ?? ""), qty: D(l.qty).toString(), issued: D(l.issued_qty).toString(),
+      short: D(l.back_ordered).toString(), transfer: l.transfer_id ? { id: l.transfer_id, docNo: l.transfer_no, status: l.transfer_status } : null,
+      pos: pos.filter((p) => p.job_line_id === l.id).map((p) => ({
+        poId: p.po_id, poLineId: p.po_line_id, docNo: p.doc_no, status: p.status, supplier: p.supplier, waiting: p.waiting ?? null,
+        qty: D(p.qty).toString(), received: D(p.received_qty).toString(), toReceive: D(p.qty).minus(p.received_qty).toString(),
+        unitPrice: seeCost ? D(p.unit_price).toFixed(2) : null,
+      })),
+    }));
+    return {
+      rows, seeCost, open: JOB_PO_OPEN.includes(j.status),
+      canOrder: can(ctx, "purchasing", "create", j.branch_id),
+      canReceive: can(ctx, "stock", "create", j.branch_id) || can(ctx, "purchasing", "edit", j.branch_id),
+      canIssue: can(ctx, "stock", "edit", j.branch_id),
+    };
+  });
+}
+
+/** The one next step of a line, in plain words, and which button the panel shows for it. */
+export type PartStep = { text: string; tone: "green" | "amber" | "blue" | "grey"; action: "none" | "order" | "place" | "receive" | "issue" | "transfer"; po?: JobPartPo };
+
+export function partNextStep(r: JobPartRow): PartStep {
+  const live = r.pos.filter((p) => !["cancelled", "rejected"].includes(p.status));
+  const arriving = live.find((p) => ["approved", "partly_received"].includes(p.status) && D(p.toReceive).gt(0));
+  const draft = live.find((p) => p.status === "draft");
+  const pending = live.find((p) => p.status === "pending_approval");
+  const toIssue = D(r.qty).minus(r.issued);
+  if (r.approval !== "approved") return { text: "Waiting for the customer's approval", tone: "grey", action: "none" };
+  if (r.stock && toIssue.lte(0)) return { text: "Done: issued to the job", tone: "green", action: "none" };
+  if (!r.stock && live.length && !arriving && !draft && !pending) return { text: "Done: received for the job (nothing to issue)", tone: "green", action: "none" };
+  if (arriving) return { text: `Ordered on ${arriving.docNo}: when it arrives, receive it here`, tone: "blue", action: "receive", po: arriving };
+  if (draft) return { text: `Order ${draft.docNo} is a draft: place it`, tone: "amber", action: "place", po: draft };
+  if (pending) return { text: `Order ${pending.docNo} is waiting for approval${pending.waiting ? ` (${pending.waiting})` : ""}`, tone: "amber", action: "none", po: pending };
+  if (r.transfer && r.transfer.status !== "received") return { text: `Coming from another branch on transfer ${r.transfer.docNo}`, tone: "blue", action: "transfer" };
+  if (r.stock && D(r.short).gt(0)) return { text: `Not in stock here (${r.short} short): order it`, tone: "amber", action: "order" };
+  if (r.stock) return { text: `In stock: issue ${toIssue.toString()} to the job`, tone: "blue", action: "issue" };
+  return { text: "Outside work: order it from the supplier if it is bought in", tone: "grey", action: "order" };
+}

@@ -437,6 +437,12 @@ export const FRONT: HelpTopic[] = [
         "Press **Place the order**, or **Save as draft** to finish it later. A line with no cost stays a draft until the price is put in.",
         "Each job line then shows its order and status, for example **PO YAS-PO-26-00002 · Ordered · 0 of 1 received**. Press it to open the purchase order.",
       ] },
+      { h: "Order, receive and issue a job's parts in one place", steps: [
+        "On the job card, under **Job lines**, press **Parts** (also under **More actions**). A panel slides in from the left with every part of the job.",
+        "Each part shows three steps: **1. Ordered**, **2. Received**, **3. Issued**, and one button for the next step: **Order it**, **Receive** when the supplier delivers, then **Issue to the job**.",
+        "When every part is issued, close the panel and follow the job card's next step: assign the technicians and start the work.",
+        "**Raise purchase order** shows only while something on the job is still left to order.",
+      ] },
       { h: "Assign technicians and a bay", steps: [
         "Open the job card. Under **Technicians**, each approved labour line is listed.",
         "Choose one or more technicians and the **Bay** for the line, then press **Assign**.",

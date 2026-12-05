@@ -12,7 +12,8 @@ import { createEnquiry } from "../lib/services/enquiries";
 import { saveQuotation, recordDecisionsByStaff } from "../lib/services/quotations";
 import { createQuotation } from "../lib/services/quote-flow";
 import { jobSourcing } from "../lib/services/part-sourcing";
-import { jobPoForm, raiseJobPo, jobLinePos, poLineText } from "../lib/services/job-po";
+import { jobPoForm, raiseJobPo, jobLinePos, poLineText, jobPartsFlow, partNextStep } from "../lib/services/job-po";
+import { issueToJobLine } from "../lib/services/stock";
 import * as pu from "../lib/services/purchasing";
 
 const fails = (p: Promise<unknown>, msg?: RegExp) =>
@@ -131,4 +132,32 @@ test("only someone who may raise orders at the job's branch, and only while the 
   const yousef = await ctxFor("yousef", "YAS");
   await fails(raiseJobPo(yousef, j.id, { supplier_id: supplier, [`pick.${part}`]: "on", [`price.${part}`]: "50" }, true), /only while it is open/);
   assert.equal(await jobPoForm(yousef, j.id), null);
+});
+
+test("the parts panel walks each line through order, receive and issue with one next step", async () => {
+  const { job: j, part, outside } = await job("JPO-5", 0);
+  const yousef = await ctxFor("yousef", "YAS");
+  const step = async (lineId: string) => partNextStep((await jobPartsFlow(yousef, j.id)).rows.find((r) => r.id === lineId)!);
+  assert.equal((await step(part)).action, "order");
+  assert.match((await step(part)).text, /Not in stock here \(2 short\)/);
+  const d = await raiseJobPo(yousef, j.id, { supplier_id: supplier, [`pick.${part}`]: "on", [`price.${part}`]: "75" }, false);
+  assert.equal((await step(part)).action, "place");
+  await pu.submitPo(yousef, d.id);
+  const s = await step(part);
+  assert.equal(s.action, "receive");
+  assert.equal(s.po!.toReceive, "2");
+  const anil = await ctxFor("anil", "YAS");
+  await pu.receiveGoods(anil, d.id, { qty: { [s.po!.poLineId]: "2" }, request_key: crypto.randomUUID() });
+  assert.equal((await step(part)).action, "issue", "received: the next step is to issue it to the job");
+  await issueToJobLine(anil, part, "2");
+  assert.equal((await step(part)).text, "Done: issued to the job");
+  // Outside work: ordered and received is the end, nothing is issued.
+  const o = await raiseJobPo(yousef, j.id, { supplier_id: supplier, [`pick.${outside}`]: "on", [`price.${outside}`]: "100" }, true);
+  const os = await step(outside);
+  assert.equal(os.action, "receive");
+  await pu.receiveGoods(anil, o.id, { qty: { [os.po!.poLineId]: "1" }, request_key: crypto.randomUUID() });
+  assert.match((await step(outside)).text, /Done: received/);
+  // Everything ordered: the Raise purchase order form has nothing left to order.
+  const f = await jobPoForm(yousef, j.id);
+  assert.ok(f!.lines.every((l) => Number(l.open) === 0));
 });
