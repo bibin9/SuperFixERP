@@ -89,6 +89,27 @@ export async function fillBackOrders(c: PoolClient, itemId: string, branchId: st
 }
 
 /**
+ * Client, 5 Dec (end-to-end test): a job set to "Awaiting parts" stayed there after every part had arrived, so the job
+ * card and the workshop board still said "Waiting for parts" with the technicians assigned. Once no approved part of
+ * the job is still to come (all received for it or issued), the job goes back to Approved, with the reason in its history.
+ */
+export async function partsHereNow(c: PoolClient, ctx: Ctx | null, lineIds: string[]) {
+  if (!lineIds.length) return;
+  const jobs = (await c.query(
+    `SELECT DISTINCT j.id, j.branch_id FROM job_line l JOIN job_card j ON j.id = l.job_card_id
+      WHERE l.id = ANY($1::uuid[]) AND j.status = 'awaiting_parts'
+        -- only when the system set it for a back-ordered part (a status set by hand stays)
+        AND (SELECT h.reason FROM job_status_history h WHERE h.job_card_id = j.id AND h.to_status = 'awaiting_parts' ORDER BY h.at DESC, h.id DESC LIMIT 1) LIKE '%back-ordered%'
+        AND NOT EXISTS (SELECT 1 FROM job_line x JOIN stock_commitment sc ON sc.job_line_id = x.id AND sc.status = 'active'
+                         WHERE x.job_card_id = j.id AND NOT x.removed AND x.approval_status = 'approved' AND sc.back_ordered > 0)`, [lineIds])).rows;
+  for (const j of jobs) {
+    await c.query("UPDATE job_card SET status = 'approved', updated_at = now(), version = version + 1 WHERE id = $1 AND status = 'awaiting_parts'", [j.id]);
+    await c.query("INSERT INTO job_status_history (job_card_id, branch_id, from_status, to_status, reason, user_id) VALUES ($1,$2,'awaiting_parts','approved','All parts are here',$3)",
+      [j.id, j.branch_id, ctx?.userId ?? null]);
+  }
+}
+
+/**
  * Stock in at weighted average cost (IN-02) inside the caller's transaction: updates the balance,
  * writes the stock ledger and fills waiting back orders. The caller posts the journal.
  */
@@ -103,6 +124,7 @@ export async function stockIn(c: PoolClient, ctx: Ctx, f: { branchId: string; it
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
     [f.branchId, f.itemId, f.moveType, f.ref, f.qty.toFixed(3), f.unitCost.toFixed(4), value.toFixed(2), onHand.toFixed(3), avg.toFixed(4), ctx.userId, f.jobLineId ?? null]);
   const filled = await fillBackOrders(c, f.itemId, f.branchId, f.preferLineIds ?? []);
+  await partsHereNow(c, ctx, filled);
   return { value, avg, onHand, filled };
 }
 
@@ -181,7 +203,7 @@ export async function receiveStock(ctx: Ctx, f: { item_id: string; qty: unknown;
       branchId, date: today(), sourceType: `stock_${f.kind}`, sourceId: f.item_id, narration: `${ref}: ${item.rows[0].part_no} x ${qty.toFixed(3)}`,
       lines: [{ event: "inventory", debit: value }, { event: f.kind === "opening" ? "opening_balance" : "goods_received_clearing", credit: value }],
     });
-    await fillBackOrders(c, f.item_id, branchId);
+    await partsHereNow(c, ctx, await fillBackOrders(c, f.item_id, branchId));
     await audit(c, ctx, "stock_move", String(mv.rows[0].id), f.kind, { item: item.rows[0].part_no, qty: qty.toFixed(3), unit_cost: cost.toFixed(4) }, branchId);
     return { avgCost: avg.toFixed(4), onHand: onHand.toFixed(3) };
   });
@@ -256,6 +278,7 @@ export async function issueToLineIn(c: PoolClient, ctx: Ctx, lineId: string, qty
       lines: [{ event: "work_in_progress", debit: value }, { event: "inventory", credit: value }],
     });
     await audit(c, ctx, "job_line", lineId, "issue", { qty: qty.toFixed(3), job: line.doc_no, at_sale: asSale || undefined }, line.branch_id);
+    await partsHereNow(c, ctx, [lineId]);
   }
 }
 
@@ -291,6 +314,7 @@ export async function receivedForJobLine(c: PoolClient, ctx: Ctx, lineId: string
   if (D(line.issued_qty).plus(take).gte(line.qty)) await c.query(
     "UPDATE part_request SET status = 'issued', closed_by = $2, closed_at = now(), outcome_note = 'Received for the job on a purchase order' WHERE job_line_id = $1 AND status = 'open'", [lineId, ctx.userId]);
   await audit(c, ctx, "job_line", lineId, "received_for_job", { qty: take.toFixed(3), ref }, line.branch_id);
+  await partsHereNow(c, ctx, [lineId]);
   return take;
 }
 

@@ -43,3 +43,17 @@ BEGIN
     VALUES (r.branch_id, 'job_line', r.id::text, 'received_for_job', jsonb_build_object('qty', take, 'ref', r.refs, 'by', 'migration 065'));
   END LOOP;
 END $$;
+
+-- Client, 5 Dec: a job left on "Awaiting parts" after every approved part arrived goes back to Approved (as the
+-- stock steps now do), so the job card and the workshop board stop saying "Waiting for parts".
+WITH done AS (
+  SELECT j.id, j.branch_id FROM job_card j
+   WHERE j.status = 'awaiting_parts'
+     AND (SELECT h.reason FROM job_status_history h WHERE h.job_card_id = j.id AND h.to_status = 'awaiting_parts' ORDER BY h.at DESC, h.id DESC LIMIT 1) LIKE '%back-ordered%'
+     AND NOT EXISTS (SELECT 1 FROM job_line x JOIN stock_commitment sc ON sc.job_line_id = x.id AND sc.status = 'active'
+                      WHERE x.job_card_id = j.id AND NOT x.removed AND x.approval_status = 'approved' AND sc.back_ordered > 0)
+), upd AS (
+  UPDATE job_card j SET status = 'approved', updated_at = now(), version = version + 1 FROM done WHERE j.id = done.id RETURNING j.id, j.branch_id
+)
+INSERT INTO job_status_history (job_card_id, branch_id, from_status, to_status, reason)
+SELECT id, branch_id, 'awaiting_parts', 'approved', 'All parts are here (migration 065)' FROM upd;

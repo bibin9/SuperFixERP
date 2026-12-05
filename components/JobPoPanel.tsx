@@ -144,13 +144,19 @@ export function JobPartsPanel({ jobId, back, f, canSeePo, canRaise }: {
               )}
               {r.typedReceipts.length > 0 && D(r.issued).lt(r.qty) && <p className="flash warn small" style={{ margin: "6px 0 0" }}>
                 {r.typedReceipts.join(", ")} was received as a typed line, not as this part, so no stock came in and there is nothing to issue. Receive the part into stock under Stock, Opening stock or a receipt without a purchase order (it is kept for this job), then issue it here.</p>}
-              {f.open && s.action === "place" && s.po && f.canOrder && (f.seeCost ? (
-                <form action={poSaveOrderAction} className="row" style={{ marginTop: 6, alignItems: "flex-end" }}>
+              {f.open && s.action === "place" && s.po && f.canOrder && (f.seeCost ? (() => {
+                // Client, 5 Dec: one order can hold several of the job's lines; the order is placed once, with a price for every line.
+                const same = steps.flatMap((x) => x.r.pos.filter((q) => q.poId === s.po!.poId).map((q) => ({ r: x.r, q })));
+                if (same[0]?.r.id !== r.id) return <div className="small muted">Placed together with line {same[0]?.r.lineNo} ({s.po.docNo}): put in the prices there.</div>;
+                return <form action={poSaveOrderAction} style={{ marginTop: 6 }}>
                   <input type="hidden" name="po_id" value={s.po.poId} /><input type="hidden" name="$back" value={here} />
-                  <div className="field"><label>Qty</label><input name={`ln.${s.po.poLineId}.qty`} defaultValue={s.po.qty} inputMode="decimal" /></div>
-                  <div className="field"><label>Unit cost AED</label><input name={`ln.${s.po.poLineId}.unit_price`} defaultValue={s.po.unitPrice ?? ""} inputMode="decimal" required /></div>
-                  <button className="btn green shrink">Place the order</button></form>
-              ) : <div className="small muted">Procurement puts in the price and places it.</div>)}
+                  {same.map(({ r: x, q }) => <div key={q.poLineId} className="row" style={{ alignItems: "flex-end" }}>
+                    {same.length > 1 && <div className="small shrink" style={{ minWidth: 90 }}>Line {x.lineNo}{x.partNo ? ` · ${x.partNo}` : ""}</div>}
+                    <div className="field"><label>Qty</label><input name={`ln.${q.poLineId}.qty`} defaultValue={q.qty} inputMode="decimal" /></div>
+                    <div className="field"><label>Unit cost AED</label><input name={`ln.${q.poLineId}.unit_price`} defaultValue={q.unitPrice && D(q.unitPrice).gt(0) ? q.unitPrice : ""} inputMode="decimal" required /></div>
+                  </div>)}
+                  <button className="btn green shrink">Place the order</button></form>;
+              })() : <div className="small muted">Procurement puts in the price and places it.</div>)}
               {s.action === "receive" && s.po && f.canReceive && (
                 <form action={poStepAction} className="row" style={{ marginTop: 6, alignItems: "flex-end" }}>
                   <input type="hidden" name="po_id" value={s.po.poId} /><input type="hidden" name="$back" value={here} /><input type="hidden" name="request_key" value={crypto.randomUUID()} />

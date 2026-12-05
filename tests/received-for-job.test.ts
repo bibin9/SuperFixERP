@@ -51,6 +51,7 @@ async function job(partNo: string, itemType: "stock" | "non_stock", onHand = 0) 
   const of = (t: string) => lines.find((l) => l.line_type === t)!.id as string;
   return { job: j, item, labour: of("labour"), part: of("part"), outside: of("outside") };
 }
+const jobStatus = async (id: string) => (await adminQuery("SELECT status FROM job_card WHERE id = $1", [id]))[0].status;
 const line = async (id: string) => (await adminQuery("SELECT issued_qty FROM job_line WHERE id = $1", [id]))[0];
 const commitment = async (id: string) => (await adminQuery("SELECT qty, back_ordered, status FROM stock_commitment WHERE job_line_id = $1 ORDER BY created_at DESC LIMIT 1", [id]))[0];
 const rowOf = async (ctx: Awaited<ReturnType<typeof ctxFor>>, jobId: string, lineId: string) => (await jobPartsFlow(ctx, jobId)).rows.find((r) => r.id === lineId)!;
@@ -61,6 +62,7 @@ async function receiveAll(poId: string) {
 
 test("HQ-0013: a non-stock part ordered from the job card is on the job once received, and the job moves on", async () => {
   const { job: j, item, labour, part, outside } = await job("TOY-1", "non_stock");
+  assert.equal(await jobStatus(j.id), "awaiting_parts");
   const yousef = await ctxFor("yousef", "YAS");
   // Before: it needs ordering, and the Parts panel counts it as a step to do (it used to say "Outside work").
   assert.ok((await jobPoForm(yousef, j.id))!.lines.filter(needsOrder).some((l) => l.id === part));
@@ -70,6 +72,7 @@ test("HQ-0013: a non-stock part ordered from the job card is on the job once rec
   assert.equal(po.status, "approved");
   await receiveAll(po.id);
   // After: issued 1 of 1, nothing waiting, no stock booked for the item, the panel says Done.
+  assert.equal(await jobStatus(j.id), "approved", "all parts are here: no longer Awaiting parts");
   assert.equal(Number((await line(part)).issued_qty), 1);
   const sc = await commitment(part);
   assert.equal(sc.status, "issued"); assert.equal(Number(sc.back_ordered), 0);
@@ -107,6 +110,7 @@ test("unchanged: a stock part on a normal order goes into the store, kept for th
   const po = await raiseJobPo(yousef, j.id, { supplier_id: supplier, [`pick.${part}`]: "on", [`price.${part}`]: "40" }, true);
   await receiveAll(po.id);
   assert.equal(Number((await line(part)).issued_qty), 0, "a stock part is issued by the store, not on receipt");
+  assert.equal(await jobStatus(j.id), "approved", "the part is here (kept for the job): no longer Awaiting parts");
   const sc = await commitment(part);
   assert.equal(sc.status, "active"); assert.equal(Number(sc.qty), 1); assert.equal(Number(sc.back_ordered), 0);
   assert.equal(partNextStep(await rowOf(yousef, j.id, part)).action, "issue");
@@ -135,6 +139,24 @@ test("migration 065 brings parts already received that way (before the fix) onto
   await adminQuery(sql); // running it again changes nothing
   assert.equal(Number((await line(part)).issued_qty), 1);
   assert.equal((await adminQuery("SELECT count(*) n FROM audit_log WHERE entity_id = $1 AND action = 'received_for_job'", [part]))[0].n, "2");
+});
+
+test("Awaiting parts goes back to Approved when the parts are here; a status set by hand is left alone", async () => {
+  const a = await job("TOY-6", "stock");
+  assert.equal(await jobStatus(a.job.id), "awaiting_parts");
+  // A stock receipt (here: opening stock / receipt without an order) fills the back order: the job is Approved again.
+  await adminQuery("UPDATE job_card SET status = 'awaiting_parts' WHERE id = $1", [a.job.id]);
+  const { receiveStock } = await import("../lib/services/stock");
+  await receiveStock(await ctxFor("anil", "YAS"), { item_id: a.item, qty: "1", unit_cost: "50", kind: "receipt" });
+  assert.equal(await jobStatus(a.job.id), "approved");
+  const hist = await adminQuery("SELECT reason FROM job_status_history WHERE job_card_id = $1 AND to_status = 'approved' ORDER BY at DESC, id DESC LIMIT 1", [a.job.id]);
+  assert.equal(hist[0].reason, "All parts are here");
+  // Set by hand (no back-ordered part): the migration leaves it.
+  const b = await job("TOY-7", "stock", 5);
+  await adminQuery("UPDATE job_card SET status = 'awaiting_parts' WHERE id = $1", [b.job.id]);
+  await adminQuery("INSERT INTO job_status_history (job_card_id, branch_id, from_status, to_status, reason) SELECT id, branch_id, 'approved', 'awaiting_parts', 'Waiting for the customer to bring the part' FROM job_card WHERE id = $1", [b.job.id]);
+  await adminQuery(readFileSync("db/migrations/065_received_for_job_lines.sql", "utf8"));
+  assert.equal(await jobStatus(b.job.id), "awaiting_parts");
 });
 
 test("supplier bill entered: the order is Billed and no longer asks for the bill (only while something received is unbilled)", async () => {
