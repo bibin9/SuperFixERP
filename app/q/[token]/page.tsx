@@ -2,6 +2,7 @@ import { getPublicQuotation } from "@/lib/services/quotations";
 import { publicDecisionAction } from "@/app/actions";
 import { Money } from "@/components/ui";
 import { D } from "@/lib/money";
+import { BulkSet } from "@/components/BulkSet";
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +35,7 @@ export default async function PublicQuote({ params, searchParams }: { params: Pr
         <form action={publicDecisionAction}>
           <input type="hidden" name="token" value={token} />
           <input type="hidden" name="all_lines" value={lines.filter((l) => l.decision === "pending").map((l) => l.id).join(",")} />
+          {open && lines.filter((l) => l.decision === "pending").length > 1 && <BulkSet kind="check" prefix="line_" testId="bulk-public-approve" title="All lines · كل البنود:" buttons={[{ label: "Approve all · الموافقة على الكل", value: "on" }, { label: "Untick all · إلغاء الكل", value: "off" }]} />}
           <table>
             {q.extra && <caption style={{ textAlign: "left", fontWeight: 600, padding: "6px 0" }}>Extra work found on your car<Ar>أعمال إضافية وُجدت في سيارتك</Ar></caption>}
             <tbody>{(q.extra ? lines.filter((l) => l.decision === "pending" || !open) : lines).map((l) => (

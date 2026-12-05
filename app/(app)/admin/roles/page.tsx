@@ -3,6 +3,7 @@ import { listRoles } from "@/lib/services/admin";
 import { SCREENS, ACTIONS } from "@/lib/access";
 import { saveMatrixAction } from "@/app/actions";
 import { Flash, Link, PageHead } from "@/components/ui";
+import { BulkSet } from "@/components/BulkSet";
 
 export default async function Roles({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
@@ -21,10 +22,12 @@ export default async function Roles({ searchParams }: { searchParams: Promise<Re
         <div className="grid2">
           <div className="card"><h2>{role.name}: screens and actions</h2>
             {role.is_admin && <div className="flash warn">Administrator has every permission.</div>}
+            <BulkSet kind="check" prefix="p:" testId="bulk-role-all" title="Every screen and action:" buttons={[{ label: "Tick all", value: "on" }, { label: "Untick all", value: "off" }]} />
             <table className="matrix">
-              <thead><tr><th>Screen</th>{ACTIONS.map((a) => <th key={a}>{a}</th>)}</tr></thead>
+              <thead><tr><th>Screen</th>{ACTIONS.map((a) => <th key={a}>{a}</th>)}<th><span className="vh">Whole row</span></th></tr></thead>
               <tbody>{SCREENS.map(([s, label]) => (
-                <tr key={s}><td>{label}</td>{ACTIONS.map((a) => <td key={a}><input type="checkbox" name={`p:${s}:${a}`} defaultChecked={granted.has(`${s}:${a}`)} aria-label={`${label} ${a}`} /></td>)}</tr>
+                <tr key={s}><td>{label}</td>{ACTIONS.map((a) => <td key={a}><input type="checkbox" name={`p:${s}:${a}`} defaultChecked={granted.has(`${s}:${a}`)} aria-label={`${label} ${a}`} /></td>)}
+                  <td><BulkSet kind="check" prefix={`p:${s}:`} testId={`bulk-role-${s}`} title="" buttons={[{ label: "All", value: "on" }, { label: "None", value: "off" }]} /></td></tr>
               ))}</tbody>
             </table>
           </div>

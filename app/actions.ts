@@ -347,6 +347,29 @@ export async function approvalAction(fd: FormData) {
   await run("/approvals", async () => { await act(ctx, String(fd.get("task_id")), action, String(fd.get("comment") || "")); }, action === "approved" ? "Approved" : action === "rejected" ? "Rejected" : "Sent back");
 }
 
+/**
+ * Client, 5 Dec: approve several items of the inbox in one press. Each item is approved on its own, with the same
+ * checks as its own Approve button (own documents, eligibility, already dealt with); one that cannot be approved is
+ * left in the inbox and named in the message, the rest go through.
+ */
+export async function approveSelectedAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const ids = [...new Set(fd.getAll("task_id").map(String).filter(Boolean))];
+  const comment = String(fd.get("comment") || "");
+  await run("/approvals", async () => {
+    if (!ids.length) throw invalid("Tick the items to approve first.");
+    let ok = 0;
+    const failed: string[] = [];
+    for (const id of ids) {
+      try { await act(ctx, id, "approved", comment); ok++; }
+      catch (e) { if (e instanceof AppError) failed.push(e.message); else throw e; }
+    }
+    if (!failed.length) return withQ("/approvals", "ok", `${ok} item${ok === 1 ? "" : "s"} approved`);
+    const why = [...new Set(failed)].join(" ");
+    return withQ("/approvals", ok ? "ok" : "err", `${ok} approved, ${failed.length} not approved: ${why}`);
+  });
+}
+
 // ---------- stock ----------
 export async function receiveStockAction(fd: FormData) {
   const ctx = await requireCtx();

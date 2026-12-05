@@ -5,6 +5,7 @@ import { paySupplierAction, allocateCreditAction } from "@/app/actions-accountin
 import { can } from "@/lib/access";
 import { Flash, Money, PageHead, d } from "@/components/ui";
 import { AccountsTabs } from "@/components/AccountsTabs";
+import { BulkSet } from "@/components/BulkSet";
 
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dubai" });
 
@@ -32,6 +33,7 @@ export default async function PaySupplier({ searchParams }: { searchParams: Prom
         <form action={paySupplierAction} className="card">
           <input type="hidden" name="supplier_id" value={sid} /><input type="hidden" name="idempotency_key" value={crypto.randomUUID()} />
           <h2>Open bills</h2>
+          {open.items.length > 1 && <BulkSet kind="fill" prefix="alloc[" testId="bulk-pay-bills" title="Settle now:" buttons={[{ label: "Settle every bill in full", value: "full" }, { label: "Clear", value: "clear" }]} />}
           <table>
             <thead><tr><th>Bill</th><th>Supplier ref.</th><th>Branch</th><th>Date</th><th>Due</th><th className="num">Amount</th><th className="num">Open</th><th className="num">Settle now</th></tr></thead>
             <tbody>{open.items.map((b) => (

@@ -6,6 +6,7 @@ import { ConfirmButton } from "@/components/ConfirmButton";
 import { Flash, Link, Money, PageHead, Status, d, dt } from "@/components/ui";
 import { PurchTabs } from "@/components/PurchTabs";
 import { D } from "@/lib/money";
+import { BulkSet } from "@/components/BulkSet";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const day = (v: unknown) => d(typeof v === "string" ? v : (v as Date | null)?.toISOString?.().slice(0, 10));
@@ -48,6 +49,7 @@ export default async function Rfq({ params, searchParams }: { params: Promise<{ 
       <form action={rfqStepAction} className="card">
         <input type="hidden" name="id" value={id} /><input type="hidden" name="step" value="order" />
         <h2>Compare quotes</h2>
+        {open && quotes.length > 0 && lines.filter((l) => !l.po_id).length > 1 && <BulkSet kind="select" prefix="pick[" testId="bulk-rfq-pick" title="Order from, every line:" buttons={[{ label: "Best price", value: "@data" }, ...quotes.map((q) => ({ label: `All from ${q.supplier_name}`, value: String(q.id) })), { label: "Do not order now", value: "skip" }]} />}
         {!quotes.length && <p className="small muted">No quotes yet. Press <b>+ Supplier quote</b> to enter what each supplier offered.</p>}
         <div style={{ overflowX: "auto" }}>
         <table className="compare">
@@ -61,7 +63,7 @@ export default async function Rfq({ params, searchParams }: { params: Promise<{ 
               {quotes.map((q) => { const p = price[q.id]?.[l.id]; return (
                 <td key={q.id} className={`num${best[l.id] === q.id ? " best" : ""}`}>{p === undefined ? <span className="muted">—</span> : <><Money v={p} /><div className="small muted"><Money v={D(p).mul(l.qty).toFixed(2)} /></div></>}</td>); })}
               {open && quotes.length > 0 && <td>{l.po_id ? <span className="small muted">ordered</span> :
-                <select name={`pick[${l.id}]`} defaultValue={best[l.id] ?? "skip"} aria-label={`Order ${l.description} from`}>
+                <select name={`pick[${l.id}]`} defaultValue={best[l.id] ?? "skip"} data-bulk={best[l.id] ?? "skip"} aria-label={`Order ${l.description} from`}>
                   {quotes.filter((q) => price[q.id]?.[l.id] !== undefined).map((q) => <option key={q.id} value={q.id}>{q.supplier_name}{best[l.id] === q.id ? " (best)" : ""}</option>)}
                   <option value="skip">Do not order now</option></select>}</td>}
               {lines.some((x) => x.po_no) && <td>{l.po_id ? <Link href={`/purchasing/${l.po_id}`}>{l.po_no}</Link> : ""}</td>}</tr>

@@ -7,6 +7,7 @@ import { withTx } from "@/lib/db";
 import { D } from "@/lib/money";
 import { ItemTag } from "@/components/ItemTag";
 import { itemTags, tagOf } from "@/lib/services/item-tags";
+import { BulkSet } from "@/components/BulkSet";
 
 export default async function NewCreditNote({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
@@ -23,6 +24,8 @@ export default async function NewCreditNote({ params, searchParams }: { params: 
       <Flash sp={sp} />
       <form action={creditNoteAction} className="card">
         <input type="hidden" name="invoice_id" value={id} />
+        {lines.filter((l) => D(l.taxable_amount).minus(l.credited_amount).gt(0)).length > 1 && <BulkSet kind="fill" prefix="qty[" testId="bulk-credit-qty" title="Credit qty:" buttons={[{ label: "Everything left on every line", value: "full" }, { label: "Clear", value: "clear" }]} />}
+        {lines.filter((l) => l.item_id).length > 1 && <BulkSet kind="select" prefix="stock[" testId="bulk-credit-goods" title="Goods:" buttons={[{ label: "All back into stock", value: "restock" }, { label: "All scrapped", value: "scrap" }, { label: "No goods back", value: "none" }]} />}
         <table>
           <thead><tr><th>Line</th><th className="num">Sold</th><th className="num">Left to credit</th><th className="num">Taxable left</th><th>Credit qty</th><th>Or amount before VAT</th><th>Goods</th></tr></thead>
           <tbody>{lines.map((l) => {
@@ -31,7 +34,7 @@ export default async function NewCreditNote({ params, searchParams }: { params: 
             const done = amtLeft.lte(0);
             return (
               <tr key={l.id}><td>{l.line_no}. {l.description}<ItemTag t={tagOf(tags, l)} /></td><td className="num">{D(l.qty).toString()}</td><td className="num">{qtyLeft.toString()}</td><td className="num"><Money v={amtLeft.toFixed(2)} /></td>
-                <td><input name={`qty[${l.id}]`} inputMode="decimal" disabled={done} aria-label={`Credit quantity for line ${l.line_no}`} style={{ width: 80 }} /></td>
+                <td><input name={`qty[${l.id}]`} inputMode="decimal" disabled={done} data-full={qtyLeft.toString()} aria-label={`Credit quantity for line ${l.line_no}`} style={{ width: 80 }} /></td>
                 <td><input name={`amount[${l.id}]`} inputMode="decimal" disabled={done} aria-label={`Credit amount for line ${l.line_no}`} style={{ width: 100 }} /></td>
                 <td>{l.item_id ? <select name={`stock[${l.id}]`} defaultValue="none" aria-label={`Goods for line ${l.line_no}`}><option value="none">No goods back</option><option value="restock">Back into stock</option><option value="scrap">Returned, scrapped</option></select> : <span className="small muted">Service</span>}</td></tr>);
           })}</tbody>

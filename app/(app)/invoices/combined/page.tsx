@@ -7,6 +7,7 @@ import { Flash, Link, Money, PageHead, custName } from "@/components/ui";
 import { BillingTabs } from "@/components/BillingTabs";
 import { withTx } from "@/lib/db";
 import { D } from "@/lib/money";
+import { BulkSet } from "@/components/BulkSet";
 
 const uuid = (v?: string) => (/^[0-9a-f-]{36}$/.test(v ?? "") ? v! : null);
 
@@ -47,7 +48,9 @@ export default async function CombinedInvoice({ searchParams }: { searchParams: 
           <input type="hidden" name="$back" value={`/invoices/combined?customer=${customerId}`} />
           <p><b>{data.billTo}</b> · <Link href="/invoices/combined">change customer</Link></p>
           {!data.jobs.length ? <p className="muted">No finished job cards with work waiting to be invoiced at this branch.</p> : (
-            <div className="tablewrap"><table>
+            <div className="tablewrap">
+              {data.jobs.filter((j) => !j.problems.length).length > 1 && <BulkSet kind="check" name="job" testId="bulk-combined-jobs" title="Job cards:" buttons={[{ label: "Select all", value: "on" }, { label: "Clear", value: "off" }]} />}
+              <table>
               <thead><tr><th></th><th>Job card</th><th>Car</th><th>Ready</th><th>LPO</th><th className="num">Before VAT</th><th className="num">VAT</th><th className="num">Total</th><th>Check</th></tr></thead>
               <tbody>{data.jobs.map((j) => (
                 <tr key={j.id}>

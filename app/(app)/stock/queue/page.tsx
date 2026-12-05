@@ -2,7 +2,8 @@ import { PR_STAGE } from "@/lib/services/workshop";
 import { requireCtx } from "@/lib/session";
 import { storeQueue } from "@/lib/services/stock-ops";
 import { can } from "@/lib/access";
-import { issueAction } from "@/app/actions";
+import { issueAction, issueAllAction } from "@/app/actions";
+import { BulkSet } from "@/components/BulkSet";
 import { partRequestCloseAction, partRequestDecideAction } from "@/app/actions-ops";
 import { PartRequestOutcome } from "@/components/PartRequestOutcome";
 import { Flash, Link, PageHead, Status, dt } from "@/components/ui";
@@ -59,10 +60,16 @@ export default async function Queue({ searchParams }: { searchParams: Promise<Re
         </table>
       </div>}
       {toIssue.length > 0 && <div className="card"><h2>Approved parts not yet issued</h2>
+        {/* Client, 5 Dec: tick several lines, from any job, and issue each one's open quantity in one press. */}
+        {canIssue && toIssue.length > 1 && <form action={issueAllAction} id="bulk-issue" data-testid="bulk-issue-form" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 8 }}>
+          <input type="hidden" name="request_key" value={crypto.randomUUID()} /><input type="hidden" name="$back" value="/stock/queue" />
+          <BulkSet kind="check" prefix="qty." testId="bulk-queue" title="Select:" buttons={[{ label: "All", value: "on" }, { label: "None", value: "off" }]} />
+          <button className="btn green sm shrink">Issue selected (open qty)</button>
+        </form>}
         <table>
-          <thead><tr><th>Job</th><th>Part</th><th className="num">Issued</th><th className="num">Committed</th><th>Issue</th></tr></thead>
+          <thead><tr>{canIssue && toIssue.length > 1 && <th><span className="vh">Select</span></th>}<th>Job</th><th>Part</th><th className="num">Issued</th><th className="num">Committed</th><th>Issue</th></tr></thead>
           <tbody>{toIssue.map((r) => (
-            <tr key={r.job_line_id}><td><Link href={`/jobs/${r.job_id}`}>{r.job_no}</Link> <Status s={r.job_status} /></td><td>{r.part_no}<div className="small muted">{r.description}</div></td>
+            <tr key={r.job_line_id}>{canIssue && toIssue.length > 1 && <td><input type="checkbox" form="bulk-issue" name={`qty.${r.job_line_id}`} value={D(r.qty).minus(r.issued_qty).toString()} aria-label={`Select ${r.job_no} ${r.part_no}`} /></td>}<td><Link href={`/jobs/${r.job_id}`}>{r.job_no}</Link> <Status s={r.job_status} /></td><td>{r.part_no}<div className="small muted">{r.description}</div></td>
               <td className="num">{D(r.issued_qty).toString()} of {D(r.qty).toString()}</td>
               <td className="num">{r.committed ? D(r.committed).toString() : "0"}{D(r.back_ordered ?? 0).gt(0) && <div><span className="pill amber">back-ordered {D(r.back_ordered).toString()}</span></div>}</td>
               <td>{canIssue && <form action={issueAction} className="row"><input type="hidden" name="job_id" value={r.job_id} /><input type="hidden" name="line_id" value={r.job_line_id} /><input type="hidden" name="request_key" value={crypto.randomUUID()} /><input type="hidden" name="$back" value="/stock/queue" />
