@@ -68,7 +68,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         </table>}
         {/* Add vehicle is folded until needed (UAT, 2 Dec: a full empty form on every customer). */}
         {can(ctx, "customers", "create") && (
-          <details open={!!vdups || (!vehicles.length && c.customer_type === "individual")} style={{ marginTop: 10 }}><summary className="btn ghost sm" style={{ display: "inline-flex" }}>+ Add vehicle</summary>
+          <details open={!!vdups} style={{ marginTop: 10 }}><summary className="btn ghost sm" style={{ display: "inline-flex" }}>+ Add vehicle</summary>
           <form action={addVehicleAction} style={{ marginTop: 10 }}>
             {vdups && (
               <div className="flash warn"><b>Matches an existing vehicle:</b>

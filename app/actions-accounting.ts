@@ -78,7 +78,7 @@ export async function allocateCreditAction(fd: FormData) {
 export async function openingReceiptAction(fd: FormData) {
   const ctx = await requireCtx();
   const f = obj(fd);
-  const pay: PayIn = { method: f.method, amount: f.amount, reference: f.reference, cheque_no: f.cheque_no, cheque_bank: f.cheque_bank, cheque_date: f.cheque_date || undefined, idempotency_key: f.idempotency_key };
+  const pay: PayIn = { method: f.method, amount: f.amount, reference: f.reference, cheque_no: f.cheque_no, cheque_bank: f.cheque_bank, cheque_date: f.cheque_date || undefined, idempotency_key: f.idempotency_key, into_account_id: f.into_account_id };
   await run(`/accounts/statement?party=customer&id=${f.customer_id}`, async () => {
     const r = await ac.receiveOnOpeningItem(ctx, f.item_id, pay);
     return withQ(`/accounts/statement?party=customer&id=${f.customer_id}`, "ok", `Receipt ${r.docNo} posted`);

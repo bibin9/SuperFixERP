@@ -8,8 +8,6 @@ import { canSee, roleAt, can, canAnywhere } from "@/lib/access";
 import { Link, Money, Status, dt, PageHead } from "@/components/ui";
 import { STATUS_LABEL } from "@/lib/services/jobs";
 import { homeBoards } from "@/lib/services/workshop";
-import { AutoRefresh } from "@/components/AutoRefresh";
-import { BoardTiles } from "./workshop/BoardTiles";
 
 export default async function Home({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
@@ -171,21 +169,16 @@ function ProcurementHome({ name, n, stock, buy }: { name: string; n: { parts: nu
   );
 }
 
-/** The workshop board (same tiles as Workshop, Workshop board) on Home; each tile opens its job card. */
+/**
+ * Client, 7 Dec: "Workshop button only required in home screen, no need to show full workshop board".
+ * Home shows one Workshop button (with how many cars are in) for anyone who may see the board; the board itself is on Workshop.
+ */
 function HomeBoard({ w }: { w: Awaited<ReturnType<typeof homeBoards>> }) {
   if (!w) return null;
+  const cars = w.boards.reduce((n, b) => n + b.jobs.length, 0);
   return (
-    <section className="home-board" data-testid="home-board" style={{ marginTop: 22 }}>
-      <AutoRefresh seconds={w.refresh} />
-      <div className="needs-head"><h2>Workshop board{w.all ? " · all branches" : ""}</h2><Link className="btn ghost sm" href="/workshop">Open full board</Link></div>
-      <p className="small"><span className="pill green">On time</span> <span className="pill amber">Due soon</span> <span className="pill red">Late in the workshop</span> · cars under Ready are waiting for the customer, not late.</p>
-      {!w.boards.length && <p className="muted">No cars in the workshop{w.all ? " at any branch" : ""}.</p>}
-      {w.boards.map((b) => (
-        <div key={b.branch.id} data-testid="home-board-branch" style={{ marginBottom: 12 }}>
-          <h3 style={{ fontSize: 16, margin: "8px 0" }}>{b.branch.code} · {b.branch.name_en}</h3>
-          <BoardTiles jobs={b.jobs} link />
-        </div>
-      ))}
-    </section>
+    <div className="quick home-tiles" data-testid="home-workshop" style={{ marginTop: 12 }}>
+      <Link href="/workshop" className="card qa"><span className="qi green"><Icon name="car" /></span><b>Workshop</b><span>{cars ? `${cars} car${cars === 1 ? "" : "s"} in the workshop${w.all ? " at all branches" : ""}` : "No cars in the workshop"} · open the workshop board</span></Link>
+    </div>
   );
 }

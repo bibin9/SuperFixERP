@@ -50,7 +50,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
             {applied.map((a, k) => <tr key={`ap${k}`}><td>{a.source_no}</td><td>{a.source === "credit_note" ? "Credit held for the customer" : "Advance applied"}</td><td>{dt(a.applied_at)}</td><td className="num"><Money v={a.amount} /></td></tr>)}
           </tbody></table>
           {canTake && open.gt(0) && (
-            <PaymentForm invoiceId={id} open={open.toFixed(2)} methods={m.paymentMethods} cardTypes={m.cardTypes} />
+            <PaymentForm ledgers={m.intoLedgers} invoiceId={id} open={open.toFixed(2)} methods={m.paymentMethods} cardTypes={m.cardTypes} />
           )}
           {canTake && open.gt(0) && advances.length > 0 && (
             <form action={applyAdvanceAction} className="row" style={{ marginTop: 12 }}>

@@ -178,8 +178,9 @@ export async function getCreditNote(ctx: Ctx, id: string) {
 
 async function dayTotals(c: PoolClient, branchId: string, cashierId: string, date: string) {
   const r = (await c.query(
-    `SELECT coalesce(sum(r.amount) FILTER (WHERE pm.posting_event = 'cash_drawer'),0) cash, coalesce(sum(r.amount) FILTER (WHERE pm.posting_event = 'card_clearing'),0) card,
-            count(*) FILTER (WHERE pm.posting_event = 'cash_drawer') cash_n, count(*) FILTER (WHERE pm.posting_event = 'card_clearing') card_n
+    // Client, 7 Dec: cash received into another Cash ledger (not the drawer) is not in the drawer, so it is left out.
+    `SELECT coalesce(sum(r.amount) FILTER (WHERE pm.posting_event = 'cash_drawer' AND r.into_account_id IS NULL),0) cash, coalesce(sum(r.amount) FILTER (WHERE pm.posting_event = 'card_clearing'),0) card,
+            count(*) FILTER (WHERE pm.posting_event = 'cash_drawer' AND r.into_account_id IS NULL) cash_n, count(*) FILTER (WHERE pm.posting_event = 'card_clearing') card_n
        FROM receipt r JOIN payment_method pm ON pm.code = r.method WHERE r.branch_id = $1 AND r.posted_by = $2 AND r.doc_date = $3`, [branchId, cashierId, date])).rows[0];
   // Cash and card paid back to customers by this cashier today come off the drawer and the batch.
   const f = (await c.query(

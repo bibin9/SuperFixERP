@@ -190,7 +190,7 @@ export async function quickSetup(ctx: Ctx) {
 
 export type QuickIn = {
   customer_id?: string; vehicle_id?: string; odometer_in?: unknown; notes?: string; lines: NewLine[];
-  pay_method?: string; pay_amount?: unknown; pay_full?: boolean; pay_reference?: string; handed_over?: boolean; idempotency_key: string;
+  pay_method?: string; pay_amount?: unknown; pay_full?: boolean; pay_reference?: string; pay_into?: string; handed_over?: boolean; idempotency_key: string;
 };
 
 /**
@@ -243,7 +243,7 @@ export async function postQuickInvoice(ctx: Ctx, f: QuickIn) {
     const open0 = (await c.query("SELECT grand_total - paid_amount - credited_amount o FROM sales_invoice WHERE id = $1", [inv.id])).rows[0].o;
     const payAmt = f.pay_full ? D(open0) : str(f.pay_amount) ? parseDec(f.pay_amount, "Amount paid", { min: 0, dp: 2 }) : D(0);
     if (payAmt.gt(0)) {
-      await receiptTx(c, ctx, { invoice_id: inv.id, method: required(f.pay_method), amount: payAmt.toFixed(2), reference: f.pay_reference, idempotency_key: `${f.idempotency_key}:pay` });
+      await receiptTx(c, ctx, { invoice_id: inv.id, method: required(f.pay_method), amount: payAmt.toFixed(2), reference: f.pay_reference, into_account_id: f.pay_into, idempotency_key: `${f.idempotency_key}:pay` });
     }
     const i = (await c.query("SELECT grand_total, paid_amount, credited_amount FROM sales_invoice WHERE id = $1", [inv.id])).rows[0];
     const owed = D(i.grand_total).minus(i.paid_amount).minus(i.credited_amount);
