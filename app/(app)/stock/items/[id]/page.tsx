@@ -1,6 +1,12 @@
 import { requireCtx } from "@/lib/session";
 import { itemProfile, relatedTransactions, sortRows, RELATED_SORTS } from "@/lib/services/profile-history";
-import { Link, Money, PageHead, Status, d, dt, label } from "@/components/ui";
+import { Flash, Link, Money, PageHead, Status, d, dt, label, SuppLink } from "@/components/ui";
+import { can, suppOk } from "@/lib/access";
+import { getMaster } from "@/lib/services/master-forms";
+import { masterActiveAction } from "@/app/actions";
+import { ConfirmButton } from "@/components/ConfirmButton";
+import { MasterForm } from "@/components/MasterScreen";
+import { Popup } from "@/components/Popup";
 import { StockTabs } from "@/components/StockTabs";
 import { D } from "@/lib/money";
 
@@ -32,12 +38,21 @@ export default async function ItemProfile({ params, searchParams }: { params: Pr
       <Link className="sorthead" href={rq({ rsort: k, rdir: next })} title={`Sort by ${text.toLowerCase()}`}>{text}{on ? (sp.rdir === "asc" ? " ▲" : " ▼") : " ↕"}</Link></th>;
   };
   const rFiltering = !!(rf.type || rf.branch || rf.from || rf.to);
+  // Client, 7 Dec: the item can be edited right here, in a popup with the item master's own form (same permission: Masters, edit).
+  const editMaster = can(ctx, "settings", "edit") ? await getMaster(ctx, "items") : null;
+  const editRow = editMaster?.rows.find((r) => r.id === id) ?? null;
   return (
     <>
-      <PageHead title={`${i.part_no} · ${i.description}`} sub={[i.brand && `Brand: ${i.brand}`, i.group_name && `Group: ${i.group_name}`, i.oem_part_no && `OEM ${i.oem_part_no}`, i.uom].filter(Boolean).join(" · ")}>
+      <PageHead title={`${i.part_no} · ${i.description}`} sub={<>{[i.brand && `Brand: ${i.brand}`, i.group_name && `Group: ${i.group_name}`, i.oem_part_no && `OEM ${i.oem_part_no}`, i.uom].filter(Boolean).join(" · ")}{" · "}{/* Client, 7 Dec: Active / Inactive. */}<span className={`pill ${i.active ? "green" : "grey"}`} data-testid="item-status">{i.active ? "Active" : "Inactive"}</span></>}>
+        {editMaster && editRow && <Popup id="edit-item" wide title={`Edit item ${i.part_no}`} label="Edit item" className="btn"><MasterForm def={editMaster.def} options={editMaster.options} mkey="items" back={base} r={editRow} /></Popup>}
+        {editMaster && editRow && (
+          // Client, 7 Dec: an inactive item keeps its stock and history but is no longer offered on new documents.
+          <form action={masterActiveAction} className="inline"><input type="hidden" name="$master" value="items" /><input type="hidden" name="$key" value={JSON.stringify([id])} /><input type="hidden" name="$back" value={base} />
+            <input type="hidden" name="active" value={i.active ? "false" : "true"} /><ConfirmButton className="btn ghost" message={i.active ? "Make this item inactive? Its stock and history stay; it is no longer offered on new documents." : "Make this item active again?"}>{i.active ? "Make inactive" : "Make active"}</ConfirmButton></form>)}
         <Link className="btn ghost" href={`/stock?q=${encodeURIComponent(i.part_no)}`}>Stock by branch</Link>
       </PageHead>
       <StockTabs at="/stock" />
+      <Flash sp={sp} />
       <div className="card"><h2>Stock at each branch</h2>
         {stock.length ? <table><thead><tr><th>Branch</th><th className="num">On hand</th><th className="num" title="Everything booked: approved job cards and approved transfer orders to other branches">Committed</th><th className="num">Free</th><th className="num" title="Ordered from suppliers on saved purchase orders, not received yet">On order</th><th className="num" title="Needed for approved quotations (job cards) and confirmed sales orders, but not in stock at this branch">Back ordered</th><th className="num" title="Dispatched to this branch on a transfer order from another branch, not received yet">In transit</th><th></th></tr></thead>
           <tbody>{stock.map((s) => <tr key={s.branch_id}><td>{s.code} · {s.name_en}</td><td className="num">{D(s.on_hand).toString()}</td><td className="num">{D(s.committed).plus(s.reserved).toString()}{D(s.reserved).gt(0) && <div className="small muted">jobs {D(s.committed).toString()} · transfers {D(s.reserved).toString()}</div>}</td><td className="num"><b>{D(s.free).toString()}</b></td><td className="num">{D(s.on_order).gt(0) ? <b>{D(s.on_order).toString()}</b> : "0"}</td><td className="num">{D(s.back_ordered ?? 0).gt(0) ? <b style={{ color: "var(--warn, #b45309)" }}>{D(s.back_ordered).toString()}</b> : "0"}</td>
@@ -48,7 +63,7 @@ export default async function ItemProfile({ params, searchParams }: { params: Pr
       {/* Client, 4 Dec: the open purchase orders behind the On order quantity. */}
       <div className="card" id="on-order"><h2>On order from suppliers</h2>
         {onOrder.length ? <table><thead><tr><th>Purchase order</th><th>Branch</th><th>Supplier</th><th>Delivery</th><th className="num">Still to come</th></tr></thead>
-          <tbody>{onOrder.map((o) => <tr key={o.id}><td><Link href={`/purchasing/${o.id}`}>{o.doc_no}</Link></td><td>{o.branch}</td><td>{o.supplier}</td>
+          <tbody>{onOrder.map((o) => <tr key={o.id}><td><Link href={`/purchasing/${o.id}`}>{o.doc_no}</Link></td><td>{o.branch}</td><td><SuppLink id={o.supplier_id} ok={suppOk(ctx)}>{o.supplier}</SuppLink></td>
             <td className="small">{o.delivery_date ? d(new Date(o.delivery_date).toISOString().slice(0, 10)) : "—"}</td><td className="num">{D(o.qty).toString()}</td></tr>)}</tbody></table>
           : <p className="small muted">Nothing on order.</p>}
       </div>

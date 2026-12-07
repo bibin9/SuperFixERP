@@ -1,5 +1,5 @@
 import QRCode from "qrcode";
-import { Money, d } from "@/components/ui";
+import { Money, d, CustLink, ItemLink } from "@/components/ui";
 import { amountInWords } from "@/lib/services/billing-more";
 import { invoicePrintSetup } from "@/lib/services/print";
 import { Bi, BiText, PrintHead, PrintPage, PrintSign, PrintTerms } from "@/components/PrintDoc";
@@ -11,7 +11,9 @@ type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-exp
 const day = (v: unknown) => d(typeof v === "string" ? v : (v as Date | null)?.toISOString?.().slice(0, 10));
 
 /** The printable invoice (IV-02, OT-08): used by the staff page and the customer's share link. */
-export async function InvoiceDoc({ i, lines, link }: { i: Row; lines: Row[]; link: string }) {
+export async function InvoiceDoc({ i, lines, link, links }: { i: Row; lines: Row[]; link: string;
+  /** Staff page only (client, 7 Dec): the customer's and the items' names link to their profiles. Never on the customer's share link. */
+  links?: { customer: boolean; item: boolean } }) {
   const simplified = i.invoice_kind === "simplified";
   const { setup: s, names, tags } = await invoicePrintSetup(i.branch_id, lines);
   const L = s.lang;
@@ -25,7 +27,7 @@ export async function InvoiceDoc({ i, lines, link }: { i: Row; lines: Row[]; lin
         <div className="small"><Bi k="date" lang={L} inline /> {day(i.doc_date)}{i.due_date && <> · <Bi k="due" lang={L} inline /> {day(i.due_date)}</>}</div>
       </>} />
       <div className="printgrid">
-        <div><span className="k"><Bi k="billTo" lang={L} /></span><span>{i.bill_to_name}{i.customer_trn && <> · <Bi k="trn" lang={L} inline /> {i.customer_trn}</>}
+        <div><span className="k"><Bi k="billTo" lang={L} /></span><span><CustLink id={i.customer_id} ok={!!links?.customer}>{i.bill_to_name}</CustLink>{i.customer_trn && <> · <Bi k="trn" lang={L} inline /> {i.customer_trn}</>}
           {i.bill_to_address && <div className="small">{i.bill_to_address}</div>}
           {i.mobile && !i.is_walk_in && <div className="small">{i.mobile}</div>}</span></div>
         <div><span className="k"><Bi k={i.job_no ? "jobNo" : "counterSale"} lang={L} /></span><span>{i.job_no ? <>{i.job_no} · {i.registered_in} {i.plate_code} {i.plate_number} · {i.make} {i.model}</> : ""}
@@ -34,7 +36,7 @@ export async function InvoiceDoc({ i, lines, link }: { i: Row; lines: Row[]; lin
       <table style={{ marginTop: 12 }}>
         <thead><tr><th><Bi k="lineNo" lang={L} /></th><th><Bi k="description" lang={L} /></th><th className="num"><Bi k="qty" lang={L} /></th><th className="num"><Bi k="unitPrice" lang={L} /></th><th className="num"><Bi k="discount" lang={L} /></th><th className="num"><Bi k="taxable" lang={L} /></th><th className="num"><Bi k="vatPct" lang={L} /></th><th className="num"><Bi k="vat" lang={L} /></th><th className="num"><Bi k="total" lang={L} /></th></tr></thead>
         <tbody>{lines.map((l) => (
-          <tr key={l.id}><td>{l.line_no}</td><td><BiText en={l.description} ar={names[l.job_line_id] ?? names[l.item_id]} lang={L} /><ItemTag t={tagOf(tags, l)} /></td><td className="num">{D(l.qty).toString()}</td><td className="num"><Money v={l.unit_price} /></td><td className="num"><Money v={l.discount_amount} /></td>
+          <tr key={l.id}><td>{l.line_no}</td><td><ItemLink id={l.item_id} ok={!!links?.item}><BiText en={l.description} ar={names[l.job_line_id] ?? names[l.item_id]} lang={L} /></ItemLink><ItemTag t={tagOf(tags, l)} /></td><td className="num">{D(l.qty).toString()}</td><td className="num"><Money v={l.unit_price} /></td><td className="num"><Money v={l.discount_amount} /></td>
             <td className="num"><Money v={l.taxable_amount} /></td><td className="num">{D(l.vat_rate).mul(100).toFixed(0)}%</td><td className="num"><Money v={l.vat_amount} /></td><td className="num"><Money v={l.line_total} /></td></tr>
         ))}</tbody>
         <tfoot>

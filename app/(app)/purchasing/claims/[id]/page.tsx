@@ -4,7 +4,8 @@ import { claimStepAction } from "@/app/actions-ops";
 import { RecordHistory } from "@/components/RecordHistory";
 import { docHistory } from "@/lib/services/history";
 import { ConfirmButton } from "@/components/ConfirmButton";
-import { Flash, Link, Money, PageHead, Status, dt } from "@/components/ui";
+import { Flash, Link, Money, PageHead, Status, dt, ItemLink, SuppLink } from "@/components/ui";
+import { can as canDo, suppOk } from "@/lib/access";
 import { PurchTabs } from "@/components/PurchTabs";
 import { D } from "@/lib/money";
 
@@ -17,11 +18,11 @@ export default async function Claim({ params, searchParams }: { params: Promise<
   const hidden = <><input type="hidden" name="id" value={id} /></>;
   return (
     <>
-      <PageHead title={`Warranty claim ${r.doc_no}`} sub={`${r.branch_code} · ${r.supplier_name} · opened by ${r.created_by_name ?? "—"} ${dt(r.created_at)}`}><Status s={r.status} /></PageHead>
+      <PageHead title={`Warranty claim ${r.doc_no}`} sub={<>{`${r.branch_code} · `}<SuppLink id={r.supplier_id} ok={suppOk(ctx)}>{r.supplier_name}</SuppLink>{` · opened by ${r.created_by_name ?? "—"} ${dt(r.created_at)}`}</>}><Status s={r.status} /></PageHead>
       <PurchTabs at="/purchasing/claims" />
       <Flash sp={sp} />
       <div className="card">
-        <p><b>{r.part_no}</b> {r.item_desc} × {D(r.qty).toString()}{r.serial_no && <> · serial/DOT <b>{r.serial_no}</b></>}</p>
+        <p><b><ItemLink id={r.item_id} ok={canDo(ctx, "stock", "view")}>{r.part_no}</ItemLink></b> {r.item_desc} × {D(r.qty).toString()}{r.serial_no && <> · serial/DOT <b>{r.serial_no}</b></>}</p>
         <p>Fault: {r.fault}</p>
         <p className="small">{r.job_no ? <>Failed on job <Link href={`/jobs/${r.job_card_id}`}>{r.job_no}</Link></> : "Taken off the shelf"}{"unit_cost" in r && <> · cost <Money v={D(r.unit_cost).mul(r.qty).toFixed(2)} /></>}</p>
         {r.sent_at && <p className="small">Sent {dt(r.sent_at)}{r.sent_ref && <> · reference {r.sent_ref}</>}</p>}

@@ -112,6 +112,9 @@ export function canAnywhere(ctx: Ctx, screen: Screen, action: Action): boolean {
   return ctx.grants.some((g) => g.isAdmin || ctx.perms.get(g.roleId)?.has(`${screen}:${action}`));
 }
 
+/** Client, 7 Dec: who can open a supplier's profile (the same rule as the profile page). */
+export const suppOk = (ctx: Ctx) => canAnywhere(ctx, "purchasing", "view") || canAnywhere(ctx, "accounting", "view");
+
 export function assertCan(ctx: Ctx, screen: Screen, action: Action, branchId?: string | null) {
   if (!can(ctx, screen, action, branchId)) throw forbidden();
 }

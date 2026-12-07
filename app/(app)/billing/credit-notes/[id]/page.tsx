@@ -3,7 +3,8 @@ import { RecordHistory } from "@/components/RecordHistory";
 import { docHistory } from "@/lib/services/history";
 import { requireCtx } from "@/lib/session";
 import { getCreditNote, amountInWords } from "@/lib/services/billing-more";
-import { Flash, Link, Money, Status, d, label } from "@/components/ui";
+import { Flash, Link, Money, Status, d, label, CustLink, ItemLink } from "@/components/ui";
+import { can as canDo } from "@/lib/access";
 import { PrintButton } from "@/components/PrintButton";
 import { D } from "@/lib/money";
 import { invoicePrintSetup } from "@/lib/services/print";
@@ -34,12 +35,12 @@ export default async function CreditNotePage({ params, searchParams }: { params:
           <div className="small"><Bi k="againstInvoice" lang={L} inline /> {cn.invoice_no} · {d(cn.invoice_date)}</div>
         </>} />
         <div className="printgrid">
-          <div><span className="k"><Bi k="customer" lang={L} /></span><span>{cn.bill_to_name}{cn.customer_trn && <div className="small"><Bi k="trn" lang={L} inline /> {cn.customer_trn}</div>}</span></div>
+          <div><span className="k"><Bi k="customer" lang={L} /></span><span><CustLink id={cn.customer_id} ok={canDo(ctx, "customers", "view")}>{cn.bill_to_name}</CustLink>{cn.customer_trn && <div className="small"><Bi k="trn" lang={L} inline /> {cn.customer_trn}</div>}</span></div>
           <div><span className="k"><Bi k="reason" lang={L} /></span><span><BiText en={cn.reason_name ?? cn.reason} ar={cn.reason_name_ar} lang={L} />{cn.note && <div className="small">{cn.note}</div>}</span></div>
         </div>
         <table style={{ marginTop: 12 }}>
           <thead><tr><th><Bi k="lineNo" lang={L} /></th><th><Bi k="description" lang={L} /></th><th className="num"><Bi k="qty" lang={L} /></th><th className="num"><Bi k="taxable" lang={L} /></th><th className="num"><Bi k="vatPct" lang={L} /></th><th className="num"><Bi k="vat" lang={L} /></th><th className="num"><Bi k="total" lang={L} /></th><th className="no-print">Goods</th></tr></thead>
-          <tbody>{lines.map((l) => <tr key={l.id}><td>{l.line_no}</td><td><BiText en={l.description} ar={names[l.job_line_id] ?? names[l.item_id]} lang={L} /><ItemTag t={tagOf(tags, l)} /></td><td className="num">{D(l.qty).toString()}</td><td className="num"><Money v={l.taxable_amount} /></td>
+          <tbody>{lines.map((l) => <tr key={l.id}><td>{l.line_no}</td><td><ItemLink id={l.item_id} ok={canDo(ctx, "stock", "view")}><BiText en={l.description} ar={names[l.job_line_id] ?? names[l.item_id]} lang={L} /></ItemLink><ItemTag t={tagOf(tags, l)} /></td><td className="num">{D(l.qty).toString()}</td><td className="num"><Money v={l.taxable_amount} /></td>
             <td className="num">{D(l.vat_rate).mul(100).toFixed(0)}%</td><td className="num"><Money v={l.vat_amount} /></td><td className="num"><Money v={l.line_total} /></td><td className="small no-print">{l.stock_action === "none" ? "" : label(l.stock_action)}</td></tr>)}</tbody>
           <tfoot><tr><td colSpan={3}><Bi k="totals" lang={L} inline /></td><td className="num"><Money v={cn.taxable_total} /></td><td></td><td className="num"><Money v={cn.vat_total} /></td><td className="num"><Money v={cn.grand_total} /></td><td className="no-print"></td></tr></tfoot>
         </table>

@@ -3,7 +3,8 @@ import { requireCtx } from "@/lib/session";
 import { getOrder } from "@/lib/services/trade-sales";
 import { docHistory } from "@/lib/services/history";
 import { tradeStepAction } from "@/app/actions-ops";
-import { Flash, Link, Money, PageHead, Status, d, dt } from "@/components/ui";
+import { Flash, Link, Money, PageHead, Status, d, dt, CustLink, ItemLink } from "@/components/ui";
+import { can as canDo } from "@/lib/access";
 import { BillingTabs } from "@/components/BillingTabs";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { RecordHistory } from "@/components/RecordHistory";
@@ -27,7 +28,7 @@ export default async function TradeOrder({ params, searchParams }: { params: Pro
   const hidden = <><input type="hidden" name="id" value={id} /></>;
   return (
     <>
-      <PageHead title={`${quote ? "Trade quotation" : "Sales order"} ${o.doc_no}`} sub={`${o.customer_name} · ${o.customer_no} · price level ${o.price_level} · ${Number(o.payment_terms_days) > 0 ? `${o.payment_terms_days} days credit` : "no credit terms"}`}>
+      <PageHead title={`${quote ? "Trade quotation" : "Sales order"} ${o.doc_no}`} sub={<><CustLink id={o.customer_id} ok={canDo(ctx, "customers", "view")}>{o.customer_name}</CustLink>{` · ${o.customer_no} · price level ${o.price_level} · ${Number(o.payment_terms_days) > 0 ? `${o.payment_terms_days} days credit` : "no credit terms"}`}</>}>
         <Link className="btn ghost sm" href="/billing/trade">All trade orders</Link>
         <PdfButton kind="sales_order" id={o.id} className="btn ghost sm" />
       </PageHead>
@@ -53,7 +54,7 @@ export default async function TradeOrder({ params, searchParams }: { params: Pro
           <tbody>{lines.map((l) => {
             const ed = quote && g.canEdit && g.showPrices;
             return (
-            <tr key={l.id}><td>{l.line_no}</td><td>{l.description}<ItemTag t={tagOf(tags, l)} /></td>
+            <tr key={l.id}><td>{l.line_no}</td><td><ItemLink id={l.item_id} ok={canDo(ctx, "stock", "view")}>{l.description}</ItemLink><ItemTag t={tagOf(tags, l)} /></td>
               <td className="num">{ed ? <input form="trade-lines" name={`ln.${l.id}.qty`} defaultValue={D(l.qty).toString()} inputMode="decimal" aria-label="Quantity" style={{ width: 80, minWidth: 60 }} /> : D(l.qty).toString()}</td>
               {g.showPrices && <td className="num">{ed ? <input form="trade-lines" name={`ln.${l.id}.price`} placeholder={D(l.unit_price).toFixed(2)} inputMode="decimal" aria-label="Unit price (blank keeps the price)" title="Blank keeps the price" style={{ width: 100, minWidth: 70 }} /> : <Money v={l.unit_price} />}</td>}
               {g.showPrices && <td className="num">{ed ? <input form="trade-lines" name={`ln.${l.id}.discount`} defaultValue={Number(l.discount_amount) ? D(l.discount_amount).toFixed(2) : ""} placeholder="0.00" inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /> : Number(l.discount_amount) ? <Money v={l.discount_amount} /> : ""}</td>}
@@ -94,7 +95,7 @@ export default async function TradeOrder({ params, searchParams }: { params: Pro
           <h2>Deliver goods</h2>
           <table><thead><tr><th>Part</th><th className="num">Left to deliver</th><th>Going out now</th></tr></thead>
             <tbody>{lines.filter((l) => D(l.delivered_qty).lt(l.qty)).map((l) => (
-              <tr key={l.id}><td>{l.description}<ItemTag t={tagOf(tags, l)} /></td><td className="num">{D(l.qty).minus(l.delivered_qty).toString()}</td>
+              <tr key={l.id}><td><ItemLink id={l.item_id} ok={canDo(ctx, "stock", "view")}>{l.description}</ItemLink><ItemTag t={tagOf(tags, l)} /></td><td className="num">{D(l.qty).minus(l.delivered_qty).toString()}</td>
                 <td><input name={`dq[${l.id}]`} defaultValue={Decimal_min(D(l.qty).minus(l.delivered_qty), D(l.free))} inputMode="decimal" style={{ width: 90, minWidth: 70 }} aria-label={`Qty going out for line ${l.line_no}`} /></td></tr>
             ))}</tbody></table>
           <div className="row" style={{ marginTop: 10, alignItems: "flex-end" }}>

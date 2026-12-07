@@ -10,12 +10,12 @@ import { poAdvanceAction } from "@/app/actions-ops";
 import { bankAccounts, cashBankLedgers } from "@/lib/services/accounting";
 import { canSee } from "@/lib/access";
 import { masters } from "@/lib/services/masters";
-import { can } from "@/lib/access";
+import { can, suppOk } from "@/lib/access";
 import { poLineAction, poStepAction, poSaveOrderAction, poImportDeclarationAction } from "@/app/actions-ops";
 import { isImportSupplier } from "@/lib/services/purchasing";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Popup } from "@/components/Popup";
-import { Flash, Link, Money, PageHead, Status, d, dt, label } from "@/components/ui";
+import { Flash, Link, Money, PageHead, Status, d, dt, label, ItemLink, SuppLink } from "@/components/ui";
 import { PurchTabs } from "@/components/PurchTabs";
 import { D, fmtAED } from "@/lib/money";
 import { today } from "@/lib/services/stock";
@@ -42,7 +42,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
   const ledgers = canPay ? await cashBankLedgers(ctx) : [];
   return (
     <>
-      <PageHead title={`Purchase order ${po.doc_no}`} sub={`${po.supplier_name} · ${po.branch_code} · Order date ${po.doc_date ? d(String(po.doc_date).slice(0, 10)) : "—"}${po.terms ? ` · ${po.terms}` : ""}`}><Status s={po.stage ?? po.status} text={PO_STAGE_LABEL[po.stage]} />{po.pay_status && <Status s={po.pay_status} text={PAY_STATUS_LABEL[po.pay_status]} />}<PdfButton kind="purchase_order" id={po.id} label="Download PO as PDF" className="btn ghost sm" /><Link className="btn ghost sm" href={`/purchasing/suppliers/${po.supplier_id}`}>Vendor profile</Link></PageHead>
+      <PageHead title={`Purchase order ${po.doc_no}`} sub={<><SuppLink id={po.supplier_id} ok={suppOk(ctx)}>{po.supplier_name}</SuppLink>{` · ${po.branch_code} · Order date ${po.doc_date ? d(String(po.doc_date).slice(0, 10)) : "—"}${po.terms ? ` · ${po.terms}` : ""}`}</>}><Status s={po.stage ?? po.status} text={PO_STAGE_LABEL[po.stage]} />{po.pay_status && <Status s={po.pay_status} text={PAY_STATUS_LABEL[po.pay_status]} />}<PdfButton kind="purchase_order" id={po.id} label="Download PO as PDF" className="btn ghost sm" /><Link className="btn ghost sm" href={`/purchasing/suppliers/${po.supplier_id}`}>Vendor profile</Link></PageHead>
       <PurchTabs at="/purchasing" />
       <Flash sp={sp} />
       {/* Client, 4 Dec: once the order is saved, two plain next steps: receive the goods now, or keep it pending receipt. */}
@@ -82,7 +82,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
           <tbody>{lines.map((l) => {
             const ed = editable && !D(l.received_qty).gt(0);
             return (
-            <tr key={l.id} {...(cost ? { "data-live": "", "data-qty": String(l.qty), "data-price": String(l.unit_price), "data-disc": String(l.discount ?? 0), "data-rate": String(m.taxCodes.find((t) => t.code === l.vat_code)?.rate ?? 0) } : {})}><td>{l.line_no}</td><td>{l.description}<ItemTag t={tagOf(tags, l)} /></td><td>{l.job_id ? <Link href={`/jobs/${l.job_id}`}>{l.job_no}</Link> : "—"}</td>
+            <tr key={l.id} {...(cost ? { "data-live": "", "data-qty": String(l.qty), "data-price": String(l.unit_price), "data-disc": String(l.discount ?? 0), "data-rate": String(m.taxCodes.find((t) => t.code === l.vat_code)?.rate ?? 0) } : {})}><td>{l.line_no}</td><td><ItemLink id={l.item_id} ok={can(ctx, "stock", "view")}>{l.description}</ItemLink><ItemTag t={tagOf(tags, l)} /></td><td>{l.job_id ? <Link href={`/jobs/${l.job_id}`}>{l.job_no}</Link> : "—"}</td>
               <td className="num">{ed ? <input form="po-lines" data-f="qty" name={`ln.${l.id}.qty`} defaultValue={D(l.qty).toString()} inputMode="decimal" aria-label="Quantity" style={{ width: 80, minWidth: 60 }} /> : D(l.qty).toString()}</td><td className="num">{D(l.received_qty).toString()}</td>
               {cost && <td className="num">{ed ? <input form="po-lines" data-f="price" name={`ln.${l.id}.unit_price`} defaultValue={D(l.unit_price).toFixed(2)} inputMode="decimal" aria-label="Unit price" style={{ width: 100, minWidth: 70 }} /> : <Money v={l.unit_price} />}</td>}
               {cost && <td className="num">{ed ? <input form="po-lines" data-f="disc" name={`ln.${l.id}.discount`} defaultValue={D(l.discount ?? 0).toFixed(2)} inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /> : <Money v={l.discount} />}</td>}
@@ -149,7 +149,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
           {lines.filter((l) => D(l.received_qty).lt(l.qty)).length > 1 && <BulkSet kind="fill" prefix="qty[" testId="bulk-po-receive" title="Good qty received:" buttons={[{ label: "All that is still to come", value: "full" }, { label: "Set all to 0", value: "zero" }]} />}
           <table><thead><tr><th>Item</th><th className="num">Still to come</th><th>Good qty received</th><th>Damaged (not taken)</th>{lines.some((l) => l.category === "tyres") && <th>Tyre DOT (WWYY)</th>}</tr></thead>
             <tbody>{lines.filter((l) => D(l.received_qty).lt(l.qty)).map((l) => (
-              <tr key={l.id}><td>{l.description}<ItemTag t={tagOf(tags, l)} />{isNonStockLine(l) && <div className="small muted">Non-stock: received without a stock movement, then billed</div>}</td><td className="num">{D(l.qty).minus(l.received_qty).toString()}</td>
+              <tr key={l.id}><td><ItemLink id={l.item_id} ok={can(ctx, "stock", "view")}>{l.description}</ItemLink><ItemTag t={tagOf(tags, l)} />{isNonStockLine(l) && <div className="small muted">Non-stock: received without a stock movement, then billed</div>}</td><td className="num">{D(l.qty).minus(l.received_qty).toString()}</td>
                 <td><input name={`qty[${l.id}]`} defaultValue={D(l.qty).minus(l.received_qty).toString()} data-full={D(l.qty).minus(l.received_qty).toString()} style={{ width: 90, minWidth: 70 }} /></td>
                 <td><input name={`damaged[${l.id}]`} placeholder="0" style={{ width: 90, minWidth: 70 }} /></td>
                 {lines.some((x) => x.category === "tyres") && <td>{l.category === "tyres" ? <input name={`dot[${l.id}]`} placeholder="e.g. 2426" maxLength={4} style={{ width: 90, minWidth: 70 }} /> : null}</td>}</tr>
@@ -171,7 +171,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
                   <p className="small muted">Send back parts that are not billed yet. They leave stock now, and the order line opens again for a replacement. For parts already billed, raise a debit note to the supplier.</p>
                   {gl.length > 1 && <BulkSet kind="fill" prefix="rq[" testId="bulk-po-return" title="Quantity to return:" buttons={[{ label: "Return all", value: "full" }, { label: "Clear", value: "clear" }]} />}
                   <table><thead><tr><th>Part</th><th className="num">Can go back</th><th>Quantity to return</th></tr></thead><tbody>
-                    {gl.map((x) => <tr key={x.id}><td>{x.part_no} · {x.description}{x.brand ? ` · ${x.brand}` : ""}</td><td className="num">{Number(x.returnable)}</td><td><input name={`rq[${x.id}]`} inputMode="decimal" placeholder="0" data-full={String(Number(x.returnable))} style={{ width: 90, minWidth: 70 }} /></td></tr>)}
+                    {gl.map((x) => <tr key={x.id}><td><ItemLink id={x.item_id} ok={can(ctx, "stock", "view")}>{x.part_no} · {x.description}</ItemLink>{x.brand ? ` · ${x.brand}` : ""}</td><td className="num">{Number(x.returnable)}</td><td><input name={`rq[${x.id}]`} inputMode="decimal" placeholder="0" data-full={String(Number(x.returnable))} style={{ width: 90, minWidth: 70 }} /></td></tr>)}
                   </tbody></table>
                   <div className="row" style={{ marginTop: 8 }}>
                     <div className="field"><label>Reason</label><select name="reason" data-add="list:supplier_return_reason" required defaultValue=""><option value="" disabled>Choose</option>{returnReasons.map((r) => <option key={r.code} value={r.code}>{r.name_en}</option>)}</select></div>

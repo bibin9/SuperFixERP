@@ -1,6 +1,7 @@
+import { can } from "@/lib/access";
 import { requireCtx } from "@/lib/session";
 import { listComplaints } from "@/lib/services/complaints";
-import { Flash, Link, PageHead, dt, d } from "@/components/ui";
+import { Flash, Link, PageHead, dt, d, CustLink } from "@/components/ui";
 
 /** OT-03: customer complaints register. */
 export default async function Complaints({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
@@ -27,7 +28,7 @@ export default async function Complaints({ searchParams }: { searchParams: Promi
           <tbody>{rows.map((k) => (
             <tr key={k.id}>
               <td><Link href={`/complaints/${k.id}`}>{k.doc_no}</Link><div className="small muted">{k.branch_code} · {dt(k.opened_at)}</div>{k.job_no && <div className="small"><Link href={`/jobs/${k.job_card_id}`}>{k.job_no}</Link></div>}</td>
-              <td>{k.customer_name}<div className="small muted">{k.mobile}</div></td>
+              <td><CustLink id={k.customer_id} ok={can(ctx, "customers", "view")}>{k.customer_name}</CustLink><div className="small muted">{k.mobile}</div></td>
               <td className="small">{k.description}<div className="muted">{k.source_name}{k.actions > 1 ? ` · ${k.actions - 1} action${k.actions > 2 ? "s" : ""}` : ""}</div></td>
               <td className="small">{k.owner_name ?? "—"}</td>
               <td>{k.status === "closed" ? <><span className="pill green">Closed</span><div className="small muted">{dt(k.closed_at)}</div></>

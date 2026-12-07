@@ -151,6 +151,8 @@ export type JobPartPo = JobLinePo & { poLineId: string; toReceive: string; unitP
 /** A part, consumable or outside-work line of a job, with each step: ordered, received, issued. */
 export type JobPartRow = {
   id: string; lineNo: number; description: string; partNo: string | null; lineType: string; approval: string;
+  /** The part's item (client, 7 Dec: its part number links to the item profile). */
+  itemId?: string | null;
   stock: boolean; qty: string; issued: string; short: string; transfer: { id: string; docNo: string; status: string } | null; pos: JobPartPo[];
   /** Other branches' free stock of the part (client, 5 Dec: "received but not in stock": it may be at another branch). */
   elsewhere: { branchId: string; code: string; free: string }[];
@@ -194,7 +196,7 @@ export async function jobPartsFlow(ctx: Ctx, jobId: string) {
          LEFT JOIN item pi ON pi.id = pl.item_id
         WHERE l.job_card_id = $1 AND l.item_id IS NOT NULL AND pl.received_qty > 0 AND (pl.item_id IS NULL OR pi.item_type IN ('non_stock','service'))`, [jobId])).rows;
     const rows: JobPartRow[] = lines.map((l) => ({
-      id: l.id, lineNo: l.line_no, description: l.description, partNo: l.part_no ?? null, lineType: l.line_type, approval: l.approval_status,
+      id: l.id, lineNo: l.line_no, description: l.description, partNo: l.part_no ?? null, itemId: l.item_id ?? null, lineType: l.line_type, approval: l.approval_status,
       stock: !!l.item_id && !["non_stock", "service"].includes(l.item_type ?? ""), qty: D(l.qty).toString(), issued: D(l.issued_qty).toString(),
       short: D(l.back_ordered).toString(), transfer: l.transfer_id ? { id: l.transfer_id, docNo: l.transfer_no, status: l.transfer_status } : null,
       elsewhere: free.filter((f) => f.item_id === l.item_id).map((f) => ({ branchId: f.branch_id, code: f.code, free: D(f.free).toString() })),
