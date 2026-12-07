@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import type { PoolClient } from "pg";
 import { Ctx, assertCan, can, canSee } from "../access";
 import { withTx, withAnonTx, withBranchSystemTx } from "../db";
-import { invalid, notFound, conflict, forbidden } from "../errors";
+import { AppError, invalid, notFound, conflict, forbidden } from "../errors";
 import { audit } from "./audit";
 import { nextDocNo } from "./numbering";
 import { postJournal, type PostLine } from "./ledger";
@@ -334,8 +334,10 @@ async function invoiceParts(c: PoolClient, invoice: Row) {
   const id = invoice.id;
   const lines = (await c.query("SELECT * FROM sales_invoice_line WHERE invoice_id = $1 ORDER BY line_no", [id])).rows;
   const receipts = (await c.query(
-    `SELECT r.id, r.doc_no, r.method, ra.amount, r.doc_date, ra.reversed, r.cheque_no, r.cheque_status, pm.name method_name
-       FROM receipt_allocation ra JOIN receipt r ON r.id = ra.receipt_id LEFT JOIN payment_method pm ON pm.code = r.method WHERE ra.invoice_id = $1 ORDER BY ra.at`, [id])).rows;
+    `SELECT r.id, r.doc_no, r.method, ra.amount, r.doc_date, ra.reversed, r.cheque_no, r.cheque_status, pm.name method_name,
+            r.reference, r.card_last4, r.split_group, ct.name_en card_type_name
+       FROM receipt_allocation ra JOIN receipt r ON r.id = ra.receipt_id LEFT JOIN payment_method pm ON pm.code = r.method
+       LEFT JOIN lookup_value ct ON ct.list = 'card_type' AND ct.code = r.card_type WHERE ra.invoice_id = $1 ORDER BY ra.at`, [id])).rows;
   const applied = (await c.query(
     `SELECT ap.amount, ap.applied_at, a.source, a.source_no FROM advance_application ap JOIN customer_advance a ON a.id = ap.advance_id WHERE ap.invoice_id = $1 ORDER BY ap.applied_at`, [id])).rows;
   const credits = (await c.query("SELECT id, doc_no, status, grand_total, reason, created_at, doc_date FROM credit_note WHERE invoice_id = $1 ORDER BY created_at", [id])).rows;
@@ -374,7 +376,21 @@ export async function listInvoices(ctx: Ctx, filter: { status?: string; q?: stri
 // Receipts, cheques and advances (PY-01, PY-02, AC-17)
 // =====================================================================================
 
-export type PayIn = { method: string; amount: unknown; reference?: string; cheque_no?: string; cheque_bank?: string; cheque_date?: string; idempotency_key: string };
+export type PayIn = { method: string; amount: unknown; reference?: string; cheque_no?: string; cheque_bank?: string; cheque_date?: string; idempotency_key: string;
+  /** Client, 5 Dec: a card payment can carry the card type and the last 4 digits, to match it to the bank's settlement. */
+  card_type?: string; card_last4?: string };
+
+/** Card details of a payment, only for a card method and only when typed; checked against the card type pick list. */
+async function cardDetails(c: PoolClient, pm: Row, f: PayIn) {
+  if (pm.posting_event !== "card_clearing") return { type: null as string | null, last4: null as string | null };
+  const type = str(f.card_type) || null;
+  const last4 = str(f.card_last4).replace(/\s+/g, "") || null;
+  if (last4 && !/^\d{4}$/.test(last4)) throw invalid("Last 4 digits of the card: type the 4 digits printed on the card slip.", { field: "card_last4" });
+  if (type && !(await c.query("SELECT 1 FROM lookup_value WHERE list = 'card_type' AND code = $1 AND active", [type])).rowCount) throw invalid("Choose the card type from the list.", { field: "card_type" });
+  return { type, last4 };
+}
+/** The card fields join the request check only when typed, so a payment without them is checked exactly as before. */
+const cardKey = (f: PayIn) => (str(f.card_type) || str(f.card_last4) ? [str(f.card_type), str(f.card_last4)] : []);
 
 export async function paymentMethod(c: PoolClient, f: PayIn) {
   const pm = (await c.query("SELECT * FROM payment_method WHERE code = $1 AND active", [f.method])).rows[0];
@@ -404,10 +420,37 @@ export async function recordReceipt(ctx: Ctx, f: PayIn & { invoice_id: string })
   return withTx(ctx, async (c) => receiptTx(c, ctx, f));
 }
 
-export async function receiptTx(c: PoolClient, ctx: Ctx, f: PayIn & { invoice_id: string }) {
+/**
+ * Client, 5 Dec: one payment split over several methods (part cash, part card). Each part is its own receipt in
+ * the same transaction, posted to its own account (cash drawer, card clearing, bank, cheques on hand), so the
+ * cash closing and the card settlement see each part. All parts are saved, or none. The first parts pay the
+ * invoice; whatever is paid beyond what is open is kept on the customer's account, as for a single payment.
+ */
+export async function recordSplitReceipt(ctx: Ctx, f: { invoice_id: string; idempotency_key: string; parts: Omit<PayIn, "idempotency_key">[] }) {
+  if (!f.idempotency_key || f.idempotency_key.length < 16) throw invalid("Missing idempotency key.");
+  if (f.parts.length < 2) throw invalid("A split payment needs at least two methods.");
+  if (f.parts.length > 5) throw invalid("A payment can be split over at most 5 methods.");
+  return withTx(ctx, async (c) => {
+    const group = crypto.createHash("sha256").update(`split:${f.idempotency_key}`).digest("hex").slice(0, 32).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
+    const out: { id: string; docNo: string; method: string; amount: string; onAccount: string }[] = [];
+    for (const [k, p] of f.parts.entries()) {
+      try {
+        const r = await receiptTx(c, ctx, { ...p, invoice_id: f.invoice_id, idempotency_key: `${f.idempotency_key}:${k + 1}`, split_group: group });
+        out.push({ id: r.id, docNo: r.docNo, method: p.method, amount: parseDec(p.amount, "Amount", { min: "0.01", dp: 2 }).toFixed(2), onAccount: r.onAccount });
+      } catch (e) {
+        if (e instanceof AppError && e.code === "validation") e.message = `Payment line ${k + 1}: ${e.message}`;
+        throw e;
+      }
+    }
+    const onAccount = out.reduce((a, r) => a.plus(r.onAccount), D(0));
+    return { receipts: out, onAccount: onAccount.toFixed(2) };
+  });
+}
+
+export async function receiptTx(c: PoolClient, ctx: Ctx, f: PayIn & { invoice_id: string; split_group?: string }) {
   const amount = parseDec(f.amount, "Amount", { min: "0.01", dp: 2 });
   if (!f.idempotency_key || f.idempotency_key.length < 16) throw invalid("Missing idempotency key.");
-  const hash = crypto.createHash("sha256").update(JSON.stringify([f.invoice_id, f.method, amount.toFixed(2), str(f.reference), str(f.cheque_no), str(f.cheque_bank), str(f.cheque_date)])).digest("hex");
+  const hash = crypto.createHash("sha256").update(JSON.stringify([f.invoice_id, f.method, amount.toFixed(2), str(f.reference), str(f.cheque_no), str(f.cheque_bank), str(f.cheque_date), ...cardKey(f)])).digest("hex");
   type Out = { id: string; docNo: string; duplicate: boolean; onAccount: string };
   const replay = await claimRequest<Out>(c, ctx, f.idempotency_key, "receipt", hash);
   if (replay) return replay;
@@ -417,6 +460,7 @@ export async function receiptTx(c: PoolClient, ctx: Ctx, f: PayIn & { invoice_id
     return finishRequest<Out>(c, f.idempotency_key, { id: prior.rows[0].id as string, docNo: prior.rows[0].doc_no as string, duplicate: true, onAccount: "0.00" });
   }
   const { pm, isCheque } = await paymentMethod(c, f);
+  const card = await cardDetails(c, pm, f);
   // Same lock order as invoicing: job card, then invoice, then number series (CONC-02).
   const head = (await c.query("SELECT id, job_card_id FROM sales_invoice WHERE id = $1", [f.invoice_id])).rows[0];
   const invJobs = head ? await jobsOfInvoice(c, head) : [];
@@ -447,6 +491,7 @@ export async function receiptTx(c: PoolClient, ctx: Ctx, f: PayIn & { invoice_id
     [invoice.branch_id, docNo, date, invoice.customer_id, f.method, amount.toFixed(2), optStr(f.reference), f.idempotency_key, hash, jr!.id, ctx.userId, invoice.job_card_id,
       isCheque ? str(f.cheque_no) : null, isCheque ? str(f.cheque_bank) : null, isCheque ? f.cheque_date : null, isCheque ? "held" : null]);
   const rid = r.rows[0].id as string;
+  if (card.type || card.last4 || f.split_group) await c.query("UPDATE receipt SET card_type = $2, card_last4 = $3, split_group = $4 WHERE id = $1", [rid, card.type, card.last4, f.split_group ?? null]);
   if (alloc.gt(0)) {
     await c.query("INSERT INTO receipt_allocation (receipt_id, invoice_id, branch_id, amount) VALUES ($1,$2,$3,$4)", [rid, invoice.id, invoice.branch_id, alloc.toFixed(2)]);
     await c.query("UPDATE sales_invoice SET paid_amount = paid_amount + $2 WHERE id = $1", [invoice.id, alloc.toFixed(2)]);
@@ -470,7 +515,7 @@ export async function recordAdvance(ctx: Ctx, f: PayIn & { customer_id: string; 
   if (!f.idempotency_key || f.idempotency_key.length < 16) throw invalid("Missing idempotency key.");
   const branchId = ctx.currentBranchId;
   if (!branchId) throw invalid("Choose a branch first.");
-  const hash = crypto.createHash("sha256").update(JSON.stringify(["advance", branchId, f.customer_id, f.job_card_id ?? "", f.method, amount.toFixed(2), str(f.reference), str(f.cheque_no), str(f.cheque_bank), str(f.cheque_date)])).digest("hex");
+  const hash = crypto.createHash("sha256").update(JSON.stringify(["advance", branchId, f.customer_id, f.job_card_id ?? "", f.method, amount.toFixed(2), str(f.reference), str(f.cheque_no), str(f.cheque_bank), str(f.cheque_date), ...cardKey(f)])).digest("hex");
   type Out = { id: string; docNo: string; duplicate: boolean; vat: string };
   return withTx(ctx, async (c) => {
     const replay = await claimRequest<Out>(c, ctx, f.idempotency_key, "advance", hash);
@@ -493,6 +538,7 @@ export async function recordAdvance(ctx: Ctx, f: PayIn & { customer_id: string; 
     const cust = (await c.query("SELECT * FROM customer WHERE id = $1 AND active", [f.customer_id])).rows[0];
     if (!cust || cust.is_walk_in) throw invalid("Choose the customer.");
     const { pm, isCheque } = await paymentMethod(c, f);
+    const card = await cardDetails(c, pm, f);
     await assertCashOpen(c, ctx, bId, pm);
     const vatOn = await getSetting<unknown>(c, "billing.vat_on_advances", bId, true);
     const vat = vatOn && vatOn !== "false" ? r2(amount.minus(amount.div(1.05))) : D(0);
@@ -511,6 +557,7 @@ export async function recordAdvance(ctx: Ctx, f: PayIn & { customer_id: string; 
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'advance',$12,$13,$14,$15,$16,$17) RETURNING id`,
       [bId, docNo, today(), f.customer_id, f.method, amount.toFixed(2), optStr(f.reference), f.idempotency_key, hash, jr!.id, ctx.userId, optStr(f.job_card_id), vat.toFixed(2),
         isCheque ? str(f.cheque_no) : null, isCheque ? str(f.cheque_bank) : null, isCheque ? f.cheque_date : null, isCheque ? "held" : null]);
+    if (card.type || card.last4) await c.query("UPDATE receipt SET card_type = $2, card_last4 = $3 WHERE id = $1", [r.rows[0].id, card.type, card.last4]);
     await c.query("INSERT INTO customer_advance (branch_id, customer_id, job_card_id, source, source_id, source_no, amount, vat_amount) VALUES ($1,$2,$3,'advance',$4,$5,$6,$7)",
       [bId, f.customer_id, optStr(f.job_card_id), r.rows[0].id, docNo, amount.toFixed(2), vat.toFixed(2)]);
     await audit(c, ctx, "receipt", r.rows[0].id, "advance", { doc_no: docNo, amount: amount.toFixed(2), vat: vat.toFixed(2) }, bId);
