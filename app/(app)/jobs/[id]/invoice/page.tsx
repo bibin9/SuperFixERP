@@ -3,8 +3,8 @@ import { requireCtx } from "@/lib/session";
 import { invoiceDraft } from "@/lib/services/billing";
 import { postInvoiceAction, saveInvoiceLinesAction } from "@/app/actions-billing";
 import { masters } from "@/lib/services/masters";
-import { fieldLevel } from "@/lib/access";
-import { Flash, Link, Money, PageHead, label } from "@/components/ui";
+import { fieldLevel, can } from "@/lib/access";
+import { Flash, Link, Money, PageHead, label, ItemLink } from "@/components/ui";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { D, fmtAED } from "@/lib/money";
 import { ItemTag } from "@/components/ItemTag";
@@ -44,7 +44,7 @@ export default async function InvoiceDraft({ params, searchParams }: { params: P
             <tbody>{d.lines.map((l) => (
               <tr key={l.job_line_id} data-live="" data-qty={String(l.qty)} data-price={String(l.unit_price)} data-disc={D(l.line_discount).plus(l.doc_discount_share).toFixed(2)}
                 data-rate={D(l.taxable_amount).gt(0) ? D(l.vat_amount).div(l.taxable_amount).toDecimalPlaces(2).toString() : "0.05"}><td><input type="checkbox" name="line_id" value={l.job_line_id} defaultChecked aria-label={`Bill ${l.description}`} /></td>
-                <td>{l.description}<ItemTag t={tagOf(tags, l)} /></td><td>{label(l.line_type)}</td>
+                <td><ItemLink id={l.item_id} ok={can(ctx, "stock", "view")}>{l.description}</ItemLink><ItemTag t={tagOf(tags, l)} /></td><td>{label(l.line_type)}</td>
                 <td className="num"><input data-f="qty" name={`qty.${l.job_line_id}`} defaultValue={D(l.qty).toString()} inputMode="decimal" className="numin" aria-label={`Quantity of ${l.description}`} /></td>
                 <td className="num"><input data-f="price" name={`price.${l.job_line_id}`} defaultValue={D(l.unit_price).toFixed(2)} inputMode="decimal" className="numin" readOnly={!priceEdit} title={priceEdit ? undefined : "You cannot change the selling price"} aria-label={`Unit price of ${l.description}`} /></td>
                 <td className="num"><input data-f="disc" name={`disc.${l.job_line_id}`} defaultValue={D(l.line_discount).plus(l.doc_discount_share).toFixed(2)} inputMode="decimal" className="numin" readOnly={!discEdit} title={discEdit ? undefined : "You cannot give a discount"} aria-label={`Discount on ${l.description}`} /></td>

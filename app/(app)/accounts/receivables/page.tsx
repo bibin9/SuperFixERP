@@ -1,6 +1,7 @@
 import { requireCtx } from "@/lib/session";
 import { receivablesAgeing, BUCKETS } from "@/lib/services/financials";
-import { Link, Money, PageHead, d } from "@/components/ui";
+import { Link, Money, PageHead, d, CustLink } from "@/components/ui";
+import { can as canDo } from "@/lib/access";
 import { AccountsTabs } from "@/components/AccountsTabs";
 import { FinFilter } from "@/components/FinFilter";
 import { branchesParam } from "../page";
@@ -17,12 +18,12 @@ export default async function Receivables({ searchParams }: { searchParams: Prom
       <PageHead title="Receivables by branch" sub={`What customers owe on ${d(r.asof)}, by days past the due date, with credit limit and overdue. Total ${Number(r.total).toFixed(2)} · overdue ${Number(r.overdue).toFixed(2)}.`} />
       <AccountsTabs group="parties" at="/accounts/receivables" />
       <FinFilter scope={r.scope} mode="asof" asof={r.asof}><label className="small shrink" style={{ marginBottom: 14 }}><input type="checkbox" name="overdue" value="1" defaultChecked={one(sp.overdue) === "1"} /> Overdue only</label></FinFilter>
-      <Ageing r={r} kind="customer" />
+      <Ageing r={r} kind="customer" custOk={canDo(ctx, "customers", "view")} />
     </>
   );
 }
 
-export function Ageing({ r, kind }: { r: Awaited<ReturnType<typeof receivablesAgeing>>; kind: "customer" | "supplier" }) {
+export function Ageing({ r, kind, custOk }: { r: Awaited<ReturnType<typeof receivablesAgeing>>; kind: "customer" | "supplier"; custOk?: boolean }) {
   return (
     <div className="card">
       <table className="fin">
@@ -33,7 +34,9 @@ export function Ageing({ r, kind }: { r: Awaited<ReturnType<typeof receivablesAg
             ...b.parties.map((p) => {
               const pid = p.customer_id ?? p.supplier_id;
               return (
-                <tr key={b.code + pid}><td className="ind"><Link href={`/accounts/statement?party=${kind}&id=${pid}`}>{p.name}</Link> <span className="small muted">{p.no}</span></td>
+                <tr key={b.code + pid}><td className="ind"><Link href={`/accounts/statement?party=${kind}&id=${pid}`}>{p.name}</Link> <span className="small muted">{p.no}</span>
+                  {/* Client, 7 Dec: the customer's profile is one click away too. */}
+                  {p.customer_id && custOk && <> <CustLink id={p.customer_id}><span className="small">Profile</span></CustLink></>}</td>
                   {BUCKETS.map(([k]) => <td key={k} className={`num ${k !== "not_due" && Number(p.b[k]) > 0 ? "neg" : ""}`}>{Number(p.b[k]) ? <Money v={p.b[k]} /> : ""}</td>)}
                   <td className="num"><b><Money v={p.total} /></b></td><td className="num">{Number(p.overdue) > 0 && <span className="neg"><Money v={p.overdue} /></span>}</td>
                   <td className="num">{Number(p.credit_limit) > 0 && <Money v={p.credit_limit} />}</td><td className={`num ${p.over_limit ? "neg" : ""}`}>{p.available !== "" && <Money v={p.available} />}</td>

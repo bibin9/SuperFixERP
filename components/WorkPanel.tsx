@@ -12,7 +12,7 @@ import { addPickedLineAction, requestPartFromBranchAction, orderPartAction } fro
 import type { LineSourcing } from "@/lib/services/part-sourcing";
 import type { JobLinePo } from "@/lib/services/job-po";
 import { PoPill } from "./JobPoPanel";
-import { Link, Money, Status } from "./ui";
+import { Link, Money, Status, ItemLink } from "./ui";
 import { D, fmtAED } from "@/lib/money";
 import { QuickAdd } from "./QuickAdd";
 import { Popup } from "./Popup";
@@ -45,6 +45,8 @@ export function WorkLines(p: {
   /** Brand and item group of each part line (client list, 4 Dec). */
   tags?: Record<string, ItemTagT>;
   owner: { kind: "enquiry" | "job"; id: string }; back: string; lines: Row[]; m: Masters; canEdit: boolean; canSeePrices: boolean;
+  /** Client, 7 Dec: a part's name links to its item profile (users who can see stock). */
+  itemLinks?: boolean;
   canIssue?: boolean; canWithdraw?: boolean; billedIds?: string[]; discountEdit: boolean; priceEdit: boolean; open: boolean; quick?: { items?: QuickSpec | null; services?: QuickSpec | null };
   /** Open "Found extra work" reports on the job: a bundle added for the only one closes it as quoted. */
   reports?: { id: string; description: string; reported_name?: string }[];
@@ -136,9 +138,10 @@ export function WorkLines(p: {
                     <div className="small muted">Its name, price and hours are taken from the new choice when you save.</div></details>
                 </>);
               }
-              if (!(canIssueHere || canReturn || canSerial || canWithdraw || canRemove)) return <span>{l.description}</span>;
-              return (
+              if (!(canIssueHere || canReturn || canSerial || canWithdraw || canRemove)) return <span><ItemLink id={l.item_id} ok={!!p.itemLinks}>{l.description}</ItemLink></span>;
+              return (<>
                 <Popup id={`line-${l.id}`} title={`Line ${l.line_no}: ${l.description}`} label={l.description} className="linkbtn">
+                  {l.item_id && p.itemLinks && <p className="small" style={{ marginTop: 0 }}><ItemLink id={l.item_id}>Open the item profile</ItemLink></p>}
                   <p className="small muted" style={{ marginTop: 0 }}><Status s={l.approval_status} /> {l.line_type === "outside" ? "outside work" : service ? "service item" : l.line_type}{l.technician_name ? ` · ${l.technician_name}` : ""}{l.item_id && !service && isJob ? ` · issued ${D(l.issued_qty).toString()} of ${D(l.qty).toString()}` : ""}</p>
                                     {p.sourcing?.lines[l.id] && <p className="flash warn small">Not in stock here: {p.sourcing.lines[l.id].short} short. <a href={`#source-${l.id}`}>{p.sourcing.lines[l.id].status ? "See where the part is" : "Find the part in another branch or order it"}</a></p>}
                   {canIssueHere && <form action={issueAction} className="row" style={{ marginTop: 8, alignItems: "flex-end" }}><input type="hidden" name="job_id" value={p.owner.id} /><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="request_key" value={crypto.randomUUID()} />
@@ -153,7 +156,7 @@ export function WorkLines(p: {
                       <div className="field"><label>Reason</label><input name="reason" required minLength={3} placeholder="For example: customer will do it later" /></div>
                       <button className="btn red">Withdraw this line</button></form></details>}
                   {canRemove && <form action={removeLineAction} style={{ marginTop: 10 }}><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="$back" value={p.back} /><button className="btn ghost">Remove this line</button></form>}
-                </Popup>
+                </Popup>{l.item_id && p.itemLinks && <> <ItemLink id={l.item_id}><span aria-hidden>↗</span><span className="vh">Open the item profile</span></ItemLink></>}</>
               );
             })()}<ItemTag t={p.tags ? tagOf(p.tags, l) : undefined} />
               <div className="small muted">{service ? "service item" : l.line_type === "outside" ? "outside work" : l.line_type}{l.bundle_group ? ` · from ${bundleName(l.bundle_id)}` : ""}{l.standard_hours ? ` · std ${D(l.standard_hours).toFixed(2)} h` : ""}</div>
@@ -316,6 +319,8 @@ export function QuotationPanel(p: {
   tags?: Record<string, ItemTagT>;
   enquiryId: string; back: string; origin: string; quotations: Row[]; quotationLines: Row[]; lines: Row[]; canEdit: boolean; canSeePrices: boolean;
   discountEdit: boolean; open: boolean; isJob: boolean;
+  /** Client, 7 Dec: a part's name links to its item profile (users who can see stock). */
+  itemLinks?: boolean;
   /** Recording the customer's answer stays possible after the job is Ready, so leftover extra work can be declined. */
   canAnswer?: boolean;
   /** The Save form is shown under the line table instead (SaveQuoteForm). */
@@ -340,7 +345,7 @@ export function QuotationPanel(p: {
             <table style={{ marginTop: 8 }}>
               <thead><tr><th>#</th><th>Line</th><th className="num">Qty</th><th className="num">Amount</th><th className="num">Discount</th><th className="num">Taxable</th><th className="num">VAT</th><th className="num">Total</th><th>Customer</th></tr></thead>
               <tbody>{p.quotationLines.map((l) => (
-                <tr key={l.id}><td>{l.line_no}</td><td>{l.description}<ItemTag t={p.tags ? tagOf(p.tags, l) : undefined} /></td><td className="num">{D(l.qty).toString()}</td><td className="num"><Money v={l.gross_amount} /></td>
+                <tr key={l.id}><td>{l.line_no}</td><td><ItemLink id={p.lines.find((x) => x.id === l.job_line_id)?.item_id} ok={!!p.itemLinks}>{l.description}</ItemLink><ItemTag t={p.tags ? tagOf(p.tags, l) : undefined} /></td><td className="num">{D(l.qty).toString()}</td><td className="num"><Money v={l.gross_amount} /></td>
                   <td className="num">{"line_discount" in l ? <Money v={D(l.line_discount).plus(l.doc_discount_share).toFixed(2)} /> : "—"}</td>
                   <td className="num"><Money v={l.taxable_amount} /></td><td className="num"><Money v={l.vat_amount} /></td><td className="num"><Money v={l.line_total} /></td>
                   <td><Status s={l.decision} /> <span className="small muted">{({ whatsapp_link: "customer link", whatsapp_reply: "WhatsApp reply", in_person: "in person" } as Record<string, string>)[l.decision_channel] ?? l.decision_channel ?? ""}</span></td></tr>

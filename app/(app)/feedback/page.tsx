@@ -2,7 +2,7 @@ import { requireCtx } from "@/lib/session";
 import { listFeedback } from "@/lib/services/feedback";
 import { can } from "@/lib/access";
 import { followUpFeedbackAction, openComplaintAction } from "@/app/actions-front";
-import { Flash, Link, PageHead, custName, dt } from "@/components/ui";
+import { Flash, Link, PageHead, custName, dt, CustLink } from "@/components/ui";
 
 const Stars = ({ n }: { n: number }) => <span className="starline" aria-label={`${n} out of 5`}>{"★".repeat(n)}<span>{"★".repeat(5 - n)}</span></span>;
 
@@ -30,7 +30,7 @@ export default async function FeedbackList({ searchParams }: { searchParams: Pro
           <tbody>{rows.map((f) => (
             <tr key={f.id}>
               <td><Link href={`/jobs/${f.job_card_id}`}>{f.doc_no}</Link><div className="small muted">{f.branch_code} · asked {dt(f.asked_at)}</div></td>
-              <td>{custName(f)}<div className="small muted">{f.mobile}</div></td>
+              <td><CustLink id={f.cust_id} ok={can(ctx, "customers", "view")}>{custName(f)}</CustLink><div className="small muted">{f.mobile}</div></td>
               <td>{f.rating ? <Stars n={f.rating} /> : <span className="muted small">not yet</span>}<div className="small muted">{dt(f.answered_at)}</div></td>
               <td className="small">{f.comment ?? ""}</td>
               <td className="small">{f.followed_up_at ? <>{f.follow_up_note}<div className="muted">{f.followed_by_name} · {dt(f.followed_up_at)}</div></>

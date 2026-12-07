@@ -1,7 +1,7 @@
 import { requireCtx } from "@/lib/session";
 import { listCheques } from "@/lib/services/billing";
 import { chequeAction } from "@/app/actions-billing";
-import { Flash, Money, PageHead, Status, d, dt } from "@/components/ui";
+import { Flash, Money, PageHead, Status, d, dt, CustLink } from "@/components/ui";
 import { BillingTabs } from "@/components/BillingTabs";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { can, listScope } from "@/lib/access";
@@ -26,7 +26,7 @@ export default async function Cheques({ searchParams }: { searchParams: Promise<
           <tbody>{rows.map((r) => {
             const manage = can(ctx, "invoices", "approve", r.branch_id) || can(ctx, "invoices", "edit", r.branch_id) || can(ctx, "accounting", "create", r.branch_id);
             return (
-              <tr key={r.id}><td>{r.doc_no}{r.kind === "advance" && <span className="small muted"> deposit</span>}</td><td>{r.customer_name}</td><td>{r.branch_code}</td><td>{r.cheque_no} · {r.cheque_bank}</td>
+              <tr key={r.id}><td>{r.doc_no}{r.kind === "advance" && <span className="small muted"> deposit</span>}</td><td><CustLink id={r.customer_id} ok={can(ctx, "customers", "view")}>{r.customer_name}</CustLink></td><td>{r.branch_code}</td><td>{r.cheque_no} · {r.cheque_bank}</td>
                 <td>{d(r.cheque_date)}{r.cheque_status === "held" && r.cheque_date > today && <span className="small muted"> (post-dated)</span>}</td><td className="num"><Money v={r.amount} /></td>
                 <td><Status s={r.cheque_status} />{r.cheque_note && <div className="small">{r.cheque_note}</div>}{r.cheque_event_at && <div className="small muted">{dt(r.cheque_event_at)}</div>}</td>
                 <td>{manage && ["held", "cleared"].includes(r.cheque_status) && <div className="row">

@@ -8,7 +8,7 @@ import { siteOrigin } from "@/lib/origin";
 import { allow } from "@/lib/rate-limit";
 import { COOKIE, requireCtx, requestMeta } from "@/lib/session";
 import { login, logout, switchBranch, disableUser } from "@/lib/services/auth";
-import { createCustomer, updateCustomer, createVehicle, addDriver, setDriverActive, mergeCustomers } from "@/lib/services/customers";
+import { createCustomer, updateCustomer, createVehicle, addDriver, setDriverActive, mergeCustomers, setCustomerActive } from "@/lib/services/customers";
 import { addJobLine, addEnquiryLine, removeLine, removeBundleGroup, changeStatus, assignTechnician, setNewTime, saveCheckin, addCheckinPhoto, withdrawLine } from "@/lib/services/jobs";
 import { createEnquiry, updateEnquiry, markEnquiryLost, createJobCard } from "@/lib/services/enquiries";
 import { saveQuotation, sendQuotation, recordDecisionsByStaff, submitPublicDecisions, type StaffChannel } from "@/lib/services/quotations";
@@ -104,6 +104,14 @@ export async function driverAction(fd: FormData) {
  * Client, 7 Dec: merge this (duplicate) customer into another one, found by its customer no. or mobile.
  * The page of the customer kept opens afterwards.
  */
+/** Client, 7 Dec: Active / Inactive on the customer profile. */
+export async function customerActiveAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const id = String(fd.get("customer_id") ?? "");
+  const active = fd.get("active") === "true";
+  await run(`/customers/${id}`, () => setCustomerActive(ctx, id, active), active ? "Customer is active again" : "Customer made inactive");
+}
+
 export async function mergeCustomerAction(fd: FormData) {
   const ctx = await requireCtx();
   const fromId = String(fd.get("customer_id") ?? "");
@@ -510,6 +518,9 @@ export async function masterActiveAction(fd: FormData) {
 }
 /** Client, 4 Dec: the Chart of accounts also has its own screen under Accounting, and its forms return there. */
 function masterBase(key: string, fd: FormData) {
+  // Client, 7 Dec: an item edited from its profile (the Edit item popup) goes back to the profile.
+  const itemBack = /^\/stock\/items\/[0-9a-f-]{36}$/.exec(String(fd.get("$back") ?? ""));
+  if (key === "items" && itemBack) return itemBack[0];
   return key === "accounts" && String(fd.get("$back") ?? "").startsWith("/accounts/chart") ? "/accounts/chart" : `/admin/masters/${key}`;
 }
 

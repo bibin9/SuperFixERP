@@ -83,7 +83,7 @@ export async function bookingDay(ctx: Ctx, dateIn: string) {
     const load = await dayLoad(c, branchId, date);
     const bookings = (await c.query(
       `SELECT e.id, e.doc_no, e.status, e.booking_status, e.booked_for, e.booking_hours, e.booking_override_reason, e.service_asked,
-              e.contact_name, e.contact_mobile, c.customer_type, c.title, c.first_name, c.last_name, c.company_name, c.mobile,
+              e.contact_name, e.contact_mobile, c.customer_type, c.title, c.first_name, c.last_name, c.company_name, c.mobile, e.customer_id,
               v.registered_in, v.plate_code, v.plate_number, v.make, v.model, b.code bay_code, t.full_name technician_name, e.converted_job_id
          FROM enquiry e LEFT JOIN customer c ON c.id = e.customer_id LEFT JOIN vehicle v ON v.id = e.vehicle_id
          LEFT JOIN bay b ON b.id = e.booking_bay_id LEFT JOIN app_user t ON t.id = e.booking_technician_id

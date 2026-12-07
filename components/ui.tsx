@@ -89,7 +89,18 @@ export function Plate({ v, lg }: { v: { registered_in?: string; plate_code?: str
 export const custName = (r: { customer_type?: string; title?: string | null; first_name?: string | null; last_name?: string | null; company_name?: string | null }) =>
   r.customer_type === "individual" ? [r.title, r.first_name, r.last_name].filter(Boolean).join(" ") : `M/s. ${r.company_name ?? ""}`;
 
-export function PageHead({ title, sub, children }: { title: string; sub?: string; children?: React.ReactNode }) {
+/**
+ * Client, 7 Dec: a customer's or an item's name, wherever it is shown, is a link to that profile (which has the Edit option).
+ * `ok` is false for a user who cannot open the profile (e.g. a technician): the name then stays plain text.
+ */
+export function CustLink({ id, ok = true, children }: { id?: string | null; ok?: boolean; children: React.ReactNode }) {
+  return id && ok ? <Link className="plink" href={`/customers/${id}`} title="Open the customer profile">{children}</Link> : <>{children}</>;
+}
+export function ItemLink({ id, ok = true, children }: { id?: string | null; ok?: boolean; children: React.ReactNode }) {
+  return id && ok ? <Link className="plink" href={`/stock/items/${id}`} title="Open the item profile">{children}</Link> : <>{children}</>;
+}
+
+export function PageHead({ title, sub, children }: { title: string; sub?: React.ReactNode; children?: React.ReactNode }) {
   return (
     <div className="row" style={{ alignItems: "center", marginBottom: 14 }}>
       <div>

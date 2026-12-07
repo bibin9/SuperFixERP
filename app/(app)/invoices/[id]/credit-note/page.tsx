@@ -1,7 +1,8 @@
 import { requireCtx } from "@/lib/session";
 import { getInvoice } from "@/lib/services/billing";
 import { creditNoteAction } from "@/app/actions-billing";
-import { Flash, Link, Money, PageHead } from "@/components/ui";
+import { Flash, Link, Money, PageHead, ItemLink } from "@/components/ui";
+import { can } from "@/lib/access";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { withTx } from "@/lib/db";
 import { D } from "@/lib/money";
@@ -33,7 +34,7 @@ export default async function NewCreditNote({ params, searchParams }: { params: 
             const amtLeft = D(l.taxable_amount).minus(l.credited_amount);
             const done = amtLeft.lte(0);
             return (
-              <tr key={l.id}><td>{l.line_no}. {l.description}<ItemTag t={tagOf(tags, l)} /></td><td className="num">{D(l.qty).toString()}</td><td className="num">{qtyLeft.toString()}</td><td className="num"><Money v={amtLeft.toFixed(2)} /></td>
+              <tr key={l.id}><td>{l.line_no}. <ItemLink id={l.item_id} ok={can(ctx, "stock", "view")}>{l.description}</ItemLink><ItemTag t={tagOf(tags, l)} /></td><td className="num">{D(l.qty).toString()}</td><td className="num">{qtyLeft.toString()}</td><td className="num"><Money v={amtLeft.toFixed(2)} /></td>
                 <td><input name={`qty[${l.id}]`} inputMode="decimal" disabled={done} data-full={qtyLeft.toString()} aria-label={`Credit quantity for line ${l.line_no}`} style={{ width: 80 }} /></td>
                 <td><input name={`amount[${l.id}]`} inputMode="decimal" disabled={done} aria-label={`Credit amount for line ${l.line_no}`} style={{ width: 100 }} /></td>
                 <td>{l.item_id ? <select name={`stock[${l.id}]`} defaultValue="none" aria-label={`Goods for line ${l.line_no}`}><option value="none">No goods back</option><option value="restock">Back into stock</option><option value="scrap">Returned, scrapped</option></select> : <span className="small muted">Service</span>}</td></tr>);

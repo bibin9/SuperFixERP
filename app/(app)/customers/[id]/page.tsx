@@ -5,7 +5,8 @@ import { getCustomer } from "@/lib/services/customers";
 import { masters } from "@/lib/services/masters";
 import { can } from "@/lib/access";
 import { CustomerForm } from "@/components/CustomerForm";
-import { addVehicleAction, driverAction, mergeCustomerAction } from "@/app/actions";
+import { addVehicleAction, driverAction, mergeCustomerAction, customerActiveAction } from "@/app/actions";
+import { ConfirmButton } from "@/components/ConfirmButton";
 import { Popup } from "@/components/Popup";
 import { Flash, Link, PageHead, custName, plate, Plate, dt, label, Money, Status, d } from "@/components/ui";
 import { customerTransactions, customerFinance, sortHistory } from "@/lib/services/profile-history";
@@ -39,8 +40,8 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const vf = sp.vform ? JSON.parse(sp.vform) : {};
   return (
     <>
-      <PageHead title={custName(c)} sub={`${c.customer_no} · ${c.mobile}${c.trn ? ` · TRN ${c.trn}` : ""}`}>
-        {can(ctx, "customers", "create") && <Link className="btn" href={`/enquiries/new?customer=${id}`}>New enquiry</Link>}
+      <PageHead title={custName(c)} sub={<>{`${c.customer_no} · ${c.mobile}${c.trn ? ` · TRN ${c.trn}` : ""} · `}{/* Client, 7 Dec: Active / Inactive. */}<span className={`pill ${c.active ? "green" : "grey"}`} data-testid="customer-status">{c.active ? "Active" : "Inactive"}</span></>}>
+        {c.active && can(ctx, "customers", "create") && <Link className="btn" href={`/enquiries/new?customer=${id}`}>New enquiry</Link>}
         {ctx.currentBranchId && can(ctx, "jobs", "edit", ctx.currentBranchId) && <Link className="btn ghost" href={`/complaints/new?customer=${id}`}>Open a complaint</Link>}
         {/* Client, 7 Dec: "How can we edit a Customer Profile?": the details form is at the bottom; this opens it. */}
         {can(ctx, "customers", "edit") && <Link className="btn ghost" href="#details">Edit details</Link>}
@@ -56,6 +57,10 @@ export default async function CustomerPage({ params, searchParams }: { params: P
               <button className="btn red">Merge into that customer</button>
             </form>
           </Popup>)}
+        {/* Client, 7 Dec: an inactive customer keeps every record but is not offered for new enquiries, quotations or sales. */}
+        {can(ctx, "customers", "edit") && !c.is_walk_in && !c.merged_into && (
+          <form action={customerActiveAction} className="inline"><input type="hidden" name="customer_id" value={id} /><input type="hidden" name="active" value={c.active ? "false" : "true"} />
+            <ConfirmButton className="btn ghost" message={c.active ? "Make this customer inactive? Their history stays; they are no longer offered for new enquiries, quotations or sales." : "Make this customer active again?"}>{c.active ? "Make inactive" : "Make active"}</ConfirmButton></form>)}
       </PageHead>
       <Flash sp={sp} />
       {c.merged_into && <div className="flash warn">This customer was merged into <Link href={`/customers/${c.merged_into}`}>another customer</Link> on {dt(c.merged_at)}. Its records are there now.</div>}
