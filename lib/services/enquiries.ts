@@ -4,7 +4,7 @@ import { withTx } from "../db";
 import { forbidden, invalid, notFound } from "../errors";
 import { audit } from "./audit";
 import { nextDocNo } from "./numbering";
-import { optStr, required, optInt, str, optRule } from "../validate";
+import { optStr, required, optInt, str, optRule, optOdometer, realOdometer } from "../validate";
 import { commitForLine } from "./stock";
 import { summaryOf } from "./quote-flow";
 import { history as approvalHistory } from "./workflow";
@@ -56,7 +56,7 @@ export async function createEnquiry(ctx: Ctx, f: Record<string, unknown>) {
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$16) RETURNING id`,
       [branchId, docNo, customerId, vehicleId, optStr(f.contact_name), optRule("phone", f.contact_mobile, "contact_mobile", "Contact mobile"), asked,
         source, optStr(f.assigned_to) ?? ctx.userId, optStr(f.follow_up_at), optStr(f.notes),
-        optInt(f.odometer_in, "Odometer", 0, 5_000_000), optInt(f.fuel_level, "Fuel level", 0, 8), complaints, optStr(f.valuables), ctx.userId],
+        optOdometer(f.odometer_in), optInt(f.fuel_level, "Fuel level", 0, 8), complaints, optStr(f.valuables), ctx.userId],
     );
     await audit(c, ctx, "enquiry", r.rows[0].id, "create", { doc_no: docNo }, branchId);
     return { id: r.rows[0].id as string, docNo };
@@ -78,7 +78,7 @@ export async function updateEnquiry(ctx: Ctx, id: string, f: Record<string, unkn
       if (hasLines.rowCount) throw invalid("Work is already priced for this customer and vehicle. Start a new enquiry instead.");
     }
     await checkVehicle(c, customerId, vehicleId);
-    const odo = "odometer_in" in f ? optInt(f.odometer_in, "Odometer", 0, 5_000_000) : enq.odometer_in;
+    const odo = "odometer_in" in f ? optOdometer(f.odometer_in) : enq.odometer_in;
     const next = {
       customer_id: customerId, vehicle_id: vehicleId, odometer_in: odo,
       fuel_level: "fuel_level" in f ? optInt(f.fuel_level, "Fuel level", 0, 8) : enq.fuel_level,
@@ -184,11 +184,11 @@ export async function createJobCardIn(c: import("pg").PoolClient, ctx: Ctx | nul
       // The customer's approval made the job card as a draft (UAT, 2 Dec). What the user gives now (odometer,
       // job type, promised time, LPO) completes that draft; nothing is asked twice.
       if (j && ctx && !j.checked_in_at && ["approved", "awaiting_parts"].includes(j.status)) {
-        const odo = "odometer_in" in f && str(f.odometer_in) ? optInt(f.odometer_in, "Odometer", 0, 5_000_000) : null;
+        const odo = "odometer_in" in f && str(f.odometer_in) ? optOdometer(f.odometer_in) : null;
         if (odo != null) {
           const v = (await c.query("SELECT odometer FROM vehicle WHERE id = $1", [j.vehicle_id])).rows[0];
-          if (v?.odometer && odo < v.odometer) throw invalid(`Odometer is lower than the last recorded reading (${v.odometer} km).`);
-          if (enq.odometer_in != null && odo < enq.odometer_in) throw invalid(`Odometer is lower than the reading taken at check-in (${enq.odometer_in} km).`);
+          if (realOdometer(v?.odometer) && odo < v.odometer) throw invalid(`Odometer is lower than the last recorded reading (${v.odometer} km).`);
+          if (realOdometer(enq.odometer_in) && odo < enq.odometer_in) throw invalid(`Odometer is lower than the reading taken at check-in (${enq.odometer_in} km).`);
           await c.query("UPDATE vehicle SET odometer = $2 WHERE id = $1", [j.vehicle_id, odo]);
           await c.query("UPDATE enquiry SET odometer_in = $2, booking_status = CASE WHEN booking_status = 'booked' THEN 'checked_in' ELSE booking_status END WHERE id = $1", [enquiryId, odo]);
         }
@@ -224,11 +224,11 @@ export async function createJobCardIn(c: import("pg").PoolClient, ctx: Ctx | nul
     }
     // The job card can wait for the car (UAT, 2 Dec): the odometer is taken at check-in when the car arrives.
     // Nobody can clock in before the car is checked in. A quick job is done with the car at the counter.
-    const odo = "odometer_in" in f && str(f.odometer_in) ? optInt(f.odometer_in, "Odometer", 0, 5_000_000) : enq.odometer_in;
+    const odo = "odometer_in" in f && str(f.odometer_in) ? optOdometer(f.odometer_in) : enq.odometer_in;
     if (quick && (odo === null || odo === undefined)) throw invalid("Enter the odometer reading before creating the job card.");
     const v = (await c.query("SELECT odometer FROM vehicle WHERE id = $1", [enq.vehicle_id])).rows[0];
-    if (odo != null && v?.odometer && odo < v.odometer) throw invalid(`Odometer is lower than the last recorded reading (${v.odometer} km).`);
-    if (odo != null && enq.odometer_in !== null && enq.odometer_in !== undefined && odo < enq.odometer_in) throw invalid(`Odometer is lower than the reading taken at check-in (${enq.odometer_in} km).`);
+    if (odo != null && realOdometer(v?.odometer) && odo < v.odometer) throw invalid(`Odometer is lower than the last recorded reading (${v.odometer} km).`);
+    if (odo != null && realOdometer(enq.odometer_in) && odo < enq.odometer_in) throw invalid(`Odometer is lower than the reading taken at check-in (${enq.odometer_in} km).`);
 
     const docNo = await nextDocNo(c, enq.branch_id, "job_card");
     const r = await c.query(

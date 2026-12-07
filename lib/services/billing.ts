@@ -91,8 +91,13 @@ export async function invoiceBasis(c: PoolClient, jobId: string, lineIds?: strin
       WHERE l.job_card_id = $1 AND m.move_type = 'issue' AND (l.removed OR l.approval_status <> 'approved')`, [jobId])).rows.map((r) => r.part_no);
   const waiting = (await c.query("SELECT description FROM job_line WHERE job_card_id = $1 AND NOT removed AND approval_status = 'pending' ORDER BY line_no", [jobId])).rows.map((r) => r.description as string);
   const late = job.promised_at && new Date(job.promised_at) < new Date(job.ready_at ?? Date.now()) && !job.delay_reason;
+  // UAT, 7 Dec (HQ-0015): only the latest quality check counts, and it must be a pass. A quick job is done at the
+  // counter while the customer waits and has no quality check.
+  const lastQc = job.job_type === "quick" ? null : (await c.query("SELECT result FROM qc_check WHERE job_card_id = $1 ORDER BY checked_at DESC, id DESC LIMIT 1", [jobId])).rows[0];
+  const qcOk = job.job_type === "quick" || lastQc?.result === "pass";
   const checks: Check[] = [
     { ok: BILLABLE_STATUS.includes(job.status), text: "Job is Ready, Delivered or already part-invoiced" },
+    { ok: qcOk, text: qcOk ? "The latest quality check passed" : lastQc ? "The latest quality check failed. Fix the work and pass the quality check first" : "No quality check is recorded. Pass the quality check first" },
     { ok: lines.length > 0, text: "There are approved lines not yet invoiced" },
     // Superfix rule (29 Nov): extra work waiting for the customer's answer stops invoicing.
     { ok: waiting.length === 0, text: waiting.length ? `Extra work is still waiting for the customer's answer: ${waiting.join(", ")}` : "No extra work is waiting for the customer's answer" },

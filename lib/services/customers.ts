@@ -5,7 +5,7 @@ import { withTx } from "../db";
 import { invalid, notFound, conflict, forbidden } from "../errors";
 import { audit, diff } from "./audit";
 import { idRule } from "../id-rules";
-import { normaliseMobile, normaliseVin, keptRule, optIsoDate, optStr, required, str, optInt, int, rule as fieldRule } from "../validate";
+import { normaliseMobile, normaliseVin, keptRule, optIsoDate, optStr, required, str, optInt, int, rule as fieldRule, optOdometer } from "../validate";
 import { defaultLabel, ruleForIdType } from "../rules";
 
 /** M02. Customers and vehicles are shared by every branch (CV-12). */
@@ -224,7 +224,7 @@ export async function createVehicle(ctx: Ctx, f: Record<string, unknown>): Promi
                             mulkiya_expiry, odometer, owner_customer_id, duplicate_reason, created_by, updated_by, insurance_company)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,$18) RETURNING id`,
       [f.registered_in, plate.code, plate.number, vin, vinMissing, required(f.make, "Make"), required(f.model, "Model"), year, optStr(f.engine), optStr(f.fuel),
-        optStr(f.transmission), optStr(f.colour), optIsoDate(f.mulkiya_expiry, "mulkiya_expiry", "Mulkiya expiry"), optInt(f.odometer, "Odometer", 0, 5_000_000), owner, dups.length ? reason : null, ctx.userId, optStr(f.insurance_company)],
+        optStr(f.transmission), optStr(f.colour), optIsoDate(f.mulkiya_expiry, "mulkiya_expiry", "Mulkiya expiry"), optOdometer(f.odometer, "Odometer", "odometer"), owner, dups.length ? reason : null, ctx.userId, optStr(f.insurance_company)],
     ).catch((e) => { if (e.code === "23505") throw invalid("A vehicle with this VIN already exists."); throw e; });
     await c.query("INSERT INTO vehicle_customer (vehicle_id, customer_id, relation) VALUES ($1,$2,'owner')", [r.rows[0].id, owner]);
     await audit(c, ctx, "vehicle", r.rows[0].id, "create", { plate: plate.key, vin, vin_scanned: vin ? f.vin_scanned === "1" : undefined });

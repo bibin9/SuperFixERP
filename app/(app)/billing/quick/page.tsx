@@ -12,6 +12,7 @@ import { QuickCap } from "@/components/QuickCap";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { LiveInit } from "@/components/LiveTotals";
 import { quickSpec } from "@/lib/services/quick-add";
+import { MAX_ODOMETER_KM, realOdometer } from "@/lib/validate";
 
 const ROWS = 6;
 
@@ -62,7 +63,7 @@ export default async function QuickJob({ searchParams }: { searchParams: Promise
           <div className="row">
             <div className="field"><label>Car</label><select name="vehicle_id" required defaultValue={dv("vehicle_id", one?.id ?? "")}><option value="" disabled>Choose the car</option>{vehicles.map((v) => <option key={v.id} value={v.id}>{plate(v)} · {v.make} {v.model}{v.odometer ? ` · last ${Number(v.odometer).toLocaleString()} km` : ""}</option>)}</select>
               {qv && <div style={{ marginTop: 4 }}><QuickAdd spec={qv} owner={customer.id} go={`/billing/quick?customer=${customer.id}&v={id}`} label="+ New car" /></div>}</div>
-            <div className="field shrink" style={{ width: 170 }}><label>Odometer (km)</label><input name="odometer_in" type="number" min={one?.odometer ?? 0} required defaultValue={dv("odometer_in")} placeholder={one?.odometer ? `${one.odometer} or more` : ""} /></div>
+            <div className="field shrink" style={{ width: 170 }}><label>Odometer (km)</label><input name="odometer_in" type="number" min={realOdometer(one?.odometer) ?? 0} max={MAX_ODOMETER_KM} required defaultValue={dv("odometer_in")} placeholder={realOdometer(one?.odometer) ? `${one?.odometer} or more` : ""} /></div>
           </div>
           <h3>Work and parts</h3>
           <table className="no-pager quicklines">
