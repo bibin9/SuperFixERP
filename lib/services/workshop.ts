@@ -686,6 +686,26 @@ export async function board(ctx: Ctx) {
   });
 }
 
+/**
+ * Home (5 Dec): the workshop board for Home. A user viewing all branches gets one board per branch that has
+ * cars on site; everyone else gets the board of the branch chosen at the top, as on Workshop.
+ */
+export async function homeBoards(ctx: Ctx) {
+  const all = ctx.allBranches && ctx.viewAll !== false;
+  const ids = (all ? ctx.branchIds : ctx.currentBranchId ? [ctx.currentBranchId] : []).filter((b) => can(ctx, "workshop", "view", b));
+  if (!ids.length) return null;
+  return withTx(ctx, async (c) => {
+    const brs = (await c.query("SELECT id, code, name_en FROM branch WHERE id = ANY($1::uuid[]) AND active ORDER BY code", [ids])).rows;
+    const boards = [];
+    for (const br of brs) {
+      const r = await boardRows(c, br.id);
+      if (all && !r.jobs.length) continue;
+      boards.push({ ...r, branch: br });
+    }
+    return { all, boards, refresh: Math.min(...boards.map((x) => x.refresh), 30) };
+  });
+}
+
 /** Full-screen board for a registered wall TV: the branch's board link works without signing in. */
 export async function publicBoard(token: string) {
   if (!/^[0-9a-f]{24}$/.test(token)) return null;
