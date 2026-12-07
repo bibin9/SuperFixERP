@@ -464,13 +464,15 @@ async function receiveGoodsIn(c: PoolClient, ctx: Ctx, poId: string, f: { delive
     const date = txDate(f.received_date, "Date received");
     // Every line is received, non-stock lines too (PO second list): a described line with no item, or a non-stock or
     // service item, is received without a stock movement, so it can be billed against the order.
-    const lines = (await c.query("SELECT pl.*, i.item_type, i.category FROM po_line pl LEFT JOIN item i ON i.id = pl.item_id WHERE pl.po_id = $1 ORDER BY line_no FOR UPDATE OF pl", [poId])).rows;
+    const lines = (await c.query("SELECT pl.*, i.item_type, i.category, i.expense_account_id FROM po_line pl LEFT JOIN item i ON i.id = pl.item_id WHERE pl.po_id = $1 ORDER BY line_no FOR UPDATE OF pl", [poId])).rows;
     const docNo = await nextDocNo(c, po.branch_id, "grn");
     const g = (await c.query("INSERT INTO grn (branch_id, doc_no, po_id, supplier_id, delivery_note, received_by, received_at) VALUES ($1,$2,$3,$4,$5,$6, CASE WHEN $7::date >= (now() AT TIME ZONE 'Asia/Dubai')::date THEN now() ELSE ($7::date + time '12:00') AT TIME ZONE 'Asia/Dubai' END) RETURNING id",
       [po.branch_id, docNo, poId, po.supplier_id, optStr(f.delivery_note), ctx.userId, date])).rows[0];
     let total = D(0);
     let expense = D(0), jobCost = D(0);
     let any = false;
+    // Client, 7 Dec: a non-inventory item names the expense account its purchases are charged to.
+    const toAccount = new Map<string, ReturnType<typeof D>>();
     for (const l of lines) {
       if (!str(f.qty[l.id])) continue;
       const q = parseDec(f.qty[l.id], "Received quantity", { min: 0, dp: 3 });
@@ -482,7 +484,9 @@ async function receiveGoodsIn(c: PoolClient, ctx: Ctx, poId: string, f: { delive
         any = true;
         const value = r2(q.mul(unitCost));
         // No stock: the cost is an expense (or the job's cost of sales when bought for a job) until the bill clears it.
-        if (l.job_line_id) jobCost = jobCost.plus(value); else expense = expense.plus(value);
+        if (l.job_line_id) jobCost = jobCost.plus(value);
+        else if (l.expense_account_id) toAccount.set(l.expense_account_id, (toAccount.get(l.expense_account_id) ?? D(0)).plus(value));
+        else expense = expense.plus(value);
         await c.query("INSERT INTO grn_line (grn_id, branch_id, po_line_id, item_id, qty, damaged_qty, unit_cost, value, description) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
           [g.id, po.branch_id, l.id, l.item_id ?? null, q.toFixed(3), dmg.toFixed(3), unitCost.toFixed(4), value.toFixed(2), l.description]);
         await c.query("UPDATE po_line SET received_qty = received_qty + $2 WHERE id = $1", [l.id, q.toFixed(3)]);
@@ -503,7 +507,8 @@ async function receiveGoodsIn(c: PoolClient, ctx: Ctx, poId: string, f: { delive
     if (!any) throw invalid("Enter the quantity received on at least one line.");
     await postJournal(c, ctx, { branchId: po.branch_id, date, sourceType: "grn", sourceId: g.id, narration: `${docNo} against ${po.doc_no}`,
       lines: [{ event: "inventory", debit: total }, { event: "general_expense", debit: expense, narration: "Non-stock lines received" }, { event: "cost_of_sales", debit: jobCost, narration: "Non-stock lines bought for a job" },
-        { event: "goods_received_clearing", credit: total.plus(expense).plus(jobCost) }] });
+        ...[...toAccount].map(([accountId, v]) => ({ accountId, debit: v, narration: "Non-inventory items received" })),
+        { event: "goods_received_clearing", credit: [...toAccount.values()].reduce((x, v) => x.plus(v), total.plus(expense).plus(jobCost)) }] });
     const open = (await c.query("SELECT count(*) n FROM po_line WHERE po_id = $1 AND received_qty < qty", [poId])).rows[0].n;
     await c.query("UPDATE purchase_order SET status = $2, version = version + 1 WHERE id = $1", [poId, Number(open) ? "partly_received" : "received"]);
     await audit(c, ctx, "grn", g.id, "received", { po: po.doc_no, value: total.toFixed(2) }, po.branch_id);
