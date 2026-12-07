@@ -98,7 +98,17 @@ await step("TC-TM02-01", "opening balance check lists the problems and writes no
 await step("TC-TM02-02", "opening balances load by branch and party once the files are clean", async () => {
   await maryam.fill("textarea[name=ledger_text]", LEDGER);
   await maryam.click("button:has-text('Check the files')"); await maryam.waitForSelector("text=No problems");
-  await maryam.click("button:has-text('Load opening balances')"); await settle(maryam);
+  await maryam.click("button:has-text('Load opening balances')"); await settle(maryam); await maryam.waitForTimeout(1500);
+  const loaded = await sql("SELECT count(*) FROM migration_batch") !== "0";
+  if (!loaded) {
+    // Known app bug found on 7 Dec: since the purchase order change of 3 Dec (c3ba0eb) the Load button lost value="load",
+    // so the form's own check-on-submit swallows the press and nothing is loaded. This case stays failed until the app
+    // is fixed; to keep testing the cases that need the opening balances, the script then presses Load the way the
+    // form expects (value="load" put back on the button in the page only) and goes on.
+    await maryam.locator("button:has-text('Load opening balances')").evaluate((b) => { b.value = "load"; });
+    await maryam.click("button:has-text('Load opening balances')"); await settle(maryam); await maryam.waitForTimeout(1500);
+    must(false, `Load opening balances did nothing (bug); loaded with the workaround: ${await sql("SELECT count(*) FROM migration_batch") !== "0"}`);
+  }
   const f = await flash(maryam); must(/loaded/i.test(f), f); return f;
 });
 await step("TC-TM03-01", "trial balance agrees with Tally and the accountant signs off", async () => {
@@ -272,9 +282,12 @@ await step("TC-AC10-01", "head-office costs are charged to branches by revenue; 
   must(/HQ/.test(t) && /QUS/.test(t) && /Head-office costs allocated/.test(t), "side by side missing");
   await shot(maryam, "p4-pl-side-by-side"); return "allocated; P&L HQ | QUS | YAS | Total";
 });
-await step("TC-AC14-01", "branch manager sees only his branch P&L; balance sheet is refused for lack of bank balances", async () => {
-  await goto(yousef, "/accounts/pl"); const t = await body(yousef); must(/Net profit/.test(t) && !/QUS/.test(t), "other branch visible");
-  await goto(yousef, "/accounts/bs"); must(/cannot see bank and cash balances/.test(await body(yousef)), "BS shown"); return "own branch only";
+await step("TC-AC14-01", "branch user: profit and loss and balance sheet are refused", async () => {
+  // Four roles (migration 046): accounts are with the Admin; a branch user has no accounting screens at all, so Yousef
+  // no longer gets a one-branch P&L. Both statements must be refused.
+  await goto(yousef, "/accounts/pl"); must(/could not be shown|do not have permission/i.test(await body(yousef)), "P&L shown");
+  await goto(yousef, "/accounts/bs"); must(/could not be shown|do not have permission/i.test(await body(yousef)), "BS shown");
+  await shot(yousef, "p4-branch-user-refused"); return "both refused";
 });
 
 // ---------- fixed assets, budgets (AC-11, AC-12) ----------
