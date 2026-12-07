@@ -13,7 +13,7 @@ const day = (v: unknown) => d(typeof v === "string" ? v : (v as Date | null)?.to
 /** The printable invoice (IV-02, OT-08): used by the staff page and the customer's share link. */
 export async function InvoiceDoc({ i, lines, link, links }: { i: Row; lines: Row[]; link: string;
   /** Staff page only (client, 7 Dec): the customer's and the items' names link to their profiles. Never on the customer's share link. */
-  links?: { customer: boolean; item: boolean } }) {
+  links?: { customer: boolean; item: boolean; job?: boolean } }) {
   const simplified = i.invoice_kind === "simplified";
   const { setup: s, names, tags } = await invoicePrintSetup(i.branch_id, lines);
   const L = s.lang;
@@ -30,7 +30,7 @@ export async function InvoiceDoc({ i, lines, link, links }: { i: Row; lines: Row
         <div><span className="k"><Bi k="billTo" lang={L} /></span><span><CustLink id={i.customer_id} ok={!!links?.customer}>{i.bill_to_name}</CustLink>{i.customer_trn && <> · <Bi k="trn" lang={L} inline /> {i.customer_trn}</>}
           {i.bill_to_address && <div className="small">{i.bill_to_address}</div>}
           {i.mobile && !i.is_walk_in && <div className="small">{i.mobile}</div>}</span></div>
-        <div><span className="k"><Bi k={i.job_no ? "jobNo" : "counterSale"} lang={L} /></span><span>{i.job_no ? <>{i.job_no} · {i.registered_in} {i.plate_code} {i.plate_number} · {i.make} {i.model}</> : ""}
+        <div><span className="k"><Bi k={i.job_no ? "jobNo" : "counterSale"} lang={L} /></span><span>{i.job_no ? <>{links?.job && i.job_card_id ? <a className="plink" href={`/jobs/${i.job_card_id}`}>{i.job_no}</a> : i.job_no} · {i.registered_in} {i.plate_code} {i.plate_number} · {i.make} {i.model}</> : ""}
           {i.lpo_no && <div className="small"><Bi k="lpo" lang={L} inline /> {i.lpo_no}</div>}</span></div>
       </div>
       <table style={{ marginTop: 12 }}>

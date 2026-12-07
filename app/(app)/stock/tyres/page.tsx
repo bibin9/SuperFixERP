@@ -36,7 +36,7 @@ export default async function Tyres({ searchParams }: { searchParams: Promise<Re
         <h2>Tyre stock by DOT</h2>
         <table><thead><tr><th>Tyre</th><th>Size</th><th>Load / speed</th><th className="num">On hand</th><th>By DOT (oldest first)</th></tr></thead>
           <tbody>{t.items.map((i) => (
-            <tr key={i.id}><td><b>{i.part_no}</b><div className="small muted">{i.brand ? `${i.brand} · ` : ""}{i.description}</div></td>
+            <tr key={i.id}><td><b><ItemLink id={i.id}>{i.part_no}</ItemLink></b><div className="small muted">{i.brand ? `${i.brand} · ` : ""}{i.description}</div></td>
               <td>{i.tyre_size ?? <span className="muted">—</span>}</td><td>{[i.load_index, i.speed_index].filter(Boolean).join(" ") || <span className="muted">—</span>}</td>
               <td className="num">{Number(i.on_hand)}</td>
               <td className="small">{i.dots.map((d) => <span key={d.dot} className={`pill ${d.old ? "red" : ""}`} style={{ marginRight: 4 }} title={d.old ? `Older than ${t.maxYears} years` : undefined}>{d.dot} × {Number(d.qty)}</span>)}

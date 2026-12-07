@@ -83,7 +83,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
         {i.job_card_id && <Link className="btn ghost shrink" href={`/jobs/${i.job_card_id}`}>Back to job</Link>}
       </div>
       {due && payments}
-      <InvoiceDoc i={i} lines={lines} link={`${origin}/i/${i.share_token}`} links={{ customer: can(ctx, "customers", "view"), item: can(ctx, "stock", "view") }} />
+      <InvoiceDoc i={i} lines={lines} link={`${origin}/i/${i.share_token}`} links={{ customer: can(ctx, "customers", "view"), item: can(ctx, "stock", "view"), job: can(ctx, "jobs", "view") }} />
       {jobs.length > 0 && (
         <div className="card" data-testid="combined-jobs"><h2>Job cards on this combined invoice</h2>
           <table><thead><tr><th>Job card</th><th>Car</th><th className="num">Before VAT</th><th className="num">VAT</th><th className="num">Total</th></tr></thead>

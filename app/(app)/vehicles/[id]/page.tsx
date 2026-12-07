@@ -3,7 +3,8 @@ import { requireCtx } from "@/lib/session";
 import { vehicleView } from "@/lib/services/vehicle-view";
 import { serviceIntervalAction } from "@/app/actions-front";
 import { can } from "@/lib/access";
-import { Flash, Link, Money, PageHead, Status, custName, plate, d, dt, label } from "@/components/ui";
+import { Flash, Link, LinkedText, Money, PageHead, Status, custName, plate, d, dt, label } from "@/components/ui";
+import { textLinks } from "@/lib/services/text-links";
 import { runType } from "@/components/RunsPanel";
 
 const STATE_PILL: Record<string, string> = { "Working": "violet", "Paused": "amber", "Done": "green", "Waiting for approval": "amber", "Not started": "grey", "Deferred": "grey", "Approved": "" };
@@ -13,6 +14,7 @@ export default async function VehiclePage({ params, searchParams }: { params: Pr
   const { id } = await params;
   const sp = await searchParams;
   const { vehicle: v, history, deferred, openJobs, enquiries, runs, balance, prices, service } = await vehicleView(ctx, id);
+  const tl = await textLinks(ctx, [...history.map((h) => h.work_done), ...openJobs.flatMap((j) => (j.lines as { description?: string | null }[]).map((l) => l.description))]);
   const due = service.due;
   const mobile = String(v.mobile ?? "").replace(/[^0-9]/g, "");
   const canEnq = can(ctx, "customers", "create");
@@ -66,7 +68,7 @@ export default async function VehiclePage({ params, searchParams }: { params: Pr
             <table>
               <thead><tr><th>#</th><th>Work</th><th>Technician</th><th className="num">Est. hours</th><th>Status</th></tr></thead>
               <tbody>{j.lines.map((l: Record<string, any>) => ( // eslint-disable-line @typescript-eslint/no-explicit-any
-                <tr key={l.id}><td>{l.line_no}</td><td>{l.description}{l.extra_work && <span className="small muted"> (extra work)</span>}</td>
+                <tr key={l.id}><td>{l.line_no}</td><td><LinkedText text={l.description} links={tl} />{l.extra_work && <span className="small muted"> (extra work)</span>}</td>
                   <td>{l.line_type === "labour" ? l.technician ?? <span className="muted">Not assigned</span> : <span className="muted">{label(l.line_type)}</span>}</td>
                   <td className="num">{l.est_hours ?? ""}</td><td><span className={`pill ${STATE_PILL[l.line_status] ?? ""}`}>{l.line_status}</span></td></tr>
               ))}</tbody>
@@ -105,7 +107,7 @@ export default async function VehiclePage({ params, searchParams }: { params: Pr
           <thead><tr><th>Date</th><th>Branch</th><th>Job</th><th>Status</th><th>Odometer</th><th>Work done</th>{prices && <th className="num">Approved value</th>}</tr></thead>
           <tbody>{history.map((h) => (
             <tr key={h.job_id}><td>{d(h.doc_date)}</td><td>{h.branch_code}</td><td>{h.can_open ? <Link href={`/jobs/${h.job_id}`}>{h.doc_no}</Link> : h.doc_no}</td>
-              <td><Status s={h.status} /></td><td className="num">{h.odometer_in?.toLocaleString()}</td><td>{h.work_done}</td>
+              <td><Status s={h.status} /></td><td className="num">{h.odometer_in?.toLocaleString()}</td><td><LinkedText text={h.work_done} links={tl} /></td>
               {prices && <td className="num">{h.amount !== null ? <Money v={h.amount} /> : <span className="muted">—</span>}</td>}</tr>
           ))}</tbody>
         </table>

@@ -369,7 +369,7 @@ export function QuotationPanel(p: {
               <input type="hidden" name="quotation_id" value={q.id} /><input type="hidden" name="$back" value={p.back} />
               {p.quotationLines.filter((l) => l.decision === "pending").length > 1 && <BulkSet kind="radio" prefix="d_" testId="bulk-answer" title="Every line:" buttons={[{ label: "Approve all", value: "approved" }, { label: "Decline all", value: "declined" }]} />}
               <table><tbody>{p.quotationLines.filter((l) => l.decision === "pending").map((l) => (
-                <tr key={l.id}><td>{l.description}</td><td style={{ whiteSpace: "nowrap" }}>
+                <tr key={l.id}><td><ItemLink id={p.lines.find((x) => x.id === l.job_line_id)?.item_id} ok={!!p.itemLinks}>{l.description}</ItemLink></td><td style={{ whiteSpace: "nowrap" }}>
                   {/* Nothing chosen to start with (UAT, 3 Dec): each line needs the customer's answer. */}
                   <label className="inline"><input type="radio" name={`d_${l.id}`} value="approved" required data-amount={String(l.line_total ?? 0)} /> Approve</label>{"  "}
                   <label className="inline"><input type="radio" name={`d_${l.id}`} value="declined" required data-amount={String(l.line_total ?? 0)} /> Decline</label></td></tr>
