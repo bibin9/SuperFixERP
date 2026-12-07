@@ -82,3 +82,20 @@ export function checkVersion(row: { version: number }, submitted: unknown) {
     throw invalid("Someone else changed this record. Reload to see their change.");
   }
 }
+
+/**
+ * UAT, 7 Dec: the highest odometer reading accepted anywhere (check-in, enquiry, job card, quick job, new car, key
+ * drop, delivery). HQ-0013 was saved at 5,000,000 km; no car or truck the workshop sees gets near 2,000,000 km.
+ */
+export const MAX_ODOMETER_KM = 2_000_000;
+/** A reading saved before the limit that is above it (HQ-0013) is a typing mistake: it is not used as the "last reading". */
+export const realOdometer = (n: unknown) => (n != null && Number(n) > 0 && Number(n) <= MAX_ODOMETER_KM ? Number(n) : null);
+/** An odometer reading in km, or null when empty: a whole number from 0 to MAX_ODOMETER_KM. */
+export function optOdometer(v: unknown, field = "Odometer", key = "odometer_in") {
+  const s = str(v).replace(/[,\s]/g, "");
+  if (!s) return null;
+  if (!/^\d+$/.test(s)) throw invalid(`${field} must be a whole number of km.`, { field: key });
+  const n = Number(s);
+  if (n > MAX_ODOMETER_KM) throw invalid(`${field} of ${n.toLocaleString("en-US")} km is too high. The most accepted is ${MAX_ODOMETER_KM.toLocaleString("en-US")} km: check the reading.`, { field: key });
+  return n;
+}

@@ -8,7 +8,7 @@ import { runOptions, runsFor, canEditRuns } from "@/lib/services/runs";
 import { docHistory } from "@/lib/services/history";
 import { headers } from "next/headers";
 import { requireCtx } from "@/lib/session";
-import { getJob, nextStatuses, STATUS_LABEL } from "@/lib/services/jobs";
+import { getJob, nextStatuses, STATUS_LABEL, JOB_TYPE_LABEL, JOB_TYPES_CHOOSABLE, JOB_EDITABLE } from "@/lib/services/jobs";
 import { masters } from "@/lib/services/masters";
 import { can, canAnywhere, fieldLevel } from "@/lib/access";
 import { quoteStep } from "@/lib/next-step";
@@ -117,6 +117,10 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           AND EXISTS (SELECT 1 FROM job_line l WHERE l.job_card_id = j.id AND NOT l.removed AND l.approval_status = 'approved' AND l.warranty_claim_id IS NULL
                         AND NOT EXISTS (SELECT 1 FROM sales_invoice_line sil WHERE sil.job_line_id = l.id))`, [job.customer_id, b, id])).rows[0].n)) : 0;
   // The latest quality check (to say what failed) and whether the car may leave before the invoice is paid.
+  // UAT, 7 Dec: the job type and, for a warranty comeback, the earlier job it comes back on (this car, any branch).
+  const typeEdit = canEdit && job.job_type !== "quick" && JOB_EDITABLE.includes(job.status);
+  const earlierJobs: { doc_no: string; doc_date: string; branch_code: string }[] = typeEdit ? await withTx(ctx, async (c) => (await c.query(
+    "SELECT doc_no, doc_date::text, branch_code FROM vehicle_history($1) WHERE job_id <> $2 ORDER BY doc_date DESC, doc_no DESC LIMIT 30", [job.vehicle_id, id])).rows) : [];
   const lastQc = await withTx(ctx, async (c) => (await c.query("SELECT result, items, note FROM qc_check WHERE job_card_id = $1 ORDER BY checked_at DESC LIMIT 1", [id])).rows[0] ?? null);
   const release = !job.delivered_at && can(ctx, "jobs", "view", b) && ["ready", "delivered", "invoiced"].includes(job.status) ? await jobRelease(ctx, id) : null;
   const jobRuns = await runsFor(ctx, { jobId: id, enquiryOfJob: job.enquiry_id });
@@ -139,7 +143,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
     <>
       <PageHead title={`Job card ${job.doc_no}`} sub={`${plate(job)} · ${job.make} ${job.model} ${job.model_year ?? ""} · ${custName(job)} · ${job.mobile} · ${job.branch_name}`}>
         {/* A draft says what it is waiting for (UAT, 3 Dec): not "Approved" and "Draft" side by side. */}
-        {draft ? <><span className="pill green">Customer approved</span><span className="pill amber">Awaiting vehicle check-in</span></> : <Status s={job.status} />}{late && <span className="pill red">Late</span>}
+        {draft ? <><span className="pill green">Customer approved</span><span className="pill amber">Awaiting vehicle check-in</span></> : <Status s={job.status} />}{late && <span className="pill red">Late</span>}{job.job_type === "warranty_comeback" && <span className="pill violet" data-testid="comeback-pill">Warranty comeback{job.original_job_no ? ` on ${job.original_job_no}` : ""}</span>}
         <Link className="btn ghost sm" href={`/vehicles/${job.vehicle_id}`}>Vehicle page</Link>
         <details className="moreacts"><summary className="btn ghost sm">More actions</summary><div className="moremenu">
         <Link className="btn ghost sm" href={`/print/job-card/${job.id}`}>Print job card</Link>
@@ -378,6 +382,12 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                     : <div className="field"><label>VIN</label><div className="small" style={{ padding: "8px 0" }}>{job.vin}</div></div>}
                   <NameSelect name="colour" label="Colour" values={m.colours} value={job.colour} add="vehicle-colours" />
                 </div>
+                {typeEdit && <div className="row" data-testid="job-type-fields">
+                  <div className="field"><label htmlFor="job_type">Job type</label><select id="job_type" name="job_type" defaultValue={job.job_type}>{JOB_TYPES_CHOOSABLE.map((t) => <option key={t} value={t}>{JOB_TYPE_LABEL[t]}</option>)}</select></div>
+                  <div className="field"><label htmlFor="original_job_no">Original job no. (warranty comebacks)</label><input id="original_job_no" name="original_job_no" list="earlier-jobs" defaultValue={job.original_job_no ?? ""} autoCapitalize="characters"
+                    placeholder={earlierJobs[0]?.doc_no ?? "Earlier job card number"} /><datalist id="earlier-jobs">{earlierJobs.map((e) => <option key={e.doc_no} value={e.doc_no}>{`${e.doc_date} · ${e.branch_code}`}</option>)}</datalist>
+                    <span className="small muted">{earlierJobs.length ? `This car's earlier jobs: ${earlierJobs.slice(0, 3).map((e) => e.doc_no).join(", ")}${earlierJobs.length > 3 ? "…" : ""}` : "No earlier job for this car yet."}</span></div>
+                </div>}
                 <CarDamage initial={job.damage_marks ?? []} />
                 {!job.checkin_signature && <>
                   <h3>Customer&apos;s signature</h3>
@@ -417,6 +427,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
       <div className="grid2">
         <div className="card"><h2>Check-in</h2>
           <div className="small">Odometer <b>{job.odometer_in?.toLocaleString() ?? "—"} km</b> · fuel <b>{job.fuel_level ?? "—"}/8</b></div>
+          <div className="small" data-testid="job-type">Job type <b>{JOB_TYPE_LABEL[job.job_type] ?? job.job_type}</b>{job.original_job_id && job.original_job_no ? <> · comeback on <Link href={`/jobs/${job.original_job_id}`}>{job.original_job_no}</Link></> : null}</div>
           <div className="small">Promised <b>{dt(job.promised_at) || "—"}</b> · advisor {job.advisor_name}</div>
           {job.lpo_no && <div className="small">LPO {job.lpo_no}</div>}
           {job.enquiry_asked && <p className="small"><b>Customer asked for:</b> {job.enquiry_asked}</p>}

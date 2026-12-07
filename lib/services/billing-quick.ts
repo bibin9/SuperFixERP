@@ -6,7 +6,7 @@ import { audit } from "./audit";
 import { nextDocNo } from "./numbering";
 import { getSetting } from "./settings";
 import { D, Decimal, calcDocument, parseDec, r2 } from "../money";
-import { optInt, optStr, str } from "../validate";
+import { optInt, optStr, str, optOdometer } from "../validate";
 import { addLineIn, isBelowMargin, setStatus } from "./jobs";
 import { discountPercents, quoteNo } from "./quotations";
 import { addDaysLocal, issueToLineIn } from "./stock";
@@ -218,7 +218,7 @@ export async function postQuickInvoice(ctx: Ctx, f: QuickIn) {
     if (!cust) throw invalid("Customer not found.");
     if (!(await c.query("SELECT 1 FROM vehicle_customer vc JOIN vehicle v ON v.id = vc.vehicle_id WHERE vc.vehicle_id = $1 AND vc.customer_id = $2 AND v.active", [vehicleId, customerId])).rowCount)
       throw invalid("That car is not linked to this customer.");
-    const odo = optInt(f.odometer_in, "Odometer", 0, 5_000_000);
+    const odo = optOdometer(f.odometer_in);
     if (odo === null || odo === undefined) throw invalid("Enter the odometer reading.");
 
     const enqNo = await nextDocNo(c, b, "enquiry");
