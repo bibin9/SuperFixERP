@@ -7,7 +7,7 @@ import { openingReceiptAction } from "@/app/actions-accounting";
 import { masters } from "@/lib/services/masters";
 import { withTx } from "@/lib/db";
 import { can } from "@/lib/access";
-import { Flash, Link, Money, PageHead, d } from "@/components/ui";
+import { Flash, Link, Money, PageHead, d, CustLink } from "@/components/ui";
 import { AccountsTabs } from "@/components/AccountsTabs";
 import { FinFilter } from "@/components/FinFilter";
 import { branchesParam } from "../page";
@@ -37,7 +37,7 @@ export default async function Statement({ searchParams }: { searchParams: Promis
       </FinFilter>
       {r && (
         <div className="card">
-          <h2>{r.party.name} <span className="muted small">{r.party.no}{r.party.trn ? ` · TRN ${r.party.trn}` : ""}</span></h2>
+          <h2>{kind === "customer" ? <CustLink id={pid} ok={can(ctx, "customers", "view")}>{r.party.name}</CustLink> : <Link href={`/purchasing/suppliers/${pid}`}>{r.party.name}</Link>} <span className="muted small">{r.party.no}{r.party.trn ? ` · TRN ${r.party.trn}` : ""}</span></h2>
           <p className="small muted">{d(r.from)} to {d(r.to)} · {kind === "customer" ? "a positive balance is owed to us" : "a positive balance is owed by us"}{Number(r.party.credit_limit) > 0 ? ` · credit limit AED ${Number(r.party.credit_limit).toFixed(2)}` : ""}</p>
           <table className="fin">
             <thead><tr><th>Date</th><th>Document</th><th>What</th><th>Branch</th><th>Details</th><th className="num">{kind === "customer" ? "Charged" : "Paid / debit"}</th><th className="num">{kind === "customer" ? "Paid / credit" : "Billed"}</th><th className="num">Balance</th></tr></thead>

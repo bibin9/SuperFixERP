@@ -3,7 +3,7 @@ import { planning } from "@/lib/services/stock-ops";
 import { masters } from "@/lib/services/masters";
 import { can } from "@/lib/access";
 import { requestFromBranchAction, raisePoAction, expectedDateAction } from "@/app/actions-ops";
-import { Flash, Link, PageHead, d, dt } from "@/components/ui";
+import { Flash, Link, PageHead, d, dt, ItemLink } from "@/components/ui";
 import { StockTabs } from "@/components/StockTabs";
 import { D } from "@/lib/money";
 
@@ -26,7 +26,7 @@ export default async function Planning({ searchParams }: { searchParams: Promise
               <tr key={r.id}>
                 <td><Link href={`/jobs/${r.job_id}`}>{r.job_no}</Link><div className="small muted">{r.promised_at ? `promised ${dt(r.promised_at)}` : ""}</div></td>
                 <td>{r.branch_code}</td>
-                <td>{r.part_no}<div className="small muted">{r.description}</div></td>
+                <td><ItemLink id={r.item_id} ok={can(ctx, "stock", "view")}>{r.part_no}</ItemLink><div className="small muted">{r.description}</div></td>
                 <td className="num">{D(r.required).minus(r.issued_qty).toString()}</td>
                 <td className="num">{D(r.committed).toString()}</td>
                 <td className="num"><b>{D(r.back_ordered).toString()}</b></td>

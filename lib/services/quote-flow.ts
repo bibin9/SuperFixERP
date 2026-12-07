@@ -73,7 +73,7 @@ const LIST_SQL = `
   )
   SELECT q.id, q.doc_no, q.revision, q.status, q.grand_total, q.approved_total, q.valid_until::text, q.created_at, q.branch_id, b.code branch_code,
          e.id enquiry_id, e.doc_no enquiry_no, e.status enquiry_status, e.service_asked, e.converted_job_id, j.doc_no job_no, j.source_quotation_id source_job_quote,
-         c.customer_type, c.title, c.first_name, c.last_name, c.company_name, c.mobile,
+         c.customer_type, c.title, c.first_name, c.last_name, c.company_name, c.mobile, c.id customer_id,
          v.registered_in, v.plate_code, v.plate_number, v.make, v.model,
          (SELECT count(*) FROM quotation_line ql WHERE ql.quotation_id = q.id)::int line_count,
          CASE WHEN j.source_quotation_id = q.id OR (e.converted_job_id IS NOT NULL AND q.status IN ('approved','partly_approved','superseded')) THEN 'job_card_created' WHEN e.status = 'lost' AND q.status = 'superseded' THEN 'cancelled' ELSE q.status END shown
@@ -143,7 +143,7 @@ export async function getQuotationView(ctx: Ctx, qid: string) {
     const revisions = (await c.query("SELECT id, revision, doc_no, status, grand_total, approved_total, sent_at, created_at FROM quotation WHERE enquiry_id = $1 ORDER BY revision DESC", [quote.enquiry_id])).rows;
     const job = (await c.query("SELECT j.id, j.doc_no, j.status, j.source_quotation_id FROM enquiry e JOIN job_card j ON j.id = e.converted_job_id WHERE e.id = $1", [quote.enquiry_id])).rows[0] ?? null;
     const qlines = (await c.query(
-      `SELECT ql.*, jl.for_request, jl.line_type jl_type FROM quotation_line ql JOIN job_line jl ON jl.id = ql.job_line_id WHERE ql.quotation_id = $1 ORDER BY ql.line_no`, [qid])).rows;
+      `SELECT ql.*, jl.for_request, jl.line_type jl_type, jl.item_id::text link_item_id FROM quotation_line ql JOIN job_line jl ON jl.id = ql.job_line_id WHERE ql.quotation_id = $1 ORDER BY ql.line_no`, [qid])).rows;
     const approvals = await approvalHistory(c, "discount", qid);
     const b = quote.branch_id;
     return {

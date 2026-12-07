@@ -28,7 +28,7 @@ import { WorkshopPanel, jobTechCells, BulkAssign } from "@/components/WorkshopPa
 import { markCompleteAction } from "@/app/actions-ops";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { unfinishedWork } from "@/lib/services/jobs";
-import { Flash, Link, Money, PageHead, Status, custName, plate, dt, label } from "@/components/ui";
+import { Flash, Link, Money, PageHead, Status, custName, plate, dt, label, CustLink } from "@/components/ui";
 import { D } from "@/lib/money";
 import { itemTags } from "@/lib/services/item-tags";
 import { withTx } from "@/lib/db";
@@ -141,7 +141,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const spotHere = checkinOpen && canEdit && !["closed", "cancelled"].includes(job.status);
   return (
     <>
-      <PageHead title={`Job card ${job.doc_no}`} sub={`${plate(job)} · ${job.make} ${job.model} ${job.model_year ?? ""} · ${custName(job)} · ${job.mobile} · ${job.branch_name}`}>
+      <PageHead title={`Job card ${job.doc_no}`} sub={<>{`${plate(job)} · ${job.make} ${job.model} ${job.model_year ?? ""} · `}<CustLink id={job.customer_id} ok={can(ctx, "customers", "view")}>{custName(job)}</CustLink>{` · ${job.mobile} · ${job.branch_name}`}</>}>
         {/* A draft says what it is waiting for (UAT, 3 Dec): not "Approved" and "Draft" side by side. */}
         {draft ? <><span className="pill green">Customer approved</span><span className="pill amber">Awaiting vehicle check-in</span></> : <Status s={job.status} />}{late && <span className="pill red">Late</span>}{job.job_type === "warranty_comeback" && <span className="pill violet" data-testid="comeback-pill">Warranty comeback{job.original_job_no ? ` on ${job.original_job_no}` : ""}</span>}
         <Link className="btn ghost sm" href={`/vehicles/${job.vehicle_id}`}>Vehicle page</Link>
@@ -360,9 +360,9 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         );
       })()}
 
-      <WorkLines tags={tags} techCells={await jobTechCells({ ctx, job, lines, m, back, canAddUsers: can(ctx, "admin", "edit") })} save={needsSave(canEdit, open, lines) ? <SaveQuoteForm enquiryId={job.enquiry_id} back={back} discountEdit={discountEdit} isJob q={quotations[0]}
+      <WorkLines itemLinks={can(ctx, "stock", "view")} tags={tags} techCells={await jobTechCells({ ctx, job, lines, m, back, canAddUsers: can(ctx, "admin", "edit") })} save={needsSave(canEdit, open, lines) ? <SaveQuoteForm enquiryId={job.enquiry_id} back={back} discountEdit={discountEdit} isJob q={quotations[0]}
         next={extraStep?.links.length ? <StepLinks links={extraStep.links} /> : undefined}
-        saved={!!quotations[0] && ["ready_to_send", "sent", "pending_internal_approval"].includes(quotations[0].status) && quoteIsCurrent(lines, quotationLines.filter((x: { quotation_id: string }) => x.quotation_id === quotations[0].id))} /> : null} quick={quick} sourcing={sourcing} poStatus={linePos} poLink={poLink} toolbar={<JobPoBar jobId={id} back={back} form={poForm} pos={linePos} canSeePo={poLink} parts={parts} />} owner={{ kind: "job", id }} back={back} lines={lines} m={m} canEdit={canEdit} canSeePrices={canSeePrices} canIssue={canIssue && !draft} canWithdraw={can(ctx, "jobs", "cancel", b) && !["closed", "cancelled"].includes(job.status)} billedIds={invoicedLineIds}
+        saved={!!quotations[0] && ["ready_to_send", "sent", "pending_internal_approval"].includes(quotations[0].status) && quoteIsCurrent(lines, quotationLines.filter((x: { quotation_id: string }) => x.quotation_id === quotations[0].id))} /> : null} quick={quick} sourcing={sourcing} poStatus={linePos} poLink={poLink} toolbar={<JobPoBar itemLinks={can(ctx, "stock", "view")} jobId={id} back={back} form={poForm} pos={linePos} canSeePo={poLink} parts={parts} />} owner={{ kind: "job", id }} back={back} lines={lines} m={m} canEdit={canEdit} canSeePrices={canSeePrices} canIssue={canIssue && !draft} canWithdraw={can(ctx, "jobs", "cancel", b) && !["closed", "cancelled"].includes(job.status)} billedIds={invoicedLineIds}
         discountEdit={discountEdit} priceEdit={fieldLevel(ctx, "selling_price", b) === "edit"} open={open} reports={reports} requests={requestsOf(job.enquiry_asked, job.enquiry_complaints ?? job.complaints)} />
 
       <details className="card fold" id="checkin" open={checkinOpen}>
@@ -464,7 +464,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           )}
         </div>
         <div className="card"><h2>Customer and invoices</h2>
-          {invoices.map((i) => <div key={i.id} className="small">Invoice <Link href={`/invoices/${i.id}`}>{i.doc_no}</Link> · {i.bill_to_name} · <Money v={i.grand_total} /> · paid <Money v={i.paid_amount} />{Number(i.credited_amount) > 0 && <> · credited <Money v={i.credited_amount} /></>}</div>)}
+          {invoices.map((i) => <div key={i.id} className="small">Invoice <Link href={`/invoices/${i.id}`}>{i.doc_no}</Link> · <CustLink id={i.customer_id} ok={can(ctx, "customers", "view")}>{i.bill_to_name}</CustLink> · <Money v={i.grand_total} /> · paid <Money v={i.paid_amount} />{Number(i.credited_amount) > 0 && <> · credited <Money v={i.credited_amount} /></>}</div>)}
           {warranty.map((w) => <div key={w.id} className="small">Warranty claim {w.doc_no}{w.claim_ref ? ` · ${w.claim_ref}` : ""}</div>)}
           {!invoices.length && !warranty.length && <p className="small muted">No invoice yet.</p>}
           {msgs.slice(0, 3).map((x) => <div key={x.id} className="small">{x.event.replace(/_/g, " ")} <Status s={x.status} /> <span className="muted">{dt(x.at)}</span></div>)}
@@ -481,7 +481,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
 
       <div id="parts"><WorkshopPanel ctx={ctx} job={job} lines={lines} m={m} back={back} quick={quick} canAddUsers={can(ctx, "admin", "edit")} /></div>
       {/* On the job card the quotation shows only while extra work waits for the customer (UAT, 2 Dec); it is printed from the quotation screen. */}
-      {quotations[0] && ["ready_to_send", "sent", "pending_internal_approval"].includes(quotations[0].status) && <QuotationPanel tags={tags} enquiryId={job.enquiry_id} back={back} origin={origin} quotations={quotations} quotationLines={quotationLines} lines={lines}
+      {quotations[0] && ["ready_to_send", "sent", "pending_internal_approval"].includes(quotations[0].status) && <QuotationPanel itemLinks={can(ctx, "stock", "view")} tags={tags} enquiryId={job.enquiry_id} back={back} origin={origin} quotations={quotations} quotationLines={quotationLines} lines={lines}
         canEdit={canEdit && open} canAnswer={canEdit && !["closed", "cancelled"].includes(job.status)} canSeePrices={canSeePrices} discountEdit={discountEdit} open={open} isJob saveBelowLines />}
 
       <details className="card history no-print"><summary><h2>Approval and status history <span className="small muted">({approvals.length + statusHistory.length})</span></h2></summary>

@@ -8,7 +8,7 @@ import { transferStepAction, transferDecideAction } from "@/app/actions-ops";
 import { pendingApproval } from "@/lib/services/workflow";
 import { Popup } from "@/components/Popup";
 import { ConfirmButton } from "@/components/ConfirmButton";
-import { Flash, Link, Money, PageHead, Status, dt, label } from "@/components/ui";
+import { Flash, Link, Money, PageHead, Status, dt, label, ItemLink } from "@/components/ui";
 import { D } from "@/lib/money";
 import { BulkSet } from "@/components/BulkSet";
 
@@ -50,7 +50,7 @@ export default async function TransferPage({ params, searchParams }: { params: P
         <table>
           <thead><tr><th>Part</th><th>For job</th><th className="num">Asked</th><th className="num">Sent</th><th className="num">Received</th>{cost && <th className="num">Unit cost</th>}<th>Short or damaged</th></tr></thead>
           <tbody>{lines.map((l) => (
-            <tr key={l.id}><td>{l.part_no}<div className="small muted">{l.description}</div></td><td>{l.job_id ? <Link href={`/jobs/${l.job_id}`}>{l.job_no}</Link> : "—"}</td>
+            <tr key={l.id}><td><ItemLink id={l.item_id} ok={can(ctx, "stock", "view")}>{l.part_no}</ItemLink><div className="small muted">{l.description}</div></td><td>{l.job_id ? <Link href={`/jobs/${l.job_id}`}>{l.job_no}</Link> : "—"}</td>
               <td className="num">{D(l.qty).toString()}</td><td className="num">{D(l.dispatched_qty).toString()}</td>
               <td className="num">{canReceive ? <input name={`recv[${l.id}]`} defaultValue={D(l.dispatched_qty).toString()} data-full={D(l.dispatched_qty).toString()} style={{ width: 80, minWidth: 60 }} /> : D(l.received_qty).toString()}</td>
               {cost && <td className="num">{l.unit_cost ? <Money v={l.unit_cost} /> : "—"}</td>}

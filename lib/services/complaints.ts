@@ -18,7 +18,7 @@ export async function listComplaints(ctx: Ctx, show = "open") {
   if (!canAnywhere(ctx, "jobs", "view")) throw forbidden();
   return withTx(ctx, async (c) => {
     const rows = (await c.query(
-      `SELECT k.id, k.doc_no, k.status, k.source, k.description, k.opened_at, k.closed_at, k.due_date, k.resolution, b.code branch_code, j.doc_no job_no, k.job_card_id,
+      `SELECT k.id, k.doc_no, k.status, k.source, k.description, k.opened_at, k.closed_at, k.due_date, k.resolution, b.code branch_code, j.doc_no job_no, k.job_card_id, k.customer_id,
               ${CUST} customer_name, cu.mobile, u.full_name owner_name, lv.name_en source_name,
               (k.status <> 'closed' AND k.due_date < current_date) overdue,
               (SELECT count(*)::int FROM complaint_action a WHERE a.case_id = k.id) actions

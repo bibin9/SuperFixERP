@@ -1,5 +1,5 @@
 import { Popup } from "./Popup";
-import { Link } from "./ui";
+import { Link, ItemLink } from "./ui";
 import { raiseJobPoAction, requestPartFromBranchAction, receiveJobTransferAction } from "@/app/actions-quote";
 import { issueAction } from "@/app/actions";
 import { poSaveOrderAction, poStepAction } from "@/app/actions-ops";
@@ -22,8 +22,10 @@ export function PoPill({ p, link, brief }: { p: JobLinePo; link: boolean; brief?
  * the supplier, then the job's part, consumable and outside-work lines to tick, with quantity and cost.
  * Above it, every order already raised for the job, each opening the order itself.
  */
-export function JobPoBar({ jobId, back, form, pos, canSeePo, parts }: {
+export function JobPoBar({ jobId, back, form, pos, canSeePo, parts, itemLinks }: {
   jobId: string; back: string; form: Awaited<ReturnType<typeof jobPoForm>>; pos: Record<string, JobLinePo[]>; canSeePo: boolean;
+  /** Client, 7 Dec: part numbers link to the item profile (users who can see stock). */
+  itemLinks?: boolean;
   /** Client, 5 Dec: the parts panel (order, receive, issue in one place); left out where it is not wanted. */
   parts?: Awaited<ReturnType<typeof jobPartsFlow>> | null;
 }) {
@@ -37,7 +39,7 @@ export function JobPoBar({ jobId, back, form, pos, canSeePo, parts }: {
   const firstSupplier = form?.lines.find((l) => l.supplierId && D(l.open).gt(0))?.supplierId ?? "";
   return (
     <div className="jobpo-bar no-print" id="job-pos">
-      {parts && parts.rows.length > 0 && <JobPartsPanel jobId={jobId} back={back} f={parts} canSeePo={canSeePo} canRaise={leftToOrder} />}
+      {parts && parts.rows.length > 0 && <JobPartsPanel jobId={jobId} back={back} f={parts} canSeePo={canSeePo} canRaise={leftToOrder} itemLinks={itemLinks} />}
       {form && leftToOrder && (
         <Popup id="raise-po" side title="Raise purchase order for this job" label="+ Raise purchase order" className="btn sm">
           {!form.lines.length ? <p className="small muted">This job has no part, consumable or outside-work line to order. Add the line to the job first.</p> : (
@@ -62,7 +64,7 @@ export function JobPoBar({ jobId, back, form, pos, canSeePo, parts }: {
                     <tr key={l.id}>
                       <td><input type="checkbox" name={`pick.${l.id}`} defaultChecked={tick} disabled={done} aria-label={`Order line ${l.lineNo}`} /></td>
                       <td>{l.lineNo}</td>
-                      <td>{l.partNo ? <b>{l.partNo}</b> : null} {l.description}
+                      <td>{l.partNo ? <b><ItemLink id={l.itemId} ok={!!itemLinks}>{l.partNo}</ItemLink></b> : null} {l.description}
                         <div className="small muted">{l.lineType === "outside" ? "outside work" : l.lineType}{l.approval === "pending" ? " · waiting for the customer" : ""}
                           {D(l.shortHere).gt(0) ? ` · ${l.shortHere} short here` : ""}{l.sourcedBy ? ` · coming on transfer ${l.sourcedBy}` : ""}{D(l.open).lte(0) && !l.sourcedBy ? " · fully on order" : ""}</div></td>
                       <td className="num">{l.qty}</td>
@@ -110,8 +112,8 @@ function Steps({ r }: { r: JobPartRow }) {
  * Client, 5 Dec: "make it very simple". Every part of the job in one panel that slides in from the left: for each
  * line, 1. ordered, 2. received, 3. issued to the job, and the one button for what comes next, all on the job card.
  */
-export function JobPartsPanel({ jobId, back, f, canSeePo, canRaise }: {
-  jobId: string; back: string; f: Awaited<ReturnType<typeof jobPartsFlow>>; canSeePo: boolean; canRaise: boolean;
+export function JobPartsPanel({ jobId, back, f, canSeePo, canRaise, itemLinks }: {
+  jobId: string; back: string; f: Awaited<ReturnType<typeof jobPartsFlow>>; canSeePo: boolean; canRaise: boolean; itemLinks?: boolean;
 }) {
   const here = `${back}#job-parts`;
   const steps = f.rows.map((r) => ({ r, s: partNextStep(r) }));
@@ -125,7 +127,7 @@ export function JobPartsPanel({ jobId, back, f, canSeePo, canRaise }: {
         <tbody>{steps.map(({ r, s }) => (
           <tr key={r.id}>
             <td>{r.lineNo}</td>
-            <td>{r.partNo ? <b>{r.partNo} </b> : null}{r.description}<div className="small muted">{r.lineType === "outside" ? "outside work" : r.lineType} · qty {r.qty}</div></td>
+            <td>{r.partNo ? <b><ItemLink id={r.itemId} ok={!!itemLinks}>{r.partNo}</ItemLink> </b> : null}{r.description}<div className="small muted">{r.lineType === "outside" ? "outside work" : r.lineType} · qty {r.qty}</div></td>
             <Steps r={r} />
             <td style={{ minWidth: 230 }}>
               <span className={`pill ${TONE[s.tone]}`} style={{ whiteSpace: "normal" }}>{s.text}</span>
