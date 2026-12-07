@@ -48,7 +48,8 @@ await step("TC-RV01-02", "a journal voucher is numbered in its own series", asyn
 });
 await step("TC-RV02-01", "voucher history lists every user who acted, with role", async () => {
   const t = await body(maryam);
-  must(/History: who did what/.test(t), "no history panel"); must(/Maryam Haddad/.test(t) && /Accountant/.test(t), "creator missing"); must(/Saeed Al Mazrouei/.test(t) && /Owner/.test(t) && /approv/i.test(t), "approver missing");
+  must(/History: who did what/.test(t), "no history panel"); // Maryam and Saeed are Admins since the four roles (migration 046); the history names each user with their role.
+  must(/Maryam Haddad/.test(t) && /Admin/.test(t), "creator missing"); must(/Saeed Al Mazrouei/.test(t) && /approv/i.test(t), "approver missing");
   return "creator and approver with roles";
 });
 await step("TC-RV02-02", "job card history shows the users on the job", async () => {
@@ -65,12 +66,13 @@ await step("TC-RV02-03", "audit log shows user and role, filters by user, owner 
   const csv = fs.readFileSync(await dl.path(), "utf8"); must(/When,User,Name,Role/.test(csv) && /Maryam Haddad/.test(csv), "csv");
   await saeed.screenshot({ path: `${EV}/rv-audit-log.png`, fullPage: true }); return `${rows.length} rows for maryam; CSV ${csv.split("\n").length - 2} lines`;
 });
-await step("TC-RV02-04", "audit log permission: advisor refused, accountant can view but not export", async () => {
+// Four roles (migration 046): no Accountant role any more. A branch user is refused the audit log; the Admin views and exports it.
+await step("TC-RV02-04", "audit log permission: branch user refused, Admin can view and export", async () => {
   await go(priya, "/admin/audit"); must(!/Sign-ins and branch switches/.test(await body(priya)), "advisor sees the audit log");
   must(!(await priya.locator("nav a:has-text('Audit log')").count()), "menu shows audit log to advisor");
-  await go(maryam, "/admin/audit"); must(/Sign-ins and branch switches/.test(await body(maryam)), "accountant cannot view");
-  must(!(await maryam.locator("a:has-text('Export CSV')").count()), "accountant can export");
-  const r = await maryam.request.get(`${B}/api/audit`); must(r.status() === 403, `export status ${r.status()}`); return "advisor refused; accountant view only (export 403)";
+  const rp = await priya.request.get(`${B}/api/audit`); must(rp.status() === 403, `branch user export status ${rp.status()}`);
+  await go(maryam, "/admin/audit"); must(/Sign-ins and branch switches/.test(await body(maryam)), "Admin cannot view");
+  const r = await maryam.request.get(`${B}/api/audit`); must(r.status() === 200, `Admin export status ${r.status()}`); return "branch user refused (export 403); Admin views and exports (200)";
 });
 await step("TC-RV03-01", "corporate customer has e-invoicing details and price level", async () => {
   await go(priya, "/customers?q=Emirates"); await priya.click("a:has-text('Emirates Fleet')"); await settle(priya);
@@ -85,7 +87,7 @@ await step("TC-RV03-02", "an individual customer has a price level but no e-invo
   await priya.selectOption("select[name=customer_type]", "corporate"); must(await priya.locator("input[name=peppol_id]").count(), "peppol hidden for corporate"); return "ok";
 });
 await step("TC-RV04-01", "price levels and price lists are master forms", async () => {
-  const admin = await as("admin"); await go(admin, "/admin/masters"); const t = await body(admin);
+  const admin = await as("admin"); await go(admin, "/admin/masters/price-lists"); const t = await body(admin); // masters are tabs by group now
   must(/Price lists by price level/.test(t), "no price list master"); return "Price lists master present; levels under Pick lists (price_level)";
 });
 await step("TC-RV05-01", "branch transfer is a transfer order, not a purchase order", async () => {
