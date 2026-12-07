@@ -150,3 +150,20 @@ test("a file without the header row, or empty, is refused with a plain message",
   await rejects(checkStockUpload(anil, { branch_id: yas, kind: "receipt", text: HEAD }), /no lines/);
   await rejects(checkStockUpload(anil, { branch_id: yas, kind: "x", text: HEAD }), /Choose what you are loading/);
 });
+
+test("Expense account column: a new non-inventory part gets its expense account; a wrong code is refused; ignored on inventory parts", async () => {
+  const anil = await ctxFor("anil", "YAS");
+  const acc = await one("SELECT code, id FROM account WHERE account_type = 'expense' AND active ORDER BY code LIMIT 1");
+  const r = await checkStockUpload(anil, { branch_id: yas, kind: "receipt", text: [HEAD,
+    `,NI-EXP-1,Car wash service,,consumables,EA,Non-inventory,0,SR,,${acc.code},,`,
+    ",NI-EXP-2,Bad account,,consumables,EA,Non-inventory,0,SR,,9999999,,",
+    `,INV-EXP-3,Inventory with account,,parts,EA,Inventory,5,SR,,${acc.code},1,2`].join("\n") });
+  const u = await getStockUpload(anil, r.id);
+  assert.equal(u!.lines[0].action, "create");
+  assert.equal(u!.lines[1].action, "error");
+  assert.match(u!.lines[2].message, /ignored/);
+  await postStockUpload(anil, r.id);
+  const it = await one("SELECT item_type, expense_account_id FROM item WHERE part_no = 'NI-EXP-1'");
+  assert.deepEqual([it.item_type, it.expense_account_id], ["non_stock", acc.id]);
+  assert.equal((await one("SELECT expense_account_id FROM item WHERE part_no = 'INV-EXP-3'")).expense_account_id, null);
+});
