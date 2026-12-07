@@ -2,7 +2,7 @@ import { requireCtx } from "@/lib/session";
 import { listOrders, tradeSetup } from "@/lib/services/trade-sales";
 import { can, listScope } from "@/lib/access";
 import { createTradeOrderAction } from "@/app/actions-ops";
-import { Flash, Link, Money, PageHead, Status, d } from "@/components/ui";
+import { Flash, Link, Money, PageHead, Status, d, CustLink } from "@/components/ui";
 import { BillingTabs } from "@/components/BillingTabs";
 
 const day = (v: unknown) => d(typeof v === "string" ? v : (v as Date | null)?.toISOString?.().slice(0, 10));
@@ -39,7 +39,7 @@ export default async function TradeOrders({ searchParams }: { searchParams: Prom
         <table>
           <thead><tr><th>No.</th><th>Customer</th><th>Status</th><th>LPO</th><th className="num">Total</th><th className="num">To deliver</th><th className="num">To invoice</th><th>Created</th></tr></thead>
           <tbody>{rows.map((r) => (
-            <tr key={r.id}><td><Link href={`/billing/trade/${r.id}`}>{r.doc_no}</Link></td><td>{r.customer_name}</td><td><Status s={r.status === "quote" ? "quotation" : r.status} /></td>
+            <tr key={r.id}><td><Link href={`/billing/trade/${r.id}`}>{r.doc_no}</Link></td><td><CustLink id={r.customer_id} ok={can(ctx, "customers", "view")}>{r.customer_name}</CustLink></td><td><Status s={r.status === "quote" ? "quotation" : r.status} /></td>
               <td className="small">{r.customer_ref}</td><td className="num">{r.grand_total != null ? <Money v={r.grand_total} /> : "—"}</td>
               <td className="num">{Number(r.to_deliver) || ""}</td><td className="num">{Number(r.to_invoice) || ""}</td><td className="small muted">{day(r.created_at)}</td></tr>
           ))}

@@ -8,7 +8,9 @@ import { Flash, Link, PageHead, custName } from "@/components/ui";
 export default async function Customers({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
   const sp = await searchParams;
-  const rows = await listCustomers(ctx, sp.q ?? "", offsetOf(sp));
+  // Client, 7 Dec: Active (as before), Inactive or All.
+  const show = sp.show === "inactive" || sp.show === "all" ? sp.show : "active";
+  const rows = await listCustomers(ctx, sp.q ?? "", offsetOf(sp), show);
   return (
     <>
       <PageHead title="Customers" sub="One customer database shared by every branch.">
@@ -16,11 +18,12 @@ export default async function Customers({ searchParams }: { searchParams: Promis
       </PageHead>
       <Flash sp={sp} />
       <div className="card">
-        <form className="row" style={{ marginBottom: 10 }}><div className="field"><label htmlFor="q">Search customers</label><input id="q" name="q" defaultValue={sp.q} placeholder="Name, customer no. or mobile" /></div><button className="btn ghost shrink">Filter</button></form>
+        <form className="row" style={{ marginBottom: 10 }}><div className="field"><label htmlFor="q">Search customers</label><input id="q" name="q" defaultValue={sp.q} placeholder="Name, customer no. or mobile" /></div>{show !== "active" && <input type="hidden" name="show" value={show} />}<button className="btn ghost shrink">Filter</button></form>
+        <div className="tabs chips" style={{ marginBottom: 10 }}>{([["active", "Active"], ["inactive", "Inactive"], ["all", "All"]] as const).map(([k, l]) => <Link key={k} className={show === k ? "on" : ""} href={`/customers?${new URLSearchParams({ ...(sp.q ? { q: sp.q } : {}), ...(k !== "active" ? { show: k } : {}) })}`}>{l}</Link>)}</div>
         <table>
-          <thead><tr><th>No.</th><th>Name</th><th>Type</th><th>Mobile</th><th className="num">Vehicles</th></tr></thead>
+          <thead><tr><th>No.</th><th>Name</th><th>Type</th><th>Mobile</th><th className="num">Vehicles</th><th>Status</th></tr></thead>
           <tbody>{rows.map((r) => (
-            <tr key={r.id}><td>{r.customer_no}</td><td><Link href={`/customers/${r.id}`}>{custName(r)}</Link></td><td>{r.customer_type}</td><td>{r.mobile}</td><td className="num">{r.vehicles}</td></tr>
+            <tr key={r.id}><td>{r.customer_no}</td><td><Link href={`/customers/${r.id}`}>{custName(r)}</Link></td><td>{r.customer_type}</td><td>{r.mobile}</td><td className="num">{r.vehicles}</td><td><span className={`pill ${r.active ? "green" : "grey"}`}>{r.active ? "Active" : "Inactive"}</span></td></tr>
           ))}</tbody>
         </table>
       </div>

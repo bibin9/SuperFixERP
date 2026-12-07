@@ -5,7 +5,7 @@ import { suppliers } from "@/lib/services/purchasing";
 import { masters } from "@/lib/services/masters";
 import { can } from "@/lib/access";
 import { reorderPoAction, reorderTransferAction, reorderLevelAction } from "@/app/actions-ops";
-import { Flash, Link, PageHead } from "@/components/ui";
+import { Flash, Link, PageHead, ItemLink } from "@/components/ui";
 import { D } from "@/lib/money";
 
 export default async function Reorder({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
@@ -34,7 +34,7 @@ export default async function Reorder({ searchParams }: { searchParams: Promise<
             <thead><tr><th>Part</th><th className="num">Free</th><th className="num">Reorder level</th><th className="num">On order</th><th>Days of cover</th><th>Other branches</th><th>Action</th></tr></thead>
             <tbody>{rows.map((r) => (
               <tr key={r.item_id}>
-                <td><b>{r.part_no}</b><div className="small muted">{r.description}{r.default_bin ? ` · bin ${r.default_bin}` : ""}</div></td>
+                <td><b><ItemLink id={r.item_id} ok={can(ctx, "stock", "view")}>{r.part_no}</ItemLink></b><div className="small muted">{r.description}{r.default_bin ? ` · bin ${r.default_bin}` : ""}</div></td>
                 <td className="num"><span className={r.low ? (D(r.free).lte(0) || D(r.free).lte(D(r.reorder_level).div(2)) ? "pill red" : "pill amber") : ""}>{D(r.free).toString()}</span></td>
                 <td className="num">{D(r.reorder_level).toString()}<div className="small muted">order {D(r.reorder_qty).toString()}</div></td>
                 <td className="num">{D(r.onOrder).gt(0) ? D(r.onOrder).toString() : <span className="muted">—</span>}</td>

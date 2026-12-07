@@ -55,7 +55,7 @@ export async function myDay(ctx: Ctx, scope: "current" | "all") {
   const seesJobs = canAnywhere(ctx, "jobs", "view");
   return withTx(ctx, async (c) => {
     const b = scope === "all" ? null : ctx.currentBranchId;
-    const who = `c.customer_type, c.title, c.first_name, c.last_name, c.company_name`;
+    const who = `c.customer_type, c.title, c.first_name, c.last_name, c.company_name, c.id cust_id`; // cust_id: the name links to the profile (client, 7 Dec)
     const callBack = seesEnq ? (await c.query(
       `SELECT e.id, e.doc_no, e.service_asked, e.follow_up_at, e.contact_name, e.customer_id, ${who},
               (e.follow_up_at < now()) overdue

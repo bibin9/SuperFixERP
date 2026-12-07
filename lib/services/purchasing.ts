@@ -406,7 +406,7 @@ export async function getPo(ctx: Ctx, id: string) {
          LEFT JOIN job_line jl ON jl.id = pl.job_line_id LEFT JOIN job_card j ON j.id = jl.job_card_id WHERE pl.po_id = $1 ORDER BY pl.line_no`, [id])).rows;
     const grns = (await c.query("SELECT g.*, u.full_name FROM grn g LEFT JOIN app_user u ON u.id = g.received_by WHERE g.po_id = $1 ORDER BY g.received_at", [id])).rows;
     const grnLines = (await c.query(
-      `SELECT gl.id, gl.grn_id, coalesce(i.part_no, '—') part_no, coalesce(gl.description, i.description) description, gl.qty, gl.billed_qty, gl.returned_qty,
+      `SELECT gl.id, gl.grn_id, gl.item_id, coalesce(i.part_no, '—') part_no, coalesce(gl.description, i.description) description, gl.qty, gl.billed_qty, gl.returned_qty,
               CASE WHEN gl.description IS NULL THEN gl.qty - gl.billed_qty - gl.returned_qty ELSE 0 END returnable
          FROM grn_line gl JOIN grn g ON g.id = gl.grn_id LEFT JOIN item i ON i.id = gl.item_id WHERE g.po_id = $1 ORDER BY i.part_no NULLS LAST`, [id])).rows;
     const returns = (await c.query(
@@ -701,7 +701,7 @@ export async function unbilledLines(ctx: Ctx, supplierId: string) {
   assertCan(ctx, "purchasing", "view");
   return withTx(ctx, async (c) => {
     const rows = (await c.query(
-      `SELECT gl.id, g.doc_no grn_no, p.doc_no po_no, coalesce(i.part_no, 'Non-stock') part_no, pl.description, gl.qty - gl.billed_qty - gl.returned_qty open_qty, gl.unit_cost, gl.branch_id
+      `SELECT gl.id, gl.item_id, g.doc_no grn_no, p.doc_no po_no, coalesce(i.part_no, 'Non-stock') part_no, pl.description, gl.qty - gl.billed_qty - gl.returned_qty open_qty, gl.unit_cost, gl.branch_id
          FROM grn_line gl JOIN grn g ON g.id = gl.grn_id JOIN purchase_order p ON p.id = g.po_id JOIN po_line pl ON pl.id = gl.po_line_id LEFT JOIN item i ON i.id = gl.item_id
         WHERE g.supplier_id = $1 AND gl.billed_qty + gl.returned_qty < gl.qty ORDER BY g.received_at, i.part_no NULLS LAST`, [supplierId])).rows;
     return redact(ctx, rows, LINE_COST, (r) => r.branch_id as string);

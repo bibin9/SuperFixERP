@@ -23,7 +23,7 @@ async function tc(id, fn) {
   if (page) { try { await page.screenshot({ path: `${EV}/${id}.png`, fullPage: true }); results[id].evidence = `${id}.png`; } catch {} }
   console.log(id, results[id].status, results[id].note);
 }
-// Add vehicle on the customer is folded once the customer has a car (UAT, 2 Dec): open it.
+// Add vehicle on the customer is folded (UAT, 2 Dec), even for a customer with no car yet: open it.
 const openVehicleForm = (p) => p.evaluate(() => document.querySelectorAll("details").forEach((d) => { if (d.querySelector("select[name=registered_in]")) d.open = true; }));
 const must = (c, m) => { if (!c) throw new Error(m); };
 // A valid Emirates ID from its first 14 digits: the form checks the last (Luhn) digit and takes digits only (30 Nov).
@@ -82,7 +82,7 @@ await tc("TC-CV08-01", async (sp) => { sp(priya); await priya.goto(B + "/custome
   await priya.click("button:has-text('Save customer')"); await priya.waitForLoadState("networkidle"); const t = await text(priya);
   must(await priya.locator("input[name=duplicate_reason]").count(), "no duplicate warning for same mobile");
   return "Same mobile: duplicate list shown and a reason is required before saving as new"; });
-await tc("TC-CV04-01", async (sp) => { sp(priya); await priya.goto(custUrl);
+await tc("TC-CV04-01", async (sp) => { sp(priya); await priya.goto(custUrl); await openVehicleForm(priya); // + Add vehicle is folded on every customer now, even one with no car
   await priya.selectOption("select[name=registered_in]", "AUH"); await priya.fill("input[name=plate_code]", "5").catch(async () => priya.selectOption("select[name=plate_code]", "5"));
   await priya.fill("input[name=plate_number]", String(Date.now()).slice(-5)); await priya.fill("input[name=vin]", "JTMHV05J" + String(Date.now()).slice(-9));
   // Make and model are lists now (masters, 50): the model list follows the make.
