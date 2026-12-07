@@ -12,7 +12,7 @@ import { notFound } from "@/lib/errors";
 const back = (fd: FormData, fallback = "/") => String(fd.get("$back") || fallback);
 const pay = (f: Record<string, string>): bl.PayIn => ({
   method: f.method, amount: f.amount, reference: f.reference, cheque_no: f.cheque_no, cheque_bank: f.cheque_bank, cheque_date: f.cheque_date || undefined, idempotency_key: f.idempotency_key,
-  card_type: f.card_type, card_last4: f.card_last4,
+  card_type: f.card_type, card_last4: f.card_last4, into_account_id: f.into_account_id,
 });
 /** Client, 5 Dec: the extra lines of a split payment (p2_*, p3_* …); a line left without an amount is ignored. */
 const splitLines = (f: Record<string, string>) => {
@@ -21,7 +21,7 @@ const splitLines = (f: Record<string, string>) => {
     const g = (k: string) => f[`p${n}_${k}`];
     if (!g("method") || !String(g("amount") ?? "").trim()) continue;
     out.push({ method: g("method"), amount: g("amount"), reference: g("reference"), cheque_no: g("cheque_no"), cheque_bank: g("cheque_bank"), cheque_date: g("cheque_date") || undefined,
-      card_type: g("card_type"), card_last4: g("card_last4") });
+      card_type: g("card_type"), card_last4: g("card_last4"), into_account_id: g("into_account_id") });
   }
   return out;
 };
@@ -84,7 +84,7 @@ export async function quickJobAction(fd: FormData) {
     }
     const r = await bq.postQuickInvoice(ctx, {
       customer_id: f.customer_id, vehicle_id: f.vehicle_id, odometer_in: f.odometer_in, notes: f.notes, lines,
-      pay_method: f.method, pay_amount: f.amount, pay_full: f.pay === "full", ...(f.pay === "later" ? { pay_amount: "" } : {}), pay_reference: f.reference, handed_over: f.handed_over === "on", idempotency_key: f.idempotency_key,
+      pay_method: f.method, pay_amount: f.amount, pay_full: f.pay === "full", ...(f.pay === "later" ? { pay_amount: "" } : {}), pay_reference: f.reference, pay_into: f.into_account_id, handed_over: f.handed_over === "on", idempotency_key: f.idempotency_key,
     });
     jar.delete({ name: QUICK_DRAFT, path: "/billing/quick" });
     return `/invoices/${r.invoiceId}?ok=${encodeURIComponent(`Quick job done: invoice ${r.docNo} posted`)}`;

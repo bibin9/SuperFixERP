@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { IntoLedgerFor } from "@/components/IntoLedger";
 import { requireCtx } from "@/lib/session";
 import { counterSaleSetup } from "@/lib/services/billing-more";
 import { listCustomers } from "@/lib/services/customers";
@@ -40,7 +41,7 @@ export default async function CounterSale({ searchParams }: { searchParams: Prom
         <h3 style={{ marginTop: 14 }}>Payment</h3>
         <label className="check"><input type="checkbox" name="pay_now" defaultChecked /> Take payment now{customerId && Number(s.customer.payment_terms_days) > 0 ? " (untick to put it on the account)" : ""}</label>
         <div className="row">
-          <div className="field"><label>Method</label><select name="method">{m.paymentMethods.map((pm) => <option key={pm.code} value={pm.code}>{pm.name}</option>)}</select></div>
+          <div className="field"><label>Method</label><select name="method">{m.paymentMethods.map((pm) => <option key={pm.code} value={pm.code}>{pm.name}</option>)}</select></div><IntoLedgerFor ledgers={m.intoLedgers} methods={m.paymentMethods} />
           <div className="field"><label>Amount (blank = the whole sale)</label><input name="amount" inputMode="decimal" /></div>
           <div className="field"><label>Reference</label><input name="reference" placeholder="Card slip or transfer reference" /></div>
         </div>

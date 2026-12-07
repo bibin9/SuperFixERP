@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { IntoLedgerFor } from "@/components/IntoLedger";
 import { cookies } from "next/headers";
 import { requireCtx } from "@/lib/session";
 import { getCustomer, listCustomers } from "@/lib/services/customers";
@@ -86,7 +87,7 @@ export default async function QuickJob({ searchParams }: { searchParams: Promise
           </table>
           <label className="small qmorebtn"><input type="checkbox" className="qmorelines" /> + More lines</label>
           <div className="row" style={{ marginTop: 10 }}>
-            <div className="field"><label>Paid by</label><select name="method" defaultValue={dv("method")}>{m.paymentMethods.map((pm) => <option key={pm.code} value={pm.code}>{pm.name}</option>)}</select></div>
+            <div className="field"><label>Paid by</label><select name="method" defaultValue={dv("method")}>{m.paymentMethods.map((pm) => <option key={pm.code} value={pm.code}>{pm.name}</option>)}</select></div><IntoLedgerFor ledgers={m.intoLedgers} methods={m.paymentMethods} />
           </div>
           <details className="quickmore"><summary>More details: part payment, reference, discount, note</summary>
             <div className="row">

@@ -324,7 +324,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
             const due = D(openInv.grand_total).minus(openInv.paid_amount).minus(openInv.credited_amount);
             primary = <Popup id="take-payment" wide title={`Take payment: invoice ${openInv.doc_no}`} label="Take payment" className="btn green">
               <p className="small" style={{ marginTop: 0 }}>Invoice <b>{openInv.doc_no}</b> · {openInv.bill_to_name} · total <Money v={openInv.grand_total} /> · paid <Money v={openInv.paid_amount} /> · <b>AED {due.toFixed(2)} to pay</b></p>
-              <PaymentForm invoiceId={openInv.id} open={due.toFixed(2)} methods={m.paymentMethods} cardTypes={m.cardTypes} back={`/jobs/${id}`} id="job-payment-form" />
+              <PaymentForm ledgers={m.intoLedgers} invoiceId={openInv.id} open={due.toFixed(2)} methods={m.paymentMethods} cardTypes={m.cardTypes} back={`/jobs/${id}`} id="job-payment-form" />
               <p className="small muted" style={{ marginTop: 8 }}>To use money held for the customer or print the invoice, <Link href={`/invoices/${openInv.id}`}>open invoice {openInv.doc_no}</Link>.</p>
             </Popup>;
           } else who = "The cashier or the service advisor takes the payment.";

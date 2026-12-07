@@ -1,9 +1,9 @@
 /**
  * Client, 7 Dec: "After saving a Quotation for an item that is out of stock ... the required quantity of the part should
  * be displayed as Back Ordered at the respective location if the stock is not available."
- * Back ordered at a branch = what approved job work still waits for (the active commitments' back-ordered quantity)
- * plus, beyond the branch's free stock, what saved quotations (workshop quotations not yet answered, trade quotations
- * still valid) and confirmed trade sales orders still need. Display only: nothing is booked or committed by this.
+ * Back ordered at a branch = what approved job work still waits for (the active commitments' back-ordered quantity,
+ * made when the customer approves the quotation) plus, beyond the branch's free stock, what confirmed trade sales
+ * orders still need. Display only: nothing is booked or committed by this.
  */
 export const jobBackOrderSql = (item: string, branch: string) =>
   `coalesce((SELECT sum(sc.back_ordered) FROM stock_commitment sc WHERE sc.item_id = ${item} AND sc.branch_id = ${branch} AND sc.status = 'active'), 0)`;
@@ -22,6 +22,8 @@ export const quotedOpenSql = (item: string, branch: string) =>
               WHERE tl.item_id = ${item} AND tq.branch_id = ${branch} AND tq.status = 'quote'
                 AND (tq.valid_until IS NULL OR tq.valid_until >= (now() AT TIME ZONE 'Asia/Dubai')::date)), 0))`;
 /** Everything still wanted at the branch that is not committed yet: saved quotations and confirmed sales orders. */
-export const openDemandSql = (item: string, branch: string) => `(${salesOpenSql(item, branch)} + ${quotedOpenSql(item, branch)})`;
+// Client's answer, 7 Dec evening: a part shows as Back Ordered "once approved", not when the quotation is only saved.
+// Saved, unanswered quotations (quotedOpenSql) are therefore not counted; approved work and confirmed sales orders are.
+export const openDemandSql = (item: string, branch: string) => `(${salesOpenSql(item, branch)})`;
 export const backOrderedSql = (item: string, branch: string, free: string) =>
   `(${jobBackOrderSql(item, branch)} + greatest(${openDemandSql(item, branch)} - greatest(${free}, 0), 0))`;

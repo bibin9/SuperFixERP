@@ -1,4 +1,5 @@
 import { OlderRows } from "@/components/OlderRows";
+import { IntoLedgerFor } from "@/components/IntoLedger";
 import { offsetOf } from "@/lib/paging";
 import crypto from "node:crypto";
 import { requireCtx } from "@/lib/session";
@@ -47,7 +48,7 @@ export default async function Advances({ searchParams }: { searchParams: Promise
               <input type="hidden" name="idempotency_key" value={crypto.randomUUID()} /><input type="hidden" name="$back" value={back} />
               <p><b>{custName(who)}</b>{job && <> · for job <Link href={`/jobs/${job.id}`}>{job.doc_no}</Link></>} · <Link href="/billing/advances">change</Link></p>
               <div className="row">
-                <div className="field"><label>Method</label><select name="method">{m.paymentMethods.map((pm) => <option key={pm.code} value={pm.code}>{pm.name}</option>)}</select></div>
+                <div className="field"><label>Method</label><select name="method">{m.paymentMethods.map((pm) => <option key={pm.code} value={pm.code}>{pm.name}</option>)}</select></div><IntoLedgerFor ledgers={m.intoLedgers} methods={m.paymentMethods} />
                 <div className="field"><label>Amount incl. VAT (AED)</label><input name="amount" inputMode="decimal" required /></div>
                 <div className="field"><label>Reference</label><input name="reference" /></div>
               </div>

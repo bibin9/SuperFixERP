@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { IntoLedgerFor } from "@/components/IntoLedger";
 import { requireCtx } from "@/lib/session";
 import { partyStatement, finScope } from "@/lib/services/financials";
 import { partyOptions } from "@/lib/services/accounting";
@@ -56,7 +57,7 @@ export default async function Statement({ searchParams }: { searchParams: Promis
               <input type="hidden" name="item_id" value={o.id} /><input type="hidden" name="customer_id" value={pid} /><input type="hidden" name="idempotency_key" value={crypto.randomUUID()} />
               <div className="field"><label>Bill</label><div>{o.bill_no} · {o.branch_code} · due {d(String(o.due_date).slice(0, 10))} · open <b><Money v={o.open} /></b></div></div>
               {can(ctx, "invoices", "create", o.branch_id) && (<>
-                <div className="field"><label>Method</label><select name="method">{m.paymentMethods.map((pm) => <option key={pm.code} value={pm.code}>{pm.name}</option>)}</select></div>
+                <div className="field"><label>Method</label><select name="method">{m.paymentMethods.map((pm) => <option key={pm.code} value={pm.code}>{pm.name}</option>)}</select></div><IntoLedgerFor ledgers={m.intoLedgers} methods={m.paymentMethods} />
                 <div className="field"><label>Amount</label><input name="amount" defaultValue={Number(o.open).toFixed(2)} inputMode="decimal" /></div>
                 <div className="field"><label>Reference</label><input name="reference" /></div>
                 <div className="shrink"><button className="btn green">Record receipt</button></div>

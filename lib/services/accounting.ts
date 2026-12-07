@@ -12,7 +12,7 @@ import { getSetting } from "./settings";
 import { D, Decimal, parseDec } from "../money";
 import { today } from "./stock";
 import { optStr, str } from "../validate";
-import { paymentMethod, assertCashOpen, type PayIn } from "./billing";
+import { paymentMethod, assertCashOpen, intoLedger, type PayIn } from "./billing";
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 export const ymd = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v ?? "").slice(0, 10));
@@ -398,11 +398,13 @@ export async function receiveOnOpeningItem(ctx: Ctx, itemId: string, f: PayIn) {
     const open = D(o.amount).minus(o.settled_amount);
     if (amount.gt(open)) throw invalid(`Only AED ${open.toFixed(2)} is open on ${o.bill_no}.`);
     const { pm, isCheque } = await paymentMethod(c, f);
+    const into = await intoLedger(c, pm, f);
     await assertCashOpen(c, ctx, o.branch_id, pm);
     const docNo = await nextDocNo(c, o.branch_id, "receipt");
     const rid = crypto.randomUUID();
     const jr = await postJournal(c, ctx, { branchId: o.branch_id, date: today(), sourceType: "receipt", sourceId: rid, narration: `Receipt ${docNo} for opening bill ${o.bill_no}`,
-      lines: [{ event: pm.posting_event, debit: amount }, { event: "trade_receivable", credit: amount, customerId: o.customer_id }] });
+      lines: [into ? { accountId: into, debit: amount } : { event: pm.posting_event, debit: amount }, { event: "trade_receivable", credit: amount, customerId: o.customer_id }] });
+    if (into) await c.query("UPDATE receipt SET into_account_id = $2 WHERE id = $1", [rid, into]);
     await c.query(
       `INSERT INTO receipt (id, branch_id, doc_no, doc_date, customer_id, method, amount, reference, idempotency_key, request_hash, journal_id, posted_by, kind, cheque_no, cheque_bank, cheque_date, cheque_status)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'opening',$13,$14,$15,$16)`,
@@ -657,3 +659,4 @@ export async function partyOptions(ctx: Ctx) {
 }
 
 export { can, forbidden };
+

@@ -25,6 +25,14 @@ export async function masters(ctx: Ctx) {
     // Client, 5 Dec: card types offered on a card payment (Admin, Master forms, Pick lists, card_type).
     cardTypes: (await c.query("SELECT code, name_en FROM lookup_value WHERE list = 'card_type' AND active ORDER BY sort, name_en")).rows,
     lookups: (await c.query("SELECT list, code, name_en FROM lookup_value WHERE active ORDER BY list, sort")).rows,
+    // Client, 7 Dec: Bank and Cash ledgers offered wherever money is collected (cash or bank transfer), the usual one marked.
+    intoLedgers: (await c.query(
+      `SELECT a.id, a.code || ' · ' || a.name label, CASE WHEN a.sub_type = 'cash' OR a.account_group = 'Cash-in-hand' THEN 'cash' ELSE 'bank' END kind,
+              EXISTS (SELECT 1 FROM account_mapping m WHERE m.account_id = a.id
+                        AND m.event_key = CASE WHEN a.sub_type = 'cash' OR a.account_group = 'Cash-in-hand' THEN 'cash_drawer' ELSE 'bank' END) usual
+         FROM account a WHERE a.active AND (a.sub_type IN ('bank','cash') OR a.account_group IN ('Bank accounts','Cash-in-hand','Bank OD accounts'))
+          AND NOT EXISTS (SELECT 1 FROM account_mapping x WHERE x.account_id = a.id AND x.event_key IN ('card_clearing','pdc_received'))
+        ORDER BY kind, a.code`)).rows as { id: string; label: string; kind: "cash" | "bank"; usual: boolean }[],
     technicians: ctx.currentBranchId ? await techniciansAt(c, ctx.currentBranchId) : [],
     ...(await carLists(c)),
   }));

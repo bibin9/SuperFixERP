@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { LedgerSelect, type LedgerChoice } from "./IntoLedger";
 
 /**
  * Client, 5 Dec: how the customer paid. The first line keeps the field names the payment form always had
@@ -30,7 +31,7 @@ function CardFields({ prefix, cardTypes }: { prefix: string; cardTypes: { code: 
   );
 }
 
-export function PaymentLines({ methods, cardTypes, open }: { methods: PayMethod[]; cardTypes: { code: string; name_en: string }[]; open: string }) {
+export function PaymentLines({ methods, cardTypes, open, ledgers = [] }: { methods: PayMethod[]; cardTypes: { code: string; name_en: string }[]; open: string; ledgers?: LedgerChoice[] }) {
   const first = methods[0]?.code ?? "";
   const [m1, setM1] = useState(first);
   const [a1, setA1] = useState(open);
@@ -57,6 +58,7 @@ export function PaymentLines({ methods, cardTypes, open }: { methods: PayMethod[
         <div className="field"><label>Amount (AED)</label><input name="amount" value={a1} onChange={(e) => setA1(e.target.value)} inputMode="decimal" /></div>
         <div className="field"><label>{refLabel(pm(m1))}</label><input name="reference" placeholder={refHint(pm(m1))} /></div>
         {isCard(pm(m1)) && <CardFields prefix="" cardTypes={cardTypes} />}
+        <LedgerSelect ledgers={ledgers} event={pm(m1)?.posting_event} />
       </div>
       <details open={isCheque(pm(m1)) || undefined}><summary className="small">Cheque details (needed for a cheque)</summary>
         <div className="row">
@@ -76,6 +78,7 @@ export function PaymentLines({ methods, cardTypes, open }: { methods: PayMethod[
                 <select name={`${p}method`} value={l.method} onChange={(e) => set(l.key, { method: e.target.value })}>{methods.map((x) => <option key={x.code} value={x.code}>{x.name}{x.needs_reference ? " (reference needed)" : ""}</option>)}</select></div>
               <div className="field"><label>Amount (AED)</label><input name={`${p}amount`} value={l.amount} onChange={(e) => set(l.key, { amount: e.target.value })} inputMode="decimal" /></div>
               <div className="field"><label>{refLabel(m)}</label><input name={`${p}reference`} placeholder={refHint(m)} /></div>
+              <LedgerSelect ledgers={ledgers} event={m?.posting_event} name={`${p}into_account_id`} />
               <div className="shrink"><button type="button" className="btn ghost sm" onClick={() => setMore(more.filter((x) => x.key !== l.key))}>Remove</button></div>
             </div>
             {isCard(m) && <div className="row"><CardFields prefix={p} cardTypes={cardTypes} /></div>}
