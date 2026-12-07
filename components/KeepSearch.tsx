@@ -18,7 +18,8 @@ export function KeepSearch({ name, path, param = "q" }: { name: string; path: st
       return;
     }
     const kept = localStorage.getItem(key);
-    if (kept) router.replace(`${path}?${param}=${encodeURIComponent(kept)}`);
+    // Anything else in the address (an open upload check, a saved message, a #popup) is kept with the search.
+    if (kept) { url.searchParams.set(param, kept); router.replace(`${path}?${url.searchParams.toString()}${url.hash}`); }
   }, [name, path, param, router]);
   return null;
 }
