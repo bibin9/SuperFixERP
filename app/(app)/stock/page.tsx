@@ -11,6 +11,8 @@ import { D } from "@/lib/money";
 import { StockTabs } from "@/components/StockTabs";
 import { KeepSearch } from "@/components/KeepSearch";
 import { Link } from "@/components/ui";
+import { StockUploadButton, StockUploadReview } from "@/components/StockUpload";
+import { uploadBranches, recentStockUploads, getStockUpload } from "@/lib/services/stock-upload";
 
 export default async function Stock({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
@@ -19,11 +21,21 @@ export default async function Stock({ searchParams }: { searchParams: Promise<Re
   const m = await masters(ctx);
   const qi = await quickSpec(ctx, "items");
   const cost = canSee(ctx, "purchase_cost");
+  // Client, 7 Dec: bulk stock upload with a template, for whoever may load stock.
+  const mayLoad = can(ctx, "stock", "create");
+  const upBranches = mayLoad ? await uploadBranches(ctx) : [];
+  const upload = mayLoad && sp.upload ? await getStockUpload(ctx, sp.upload) : null;
   return (
     <>
       <PageHead title="Stock by branch" sub="Quantities at every branch are visible to all branches; cost and value only for your own branches with cost access." />
       <StockTabs at="/stock" />
       <Flash sp={sp} />
+      {mayLoad && upBranches.length > 0 && (
+        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: 8, marginBottom: 8 }}>
+          {upload && <StockUploadReview u={upload} mayPost={upload.created_by === ctx.userId || can(ctx, "stock", "approve")} />}
+          <StockUploadButton branches={upBranches} current={ctx.currentBranchId} recent={await recentStockUploads(ctx)} />
+        </div>
+      )}
       {can(ctx, "stock", "create") && (
         <details className="card"><summary><b>Opening stock or a receipt without a purchase order</b></summary>
           <form action={receiveStockAction} className="row">

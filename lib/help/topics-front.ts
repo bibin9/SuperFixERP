@@ -560,6 +560,13 @@ export const FRONT: HelpTopic[] = [
         "Type a **Reference** (for example the GRN or delivery note) and press **Receive**.",
         "Normal deliveries should come through a purchase order (see [Purchase orders](/help/purchase-orders)).",
       ] },
+      { h: "Load many parts at once from a template (bulk upload)", steps: [
+        "On Stock by branch, press **Bulk upload**. Download the template as **Excel** or **CSV**, or **with all my parts listed** to fill in only Quantity and Unit cost.",
+        "Fill one line per part: **Part no**, **Quantity** and **Unit cost**. **Branch** is optional (empty means the branch you choose on the screen). For a part not in the item master yet, also fill **Description**, **Category**, **Unit**, **Item type** (Inventory or Non-inventory) and **List price**: it is added from the same line. Lines marked EXAMPLE are skipped.",
+        "Choose the **Branch**, what you are loading (**Opening stock** or **Receipt without a purchase order**), an optional **Reference**, the file, and press **Check file**. Nothing is loaded yet.",
+        "The check lists every line with what will happen: **Load stock**, **New part**, **Skipped** or **Problem** with the reason. Correct the file and check again, or press **Post** to load the ready lines. Post is shown only while the checked file is waiting, and a file is posted only once. **Discard** throws a check away.",
+        "Opening stock is loaded once per part and branch; for more stock use a receipt, or a stock adjustment to correct a count. **Recent uploads** in the popup opens earlier uploads with each line's result.",
+      ] },
     ],
   },
   {

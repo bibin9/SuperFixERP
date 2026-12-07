@@ -17,3 +17,5 @@ REVOKE UPDATE ON voucher_line, depreciation_line FROM superfix_app;
 REVOKE DELETE ON post_request FROM superfix_app;
 REVOKE UPDATE, DELETE ON customer_refund FROM superfix_app;
 REVOKE UPDATE, DELETE ON sales_invoice_job FROM superfix_app;
+-- Bulk stock uploads stay as the record of what was loaded (069).
+REVOKE DELETE ON stock_upload FROM superfix_app;

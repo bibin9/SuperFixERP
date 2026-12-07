@@ -28,6 +28,11 @@ export type MField = {
    * Its "+ Add new" adds to that pick list, and a name not in the list yet (an older record, a Tally import) is added to it.
    */
   addList?: string;
+  /**
+   * Shown on the form only while another field holds one of these values (client, 7 Dec: an item's fields change with
+   * Inventory or Non-inventory). A hidden field keeps its value; it is only out of the way.
+   */
+  showFor?: { field: string; values: string[] };
 };
 /** The type and sub-type a group gives an account: Tally's fixed groups, else what the accounts in it mostly are. */
 export async function groupNature(c: import("pg").PoolClient, group: string): Promise<Nature | null> {
@@ -90,15 +95,16 @@ export const MASTERS: MDef[] = [
       { name: "list_price", label: "List price (AED, before VAT)", type: "number", dp: 2, min: 0, required: true },
       { name: "vat_code", label: "Tax code", type: "select", sql: TAX, required: true },
       { name: "item_type", label: "Item type", type: "select", required: true, values: [["stock", "Stock item"], ["consumable", "Consumable"], ["non_stock", "Non-stock"], ["service", "Service item"]] },
+      { name: "expense_account_id", label: "Expense account", type: "select", sql: "SELECT id::text, code || ' · ' || name FROM account WHERE active AND account_type = 'expense' ORDER BY code", hint: "Non-inventory: the account its purchases are charged to. Empty: general expense (or the job's cost when bought for a job)", showFor: { field: "item_type", values: ["non_stock", "service"] } },
       { name: "preferred_supplier_id", label: "Preferred supplier", type: "select", sql: "SELECT id::text, code || ' · ' || name_en FROM supplier WHERE active ORDER BY code", hint: "Used when a back order raises a purchase order" },
       { name: "barcode", label: "Barcode", type: "text", pattern: "^[A-Za-z0-9.\\-]{3,40}$", hint: "What the scanner reads: letters, digits, dots and dashes. Each barcode belongs to one part only" },
-      { name: "oem_part_no", label: "OEM part no.", type: "text", hint: "The car maker's number for this part" },
-      { name: "alt_part_nos", label: "Aftermarket and other part nos.", type: "text", hint: "Separate with commas, for example Bosch 0986AF0123, Mann C 1780" },
-      { name: "tyre_size", label: "Tyre size", type: "text", pattern: "^[0-9]{3}/[0-9]{2}Z?R[0-9]{2}(\\.5)?C?$", hint: "Tyres only, for example 265/65R17" },
-      { name: "load_index", label: "Load index", type: "text", pattern: "^[0-9]{2,3}(/[0-9]{2,3})?$", hint: "Tyres only, for example 112" },
-      { name: "speed_index", label: "Speed rating", type: "text", pattern: "^[A-Z]{1,2}$", hint: "Tyres only, for example S, H, V" },
-      { name: "warranty_months", label: "Warranty (months)", type: "number", dp: 0, min: 0, max: 120, hint: "Batteries and tyres: the serial number is recorded when fitted" },
-      { name: "fits_vehicles", label: "Fits vehicles", type: "textarea", hint: "Makes, models and years, for example Toyota Corolla 2014-2019, Toyota Yaris 2016-2020" },
+      { name: "oem_part_no", label: "OEM part no.", type: "text", hint: "The car maker's number for this part", showFor: { field: "item_type", values: ["stock", "consumable"] } },
+      { name: "alt_part_nos", label: "Aftermarket and other part nos.", type: "text", hint: "Separate with commas, for example Bosch 0986AF0123, Mann C 1780", showFor: { field: "item_type", values: ["stock", "consumable"] } },
+      { name: "tyre_size", label: "Tyre size", type: "text", pattern: "^[0-9]{3}/[0-9]{2}Z?R[0-9]{2}(\\.5)?C?$", hint: "Tyres only, for example 265/65R17", showFor: { field: "item_type", values: ["stock", "consumable"] } },
+      { name: "load_index", label: "Load index", type: "text", pattern: "^[0-9]{2,3}(/[0-9]{2,3})?$", hint: "Tyres only, for example 112", showFor: { field: "item_type", values: ["stock", "consumable"] } },
+      { name: "speed_index", label: "Speed rating", type: "text", pattern: "^[A-Z]{1,2}$", hint: "Tyres only, for example S, H, V", showFor: { field: "item_type", values: ["stock", "consumable"] } },
+      { name: "warranty_months", label: "Warranty (months)", type: "number", dp: 0, min: 0, max: 120, hint: "Batteries and tyres: the serial number is recorded when fitted", showFor: { field: "item_type", values: ["stock", "consumable"] } },
+      { name: "fits_vehicles", label: "Fits vehicles", type: "textarea", hint: "Makes, models and years, for example Toyota Corolla 2014-2019, Toyota Yaris 2016-2020", showFor: { field: "item_type", values: ["stock", "consumable"] } },
     ] },
   { key: "price-lists", title: "Price lists by price level", group: "Stock", table: "price_list_line", pk: ["id"], autoId: true, hasActive: true, order: "price_level, item_id",
     note: "Selling price of an item for a price level (retail, trade, fleet and any level added under Pick lists). Without a line here the item's list price is used.",
