@@ -50,6 +50,8 @@ export function CustomerForm({ back, countries, titles, lookups = [], terms = []
           <div className="field"><label>Last name (optional)</label><input name="last_name" defaultValue={v("last_name")} /></div>
         </>) : (<>
           <div className="field"><label>Company name</label><input name="company_name" defaultValue={v("company_name")} required /></div>
+          {/* Client, 7 Dec: a company is asked for its TRN next to its name (blank if not VAT-registered). */}
+          <div className="field"><label>TRN (if VAT-registered)</label><input name="trn" defaultValue={v("trn")} inputMode="numeric" maxLength={20} placeholder="15 digits starting 100" /></div>
         </>)}
       </div>
       <div className="row">
@@ -61,7 +63,7 @@ export function CustomerForm({ back, countries, titles, lookups = [], terms = []
           onChange={(e) => setIdNo(cleanIdNumber(idType, e.target.value))} placeholder={idType ? rule.hint : "Choose the ID type first"} disabled={!idType && !idNo} /></div>
       </div>
       <div className="row">
-        <div className="field"><label>TRN (VAT-registered business)</label><input name="trn" defaultValue={v("trn")} inputMode="numeric" maxLength={20} placeholder="15 digits starting 100" /></div>
+        {isPerson && <div className="field"><label>TRN (VAT-registered business)</label><input name="trn" defaultValue={v("trn")} inputMode="numeric" maxLength={20} placeholder="15 digits starting 100" /></div>}
         <div className="field"><label>Credit limit (AED)</label><input name="credit_limit" defaultValue={v("credit_limit") || "0"} /></div>
         <div className="field"><label>Payment terms</label><select name="payment_terms_days" defaultValue={String(v("payment_terms_days") || "0")}>
           {!terms.some((t) => String(t.days) === String(v("payment_terms_days") || "0")) && <option value={String(v("payment_terms_days") || "0")}>{v("payment_terms_days") || "0"} days</option>}

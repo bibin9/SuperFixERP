@@ -53,7 +53,7 @@ export default async function InvoiceDraft({ params, searchParams }: { params: P
                   <select name="new_line_type" defaultValue="" aria-label="New line type"><option value="">+ Add a line…</option><option value="labour">Labour (service)</option><option value="part">Part</option><option value="consumable">Consumable</option><option value="outside">Outside work</option></select>
                   {/* Line check, 3 Dec: only the picker for the chosen type shows (the part was typed into the service box). */}
                   <div className="al-svc"><select name="new_service_id" defaultValue="" aria-label="Service"><option value="">Choose the service</option>{m.services.map((x) => <option key={x.id} value={x.id}>{x.name_en}</option>)}</select></div>
-                  <div className="al-item"><select name="new_item_id" defaultValue="" aria-label="Part"><option value="">Choose the part</option>{m.items.map((x) => <option key={x.id} value={x.id}>{x.part_no} · {x.description}</option>)}</select></div>
+                  <div className="al-item"><select name="new_item_id" defaultValue="" aria-label="Part"><option value="">Choose the part</option>{m.items.map((x) => <option key={x.id} value={x.id}>{x.part_no} · {x.description}{x.brand ? ` · ${x.brand}` : ""}</option>)}</select></div>
                   <div className="al-desc"><input name="new_description" placeholder="What was done (outside work)" aria-label="New line description" /></div>
                 </td>
                 <td className="num"><input name="new_qty" placeholder="1" inputMode="decimal" className="numin" aria-label="New line quantity" /></td>

@@ -1,4 +1,5 @@
 "use server";
+import { withParty } from "@/lib/services/party-link";
 import { requireCtx } from "@/lib/session";
 import { canAnywhere } from "@/lib/access";
 import { obj, keyed, run, withQ } from "@/lib/action-run";
@@ -78,8 +79,10 @@ export async function partRequestDecideAction(fd: FormData) {
 export async function adjustmentAction(fd: FormData) {
   const ctx = await requireCtx();
   await run("/stock/adjustments", async () => {
-    const a = await so.createAdjustment(ctx, { reason: String(fd.get("reason")), note: String(fd.get("note") ?? ""), lines: lines(fd, ["item_id", "qty_change"]) as { item_id: string; qty_change: string }[] });
-    return `/stock/adjustments?ok=${encodeURIComponent(a.status === "approved" ? `${a.docNo} posted` : `${a.docNo} sent to the branch manager for approval`)}`;
+    const ls = lines(fd, ["item_id", "qty_change"]) as { item_id: string; qty_change: string }[];
+    const a = await so.createAdjustment(ctx, { reason: String(fd.get("reason")), note: String(fd.get("note") ?? ""), lines: ls });
+    const items = [...new Set(ls.map((l) => l.item_id).filter(Boolean))];
+    return withParty(ctx, `/stock/adjustments?ok=${encodeURIComponent(a.status === "approved" ? `${a.docNo} posted` : `${a.docNo} sent to the branch manager for approval`)}`, { item: items.length === 1 ? items[0] : null });
   });
 }
 export async function startCountAction(fd: FormData) {
@@ -110,7 +113,7 @@ export async function createPoWithLinesAction(fd: FormData) {
   const ctx = await requireCtx();
   await run("/purchasing?new=1#new-po", async () => {
     const save = String(fd.get("save_as") ?? "save") !== "draft";
-    const po = await pu.createPoWithLines(ctx, obj(fd), lines(fd, ["item_id", "qty", "unit_price", "vat_code"]), save);
+    const po = await pu.createPoWithLines(ctx, obj(fd), lines(fd, ["item_id", "description", "qty", "unit_price", "vat_code"]), save);
     if (!po.lines || !save) return `/purchasing/${po.id}${po.lines ? `?ok=${encodeURIComponent(`${po.docNo} saved as a draft`)}` : ""}`;
     const msg = po.status === "approved" ? `${po.docNo} saved: ready to send to the supplier. Receive into stock now, or keep it as pending receipt.`
       : po.status === "pending_approval" ? `${po.docNo} sent for approval` : `${po.docNo} saved as a draft`;
@@ -123,7 +126,11 @@ export async function poAdvanceAction(fd: FormData) {
   const id = String(fd.get("po_id"));
   const f = obj(fd);
   await run(`/purchasing/${id}#money`, async () => {
-    const r = await pu.payPoAdvance(ctx, id, { method: f.method, bank_account_id: f.bank_account_id, amount: f.amount, reference: f.reference, cheque_no: f.cheque_no, cheque_date: f.cheque_date, idempotency_key: f.idempotency_key, doc_date: f.doc_date });
+    // Client, 7 Dec: "ba:<bank account>" or "acct:<any bank or cash ledger>" (bank_account_id still accepted as before).
+    const from = String(f.paid_from ?? "");
+    const bankAcc = from.startsWith("ba:") ? from.slice(3) : f.bank_account_id;
+    const ledger = from.startsWith("acct:") ? from.slice(5) : undefined;
+    const r = await pu.payPoAdvance(ctx, id, { method: f.method, bank_account_id: bankAcc, paid_from_account_id: ledger, amount: f.amount, reference: f.reference, cheque_no: f.cheque_no, cheque_date: f.cheque_date, idempotency_key: f.idempotency_key, doc_date: f.doc_date });
     return withQ(`/purchasing/${id}#money`, "ok", r.duplicate ? `Advance ${r.docNo} was already recorded` : `Advance ${r.docNo} paid to the supplier against this order`);
   });
 }
@@ -189,7 +196,7 @@ export async function billAction(fd: FormData) {
       if (x.x_description) ls.push({ description: x.x_description, expense_type: x.x_expense_type, qty: x.x_qty || "1", unit_price: x.x_unit_price, vat_code: x.x_vat_code });
     }
     const b = await pu.createBill(ctx, { supplier_id: sup, supplier_invoice_no: String(fd.get("supplier_invoice_no")), invoice_date: String(fd.get("invoice_date")), lines: ls, import_declaration_no: String(fd.get("import_declaration_no") ?? "") });
-    return `/purchasing/bills/${b.id}?ok=${encodeURIComponent(b.match === "mismatch" ? `${b.docNo} does not match the order or receipt; sent to the accountant` : `${b.docNo} posted`)}`;
+    return withParty(ctx, `/purchasing/bills/${b.id}?ok=${encodeURIComponent(b.match === "mismatch" ? `${b.docNo} does not match the order or receipt; sent to the accountant` : `${b.docNo} posted`)}`, { supplier: sup });
   });
 }
 export async function pettyCashAction(fd: FormData) {

@@ -1,5 +1,5 @@
 import { requireCtx } from "@/lib/session";
-import { itemProfile } from "@/lib/services/profile-history";
+import { itemProfile, relatedTransactions, sortRows, RELATED_SORTS } from "@/lib/services/profile-history";
 import { Link, Money, PageHead, Status, d, dt, label } from "@/components/ui";
 import { StockTabs } from "@/components/StockTabs";
 import { D } from "@/lib/money";
@@ -13,6 +13,25 @@ export default async function ItemProfile({ params, searchParams }: { params: Pr
   const dir = sp.dir === "in" || sp.dir === "out" ? sp.dir : "";
   const shown = moves.filter((m) => !dir || (dir === "in" ? D(m.qty_in).gt(0) : D(m.qty_out).gt(0)));
   const base = `/stock/items/${id}`;
+  // Client, 7 Dec: one Related transactions list (stock movements and documents) with a Filter and sortable columns.
+  const related = relatedTransactions({ moves, docs }, label);
+  const dOk = (v?: string) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : "");
+  const rf = { type: sp.rt ?? "", branch: sp.rb ?? "", from: dOk(sp.rfrom), to: dOk(sp.rto) };
+  const group = (k: string) => (k.startsWith("Inward") ? "Inward (stock in)" : k.startsWith("Outward") ? "Outward (stock out)" : k);
+  const types = [...new Set(related.map((r) => group(r.kind)))].sort();
+  const branches = [...new Set(related.map((r) => r.branch))].sort();
+  const rShown = sortRows(related.filter((r) => (!rf.type || group(r.kind) === rf.type) && (!rf.branch || r.branch === rf.branch) && (!rf.from || r.date >= rf.from) && (!rf.to || r.date <= rf.to)),
+    sp.rsort, sp.rdir, RELATED_SORTS, ["qty_in", "qty_out", "amount"]);
+  const rq = (extra: Record<string, string>) => {
+    const q = new URLSearchParams(Object.entries({ rt: rf.type, rb: rf.branch, rfrom: rf.from, rto: rf.to, rsort: sp.rsort ?? "", rdir: sp.rdir ?? "", ...extra }).filter(([, v]) => v));
+    return `${base}${q.size ? `?${q}` : ""}#related`;
+  };
+  const rth = (k: string, text: string, num = false) => {
+    const on = sp.rsort === k; const next = on && sp.rdir === "asc" ? "desc" : on ? "asc" : ["date", "amount", "qty_in", "qty_out"].includes(k) ? "desc" : "asc";
+    return <th className={num ? "num" : ""} aria-sort={on ? (sp.rdir === "asc" ? "ascending" : "descending") : undefined}>
+      <Link className="sorthead" href={rq({ rsort: k, rdir: next })} title={`Sort by ${text.toLowerCase()}`}>{text}{on ? (sp.rdir === "asc" ? " ▲" : " ▼") : " ↕"}</Link></th>;
+  };
+  const rFiltering = !!(rf.type || rf.branch || rf.from || rf.to);
   return (
     <>
       <PageHead title={`${i.part_no} · ${i.description}`} sub={[i.brand && `Brand: ${i.brand}`, i.group_name && `Group: ${i.group_name}`, i.oem_part_no && `OEM ${i.oem_part_no}`, i.uom].filter(Boolean).join(" · ")}>
@@ -20,8 +39,8 @@ export default async function ItemProfile({ params, searchParams }: { params: Pr
       </PageHead>
       <StockTabs at="/stock" />
       <div className="card"><h2>Stock at each branch</h2>
-        {stock.length ? <table><thead><tr><th>Branch</th><th className="num">On hand</th><th className="num" title="Everything booked: approved job cards and approved transfer orders to other branches">Committed</th><th className="num">Free</th><th className="num" title="Ordered from suppliers on saved purchase orders, not received yet">On order</th><th></th></tr></thead>
-          <tbody>{stock.map((s) => <tr key={s.branch_id}><td>{s.code} · {s.name_en}</td><td className="num">{D(s.on_hand).toString()}</td><td className="num">{D(s.committed).plus(s.reserved).toString()}{D(s.reserved).gt(0) && <div className="small muted">jobs {D(s.committed).toString()} · transfers {D(s.reserved).toString()}</div>}</td><td className="num"><b>{D(s.free).toString()}</b></td><td className="num">{D(s.on_order).gt(0) ? <b>{D(s.on_order).toString()}</b> : "0"}</td>
+        {stock.length ? <table><thead><tr><th>Branch</th><th className="num">On hand</th><th className="num" title="Everything booked: approved job cards and approved transfer orders to other branches">Committed</th><th className="num">Free</th><th className="num" title="Ordered from suppliers on saved purchase orders, not received yet">On order</th><th className="num" title="Needed for approved quotations and confirmed sales orders but not in stock at this branch yet">Back ordered</th><th></th></tr></thead>
+          <tbody>{stock.map((s) => <tr key={s.branch_id}><td>{s.code} · {s.name_en}</td><td className="num">{D(s.on_hand).toString()}</td><td className="num">{D(s.committed).plus(s.reserved).toString()}{D(s.reserved).gt(0) && <div className="small muted">jobs {D(s.committed).toString()} · transfers {D(s.reserved).toString()}</div>}</td><td className="num"><b>{D(s.free).toString()}</b></td><td className="num">{D(s.on_order).gt(0) ? <b>{D(s.on_order).toString()}</b> : "0"}</td><td className="num">{D(s.back_ordered ?? 0).gt(0) ? <b style={{ color: "var(--warn, #b45309)" }}>{D(s.back_ordered).toString()}</b> : "0"}</td>
             <td>{ctx.branchIds.includes(s.branch_id) && <Link className="small" href={`/stock/ledger?item=${id}&branch=${s.branch_id}`}>Stock ledger</Link>}</td></tr>)}</tbody></table>
           : <p className="small muted">Not stocked at any branch yet.</p>}
       </div>
@@ -32,6 +51,26 @@ export default async function ItemProfile({ params, searchParams }: { params: Pr
             <td className="small">{o.delivery_date ? d(new Date(o.delivery_date).toISOString().slice(0, 10)) : "—"}</td><td className="num">{D(o.qty).toString()}</td></tr>)}</tbody></table>
           : <p className="small muted">Nothing on order.</p>}
       </div>
+      <div className="card" id="related"><h2>Related transactions</h2>
+        <details className="filterbox" open={rFiltering}><summary className="btn ghost sm">Filter{rFiltering ? " (on)" : ""}</summary>
+          <form className="row" action={`${base}#related`}>
+            <div className="field"><label>Type</label><select name="rt" defaultValue={rf.type} data-add="off"><option value="">All types</option>{types.map((t) => <option key={t} value={t}>{t}</option>)}</select></div>
+            <div className="field"><label>Branch</label><select name="rb" defaultValue={rf.branch} data-add="off"><option value="">All branches</option>{branches.map((b) => <option key={b} value={b}>{b}</option>)}</select></div>
+            <div className="field"><label>From</label><input type="date" name="rfrom" defaultValue={rf.from} /></div>
+            <div className="field"><label>To</label><input type="date" name="rto" defaultValue={rf.to} /></div>
+            {sp.rsort && <input type="hidden" name="rsort" value={sp.rsort} />}{sp.rdir && <input type="hidden" name="rdir" value={sp.rdir} />}
+            <div className="shrink"><button className="btn sm">Apply</button></div>
+          </form></details>
+        {rFiltering && <p className="small">{[rf.type, rf.branch, rf.from && `from ${d(rf.from)}`, rf.to && `to ${d(rf.to)}`].filter(Boolean).join(" · ")} · <Link href={`${base}#related`}>Clear filter</Link></p>}
+        {rShown.length ? <div className="tablewrap"><table>
+          <thead><tr>{rth("kind", "Type")}{rth("doc_no", "Number")}{rth("date", "Date")}{rth("branch", "Branch")}{rth("status", "Status")}{rth("qty_in", "In", true)}{rth("qty_out", "Out", true)}{rth("amount", "Amount (AED)", true)}{rth("note", "Details")}{rth("by", "By")}</tr></thead>
+          <tbody>{rShown.map((r, k) => <tr key={r.kind + r.doc_no + k}><td>{r.kind}</td><td>{r.href ? <Link href={r.href}>{r.doc_no}</Link> : r.doc_no}</td><td className="small">{d(r.date)}</td><td>{r.branch}</td>
+            <td>{r.status ? <Status s={r.status} /> : ""}</td><td className="num">{r.qty_in ? D(r.qty_in).toString() : ""}</td><td className="num">{r.qty_out ? D(r.qty_out).toString() : ""}</td>
+            <td className="num">{r.amount != null ? <Money v={r.amount} /> : ""}</td><td className="small muted">{r.note ?? ""}</td><td className="small">{r.by ?? ""}</td></tr>)}</tbody>
+        </table></div> : <p className="small muted">{rFiltering ? "Nothing matches the filter." : "No transactions with this item yet."}</p>}
+      </div>
+      {/* Client, 7 Dec: the same transactions by section, kept below and folded (the Related transactions list above replaces them). */}
+      <details className="card" open={!!dir}><summary><b>The same transactions by section</b> <span className="small muted">(inward and outward; orders, quotations and invoices)</span></summary>
       <div className="card" id="moves"><h2>Inward and outward transactions</h2>
         <div className="tabs">
           <Link className={!dir ? "on" : ""} href={`${base}#moves`}>All ({moves.length})</Link>
@@ -53,6 +92,7 @@ export default async function ItemProfile({ params, searchParams }: { params: Pr
             <td>{x.status ? <Status s={x.status} /> : ""}</td><td className="num">{x.amount != null ? <Money v={x.amount} /> : ""}</td><td className="small muted">{x.note ?? ""}</td></tr>)}</tbody>
         </table></div> : <p className="small muted">No documents list this item yet.</p>}
       </div>
+      </details>
     </>
   );
 }

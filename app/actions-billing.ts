@@ -1,4 +1,5 @@
 "use server";
+import { withParty } from "@/lib/services/party-link";
 import { cookies, headers } from "next/headers";
 import { requireCtx } from "@/lib/session";
 import { obj, keyed, run, withQ } from "@/lib/action-run";
@@ -106,7 +107,7 @@ export async function postInvoiceAction(fd: FormData) {
       claimRef: String(fd.get("claim_ref") || "") || null, notes: String(fd.get("notes") || "") || null,
     });
     if (r.kind === "warranty") return `/jobs/${jobId}?ok=${encodeURIComponent(`Warranty claim ${r.docNo} recorded`)}`;
-    return `/invoices/${r.id}?ok=${encodeURIComponent(`Invoice ${r.docNo} posted`)}`;
+    return withParty(ctx, `/invoices/${r.id}?ok=${encodeURIComponent(`Invoice ${r.docNo} posted`)}`, { invoice: r.id });
   });
 }
 
@@ -125,7 +126,7 @@ export async function receiptAction(fd: FormData) {
     }
     const r = await bl.recordReceipt(ctx, { ...pay(f), invoice_id: f.invoice_id });
     if (back !== `/invoices/${f.invoice_id}`) return withQ(back.split("#")[0], "ok", `Receipt ${r.docNo} posted${Number(r.onAccount) > 0 ? `; AED ${r.onAccount} kept on the customer's account` : ""}`);
-    return `/invoices/${f.invoice_id}?ok=${encodeURIComponent(`Receipt ${r.docNo} posted${Number(r.onAccount) > 0 ? `; AED ${r.onAccount} kept on the customer's account` : ""}`)}`;
+    return withParty(ctx, `/invoices/${f.invoice_id}?ok=${encodeURIComponent(`Receipt ${r.docNo} posted${Number(r.onAccount) > 0 ? `; AED ${r.onAccount} kept on the customer's account` : ""}`)}`, { invoice: f.invoice_id });
   });
 }
 
@@ -154,7 +155,7 @@ export async function combinedInvoiceAction(fd: FormData) {
   const jobs = fd.getAll("job").map(String);
   await run(back(fd, "/invoices/combined"), async () => {
     const r = await bl.postCombinedInvoice(ctx, f.customer_id, jobs, f.idempotency_key, f.notes);
-    return withQ(`/invoices/${r.id}`, "ok", `Combined invoice ${r.docNo} posted for ${jobs.length} job cards`);
+    return withParty(ctx, withQ(`/invoices/${r.id}`, "ok", `Combined invoice ${r.docNo} posted for ${jobs.length} job cards`), { customer: f.customer_id });
   });
 }
 
@@ -164,7 +165,7 @@ export async function advanceAction(fd: FormData) {
   const f = obj(fd);
   await run(back(fd, "/billing/advances"), async () => {
     const r = await bl.recordAdvance(ctx, { ...pay(f), customer_id: f.customer_id, job_card_id: f.job_card_id || null });
-    return withQ(back(fd, "/billing/advances"), "ok", `Advance ${r.docNo} received${Number(r.vat) > 0 ? ` (VAT AED ${r.vat} included)` : ""}`);
+    return withParty(ctx, withQ(back(fd, "/billing/advances"), "ok", `Advance ${r.docNo} received${Number(r.vat) > 0 ? ` (VAT AED ${r.vat} included)` : ""}`), { customer: f.customer_id });
   });
 }
 
@@ -173,7 +174,7 @@ export async function refundAction(fd: FormData) {
   const f = obj(fd);
   await run(back(fd, "/billing/advances"), async () => {
     const r = await bl.refundAdvance(ctx, { advance_id: f.advance_id, amount: f.amount, method: f.method, reference: f.reference, reason: f.reason, idempotency_key: f.idempotency_key });
-    return withQ(back(fd, "/billing/advances"), "ok", `Refund ${r.docNo} paid${Number(r.vat) > 0 ? ` (VAT AED ${r.vat} reversed)` : ""}`);
+    return withParty(ctx, withQ(back(fd, "/billing/advances"), "ok", `Refund ${r.docNo} paid${Number(r.vat) > 0 ? ` (VAT AED ${r.vat} reversed)` : ""}`), { advance: f.advance_id });
   });
 }
 
@@ -194,7 +195,7 @@ export async function creditNoteAction(fd: FormData) {
   await run(`/invoices/${id}/credit-note`, async () => {
     const lines = Object.keys({ ...qty, ...amount }).map((k) => ({ invoice_line_id: k, qty: qty[k], amount: amount[k], stock_action: action[k] }));
     const r = await bm.createCreditNote(ctx, id, { reason: String(fd.get("reason") ?? ""), note: String(fd.get("note") ?? ""), lines });
-    return `/billing/credit-notes/${r.id}?ok=${encodeURIComponent(r.status === "posted" ? "Credit note posted" : "Credit note sent to the branch manager for approval")}`;
+    return withParty(ctx, `/billing/credit-notes/${r.id}?ok=${encodeURIComponent(r.status === "posted" ? "Credit note posted" : "Credit note sent to the branch manager for approval")}`, { invoice: id });
   });
 }
 

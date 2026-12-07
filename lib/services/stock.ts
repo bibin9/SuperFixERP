@@ -8,6 +8,7 @@ import { invalid, notFound } from "../errors";
 import { audit } from "./audit";
 import { D, r2, parseDec, newAverageCost } from "../money";
 import { postJournal } from "./ledger";
+import { backOrderedSql, salesOpenSql } from "../back-order-sql";
 
 /** Stock engine (M06/M07): one ledger, weighted average cost, commitments to job lines. */
 
@@ -305,12 +306,13 @@ export async function stockList(ctx: Ctx, q = "") {
     const rows = (await c.query(
       `SELECT i.id item_id, i.part_no, i.description, i.brand, i.oem_part_no, i.barcode, i.uom, i.list_price, b.id branch_id, b.code branch_code,
               coalesce(sb.on_hand,0) on_hand, coalesce(sb.committed,0) committed, coalesce(sb.reserved,0) reserved,
-              coalesce(sb.on_hand,0) - coalesce(sb.committed,0) - coalesce(sb.reserved,0) free, sb.avg_cost,
+              coalesce(sb.on_hand,0) - coalesce(sb.committed,0) - coalesce(sb.reserved,0) free, coalesce(sb.avg_cost,0) avg_cost,
               coalesce((SELECT sum(pl.qty - pl.received_qty) FROM po_line pl JOIN purchase_order p ON p.id = pl.po_id
                          WHERE pl.item_id = i.id AND p.branch_id = b.id AND p.status IN ('approved','partly_received')), 0) on_order,
-              round(coalesce(sb.on_hand,0) * coalesce(sb.avg_cost,0), 2) stock_value
-         FROM item i JOIN stock_balance sb ON sb.item_id = i.id JOIN branch b ON b.id = sb.branch_id
-        WHERE i.active AND ($1 = '' OR i.part_no ILIKE '%'||$1||'%' OR i.description ILIKE '%'||$1||'%' OR i.search_codes LIKE '%'||upper($1)||'%' OR i.fits_vehicles ILIKE '%'||$1||'%')
+              round(coalesce(sb.on_hand,0) * coalesce(sb.avg_cost,0), 2) stock_value,
+              ${backOrderedSql("i.id", "b.id", "coalesce(sb.on_hand,0) - coalesce(sb.committed,0) - coalesce(sb.reserved,0)")} back_ordered
+         FROM item i JOIN branch b ON b.active LEFT JOIN stock_balance sb ON sb.item_id = i.id AND sb.branch_id = b.id
+        WHERE (sb.item_id IS NOT NULL OR ${salesOpenSql("i.id", "b.id")} > 0) AND i.active AND ($1 = '' OR i.part_no ILIKE '%'||$1||'%' OR i.description ILIKE '%'||$1||'%' OR i.search_codes LIKE '%'||upper($1)||'%' OR i.fits_vehicles ILIKE '%'||$1||'%')
         ORDER BY i.part_no, b.code`, [q.trim()])).rows;
     // Cost is shown only for the user's own branches, and only with the purchase-cost permission.
     return rows.map((r) => (ctx.branchIds.includes(r.branch_id) && canSee(ctx, "purchase_cost", r.branch_id)) ? r : (({ avg_cost, stock_value, ...rest }) => { void avg_cost; void stock_value; return rest; })(r))

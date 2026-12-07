@@ -8,7 +8,7 @@ import { siteOrigin } from "@/lib/origin";
 import { allow } from "@/lib/rate-limit";
 import { COOKIE, requireCtx, requestMeta } from "@/lib/session";
 import { login, logout, switchBranch, disableUser } from "@/lib/services/auth";
-import { createCustomer, updateCustomer, createVehicle, addDriver, setDriverActive } from "@/lib/services/customers";
+import { createCustomer, updateCustomer, createVehicle, addDriver, setDriverActive, mergeCustomers } from "@/lib/services/customers";
 import { addJobLine, addEnquiryLine, removeLine, removeBundleGroup, changeStatus, assignTechnician, setNewTime, saveCheckin, addCheckinPhoto, withdrawLine } from "@/lib/services/jobs";
 import { createEnquiry, updateEnquiry, markEnquiryLost, createJobCard } from "@/lib/services/enquiries";
 import { saveQuotation, sendQuotation, recordDecisionsByStaff, submitPublicDecisions, type StaffChannel } from "@/lib/services/quotations";
@@ -97,6 +97,25 @@ export async function driverAction(fd: FormData) {
     if (fd.get("driver_id")) { await setDriverActive(ctx, String(fd.get("driver_id")), fd.get("active") === "1"); return withQ(back, "ok", fd.get("active") === "1" ? "Driver put back on the list" : "Driver taken off the list"); }
     await addDriver(ctx, String(fd.get("customer_id")), obj(fd));
     return withQ(back, "ok", "Driver added");
+  });
+}
+
+/**
+ * Client, 7 Dec: merge this (duplicate) customer into another one, found by its customer no. or mobile.
+ * The page of the customer kept opens afterwards.
+ */
+export async function mergeCustomerAction(fd: FormData) {
+  const ctx = await requireCtx();
+  const fromId = String(fd.get("customer_id") ?? "");
+  const back = `/customers/${fromId}`;
+  await run(back, async () => {
+    const key = String(fd.get("into") ?? "").trim();
+    if (!key) throw new AppError("validation", "Enter the customer no. or mobile of the customer to keep.");
+    const { findCustomerForMerge } = await import("@/lib/services/customers");
+    const into = await findCustomerForMerge(ctx, key, fromId);
+    const r = await mergeCustomers(ctx, fromId, into.id, fd.get("reason"));
+    const moved = Object.values(r.moved).reduce((a, b) => a + b, 0);
+    return withQ(`/customers/${r.into}`, "ok", `Merged: ${moved} record(s) moved from the duplicate${r.journals.length ? `, balance moved by ${r.journals.join(", ")}` : ""}.`);
   });
 }
 

@@ -2,7 +2,7 @@
 import { useState } from "react";
 
 type Svc = { id: string; name_en: string; labour_rate: string | null };
-type Item = { id: string; part_no: string; description: string; list_price: string };
+type Item = { id: string; part_no: string; description: string; brand?: string | null; list_price: string };
 type Row = { key: number; kind: string; ref: string; qty: string; price: string };
 
 /**
@@ -26,7 +26,7 @@ export function BundleLines({ services, items, initial }: { services: Svc[]; ite
             <td style={{ minWidth: 280 }}><select key={r.kind} name="l_ref" value={r.ref} onChange={(e) => set(r.key, { ref: e.target.value })} required aria-label={`Line ${i + 1} service or part`} data-search="on"
               data-add={r.kind === "labour" ? "services" : "items"}>
               <option value="">{r.kind === "labour" ? "Choose the service" : "Choose the part"}</option>
-              {r.kind === "labour" ? services.map((s) => <option key={s.id} value={s.id}>{s.name_en}</option>) : items.map((p) => <option key={p.id} value={p.id}>{p.part_no} · {p.description}</option>)}
+              {r.kind === "labour" ? services.map((s) => <option key={s.id} value={s.id}>{s.name_en}</option>) : items.map((p) => <option key={p.id} value={p.id}>{p.part_no} · {p.description}{p.brand ? ` · ${p.brand}` : ""}</option>)}
             </select></td>
             <td className="num"><input name="l_qty" value={r.qty} onChange={(e) => set(r.key, { qty: e.target.value })} inputMode="decimal" style={{ width: 80 }} aria-label={`Line ${i + 1} quantity`} /></td>
             <td className="num"><input name="l_price" value={r.price} onChange={(e) => set(r.key, { price: e.target.value })} inputMode="decimal" style={{ width: 110 }} placeholder={listPrice(r) ?? "list price"}
