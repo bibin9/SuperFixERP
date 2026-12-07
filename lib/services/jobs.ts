@@ -1,4 +1,5 @@
 import { blockSql, toChunk } from "../paging";
+import { datesSql, datesArgs, type ListDates } from "@/lib/list-dates";
 import type { PoolClient } from "pg";
 import { Ctx, assertCan, can, canSee, roleAt, redact, fieldLevel } from "../access";
 import { withTx } from "../db";
@@ -50,7 +51,7 @@ export async function setStatus(c: PoolClient, ctx: Ctx | null, job: { id: strin
     [job.id, job.branch_id, job.status, to, reason ?? null, ctx?.userId ?? null]);
 }
 
-export async function listJobs(ctx: Ctx, status = "", q = "", offset = 0) {
+export async function listJobs(ctx: Ctx, status = "", q = "", offset = 0, dates?: ListDates) {
   if (!can(ctx, "jobs", "view") && !can(ctx, "workshop", "view")) throw forbidden();
   const ownOnly = !can(ctx, "jobs", "view");
   const late = status === "late";
@@ -71,7 +72,8 @@ export async function listJobs(ctx: Ctx, status = "", q = "", offset = 0) {
         AND (NOT $4 OR (j.promised_at < now() AND j.status NOT IN ('ready','delivered','invoiced','closed','cancelled')))
         AND ($5 = '' OR concat_ws(' ', j.doc_no, v.plate_code, v.plate_number, v.make, v.model, v.vin, c.first_name, c.last_name, c.company_name, c.mobile) ILIKE '%' || $5 || '%')
         AND (NOT $2 OR EXISTS (SELECT 1 FROM job_line l WHERE l.job_card_id = j.id AND (l.technician_id = $3 OR EXISTS (SELECT 1 FROM job_assignment a WHERE a.job_line_id = l.id AND a.technician_id = $3))))
-      ORDER BY j.created_at DESC ${blockSql(offset)}`, [status, ownOnly, ctx.userId, late, term],
+        AND ${datesSql("j.created_at", 6)}
+      ORDER BY j.created_at DESC ${blockSql(offset)}`, [status, ownOnly, ctx.userId, late, term, ...datesArgs(dates)],
   )).rows.map((r) => (canSee(ctx, "selling_price", r.branch_id) ? r : { ...r, value: null }))), offset);
 }
 

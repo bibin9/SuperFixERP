@@ -1,4 +1,6 @@
 import { OlderRows } from "@/components/OlderRows";
+import { ServerDates } from "@/components/ServerDates";
+import { listDates } from "@/lib/list-dates";
 import { offsetOf } from "@/lib/paging";
 import { requireCtx } from "@/lib/session";
 import { listJobs, jobCounts, STATUS_LABEL } from "@/lib/services/jobs";
@@ -15,7 +17,7 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<Rec
   // The work queue opens on the jobs still in the workshop (UAT, 3 Dec); closed jobs stay one tap away under All.
   const chip = sp.status ?? (sp.q ? "all" : "active");
   const status = chip === "all" ? "" : chip;
-  const [rows, counts] = await Promise.all([listJobs(listScope(ctx), status, sp.q ?? "", offsetOf(sp)), jobCounts(listScope(ctx))]);
+  const [rows, counts] = await Promise.all([listJobs(listScope(ctx), status, sp.q ?? "", offsetOf(sp), listDates(sp)), jobCounts(listScope(ctx))]);
   const multi = ctx.allBranches || ctx.branchIds.length > 1;
   const tech = !can(ctx, "jobs", "view");
   const cards = sp.view === "cards";
@@ -31,7 +33,7 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<Rec
       {cards ? (
         <div className="cardgrid">
           {rows.map((j) => (
-            <Link key={j.id} href={`/jobs/${j.id}`} className="card lcard">
+            <Link key={j.id} href={`/jobs/${j.id}`} className="card lcard" data-date={dt(j.created_at)}>
               <div className="lc-top"><b>{j.doc_no}</b><span>{j.late && <span className="pill red">Late</span>} {j.draft && <span className="pill amber">Draft</span>} <Status s={j.status} /></span></div>
               <div className="lc-car"><Plate v={j} /><span className="muted small">{j.make} {j.model}{j.model_year ? <><br />{j.model_year}</> : null}</span></div>
               <div className="lc-cust">{custName(j)}</div>
@@ -45,9 +47,9 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<Rec
       ) : (
         <div className="card">
           <table>
-            <thead><tr><th>Job</th>{multi && <th>Branch</th>}<th>Vehicle</th><th>Customer</th><th>Technicians</th><th className="num">Std / actual</th><th className="num">Value</th><th>Status</th><th>Promised</th></tr></thead>
+            <thead><tr><th>Job</th><th>Date</th>{multi && <th>Branch</th>}<th>Vehicle</th><th>Customer</th><th>Technicians</th><th className="num">Std / actual</th><th className="num">Value</th><th>Status</th><th>Promised</th></tr></thead>
             <tbody>{rows.map((j) => (
-              <tr key={j.id}><td><Link href={`/jobs/${j.id}`}>{j.doc_no}</Link></td>{multi && <td>{j.branch_code}</td>}<td><Plate v={j} /> {j.make} {j.model}</td><td><CustLink id={j.customer_id} ok={can(ctx, "customers", "view")}>{custName(j)}</CustLink></td>
+              <tr key={j.id}><td><Link href={`/jobs/${j.id}`}>{j.doc_no}</Link></td><td className="small">{dt(j.created_at)}</td>{multi && <td>{j.branch_code}</td>}<td><Plate v={j} /> {j.make} {j.model}</td><td><CustLink id={j.customer_id} ok={can(ctx, "customers", "view")}>{custName(j)}</CustLink></td>
                 <td className="small">{j.techs ?? <span className="muted">Not assigned</span>}</td>
                 <td className="num small"><Hours std={j.std_h} act={j.actual_h} /></td>
                 <td className="num">{j.value == null ? "" : Number(j.value).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
@@ -58,6 +60,7 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<Rec
       )}
       {!rows.length && <p className="muted">No jobs{sp.q ? ` match “${sp.q}”` : ""}.</p>}
       <OlderRows rows={rows} base="/jobs" sp={sp} />
+      <ServerDates col="Date" />
     </>
   );
 }

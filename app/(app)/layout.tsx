@@ -15,6 +15,7 @@ import { SideNav, type NavGroup } from "@/components/SideNav";
 import { TopNav, PoweredBy } from "@/components/TopNav";
 import { PhoneTables } from "@/components/PhoneTables";
 import { ListPager } from "@/components/ListPager";
+import { ListTools } from "@/components/ListTools";
 import { RecentSearch } from "@/components/RecentSearch";
 import { FileSizeGuard } from "@/components/FileSizeGuard";
 import { HelpTour } from "@/components/HelpTour";
@@ -210,7 +211,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <div>
           <main className="main"><BackBar menu={menuPaths} />{children}</main>
           {/* Labels the phone card lists before first paint, so nothing shifts when the page hydrates. */}
-          <script dangerouslySetInnerHTML={{ __html: PHONE_TABLES_INLINE }} /><PhoneTables /><ListPager user={ctx.userId} defaultSize={pageSize} /><RecentSearch user={ctx.userId} /><AutoLabels /><AddNewEverywhere kinds={quickKinds(ctx)} /><SearchSelects /><FileSizeGuard /><Suspense fallback={null}><FormErrors /><ScrollTopAfterSave /><KeepPlace /></Suspense><LiveTotals /><FieldRules />
+          <script dangerouslySetInnerHTML={{ __html: PHONE_TABLES_INLINE }} /><PhoneTables /><ListTools /><ListPager user={ctx.userId} defaultSize={pageSize} /><RecentSearch user={ctx.userId} /><AutoLabels /><AddNewEverywhere kinds={quickKinds(ctx)} /><SearchSelects /><FileSizeGuard /><Suspense fallback={null}><FormErrors /><ScrollTopAfterSave /><KeepPlace /></Suspense><LiveTotals /><FieldRules />
         </div>
       </div>
     );
@@ -264,7 +265,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </header>
         <main className="main"><BackBar menu={menuPaths} />{children}</main>
         {/* Labels the phone card lists before first paint, so nothing shifts when the page hydrates. */}
-        <script dangerouslySetInnerHTML={{ __html: PHONE_TABLES_INLINE }} /><PhoneTables /><ListPager user={ctx.userId} defaultSize={pageSize} /><RecentSearch user={ctx.userId} /><AutoLabels /><AddNewEverywhere kinds={quickKinds(ctx)} /><SearchSelects /><FileSizeGuard /><Suspense fallback={null}><FormErrors /><ScrollTopAfterSave /><KeepPlace /></Suspense><LiveTotals /><FieldRules />
+        <script dangerouslySetInnerHTML={{ __html: PHONE_TABLES_INLINE }} /><PhoneTables /><ListTools /><ListPager user={ctx.userId} defaultSize={pageSize} /><RecentSearch user={ctx.userId} /><AutoLabels /><AddNewEverywhere kinds={quickKinds(ctx)} /><SearchSelects /><FileSizeGuard /><Suspense fallback={null}><FormErrors /><ScrollTopAfterSave /><KeepPlace /></Suspense><LiveTotals /><FieldRules />
       </div>
     </div>
   );

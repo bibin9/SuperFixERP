@@ -1,4 +1,5 @@
 import { blockSql, toChunk } from "../paging";
+import { datesSql, datesArgs, type ListDates } from "@/lib/list-dates";
 import type { PoolClient } from "pg";
 import { Ctx, assertCan, canSee } from "../access";
 import { withTx } from "../db";
@@ -19,21 +20,22 @@ async function country(c: PoolClient, code: string) {
 }
 
 /** `show`: active customers (the default, as before), the inactive ones, or all (client, 7 Dec: Active / Inactive). */
-export async function listCustomers(ctx: Ctx, q = "", offset = 0, show: "active" | "inactive" | "all" = "active") {
+export async function listCustomers(ctx: Ctx, q = "", offset = 0, show: "active" | "inactive" | "all" = "active", dates?: ListDates) {
   assertCan(ctx, "customers", "view");
   return toChunk(await withTx(ctx, async (c) => (await c.query(
     `WITH page AS (
        SELECT id, customer_no, customer_type, is_walk_in, title, first_name, last_name, company_name, mobile, email, created_at, active
          FROM customer WHERE ($2 = 'all' OR active = ($2 = 'active')) AND ($1 = '' OR customer_no ILIKE '%'||$1||'%' OR first_name ILIKE '%'||$1||'%' OR last_name ILIKE '%'||$1||'%'
              OR company_name ILIKE '%'||$1||'%' OR (regexp_replace($1,'\\D','','g') <> '' AND mobile LIKE '%'||regexp_replace($1,'\\D','','g')||'%'))
+          AND ${datesSql("created_at", 3)}
         ORDER BY created_at DESC ${blockSql(offset)})
      -- Vehicles are counted for the 100 customers on the page only, in one pass (PERF-SQL-01).
      SELECT p.id, p.customer_no, p.customer_type, p.is_walk_in, p.title, p.first_name, p.last_name, p.company_name, p.mobile, p.email, p.active,
-            coalesce(n.vehicles, 0) vehicles
+            coalesce(n.vehicles, 0) vehicles, p.created_at
        FROM page p
        LEFT JOIN (SELECT owner_customer_id, count(*) vehicles FROM vehicle WHERE owner_customer_id IN (SELECT id FROM page) GROUP BY 1) n
          ON n.owner_customer_id = p.id
-      ORDER BY p.created_at DESC`, [q.trim(), show],
+      ORDER BY p.created_at DESC`, [q.trim(), show, ...datesArgs(dates)],
   )).rows), offset);
 }
 

@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { datesSql, datesArgs, type ListDates } from "@/lib/list-dates";
 import { linesFromForm, onLine } from "../line-form";
 import { blockSql, toChunk } from "../paging";
 import { Ctx, assertCan, can, canSee, fieldLevel, redact } from "../access";
@@ -93,15 +94,15 @@ function statusWhere(status: string) {
 }
 
 /** Quotations list: one row per enquiry's quotation (its latest revision), newest first. */
-export async function listQuotations(ctx: Ctx, status = "", q = "", offset = 0) {
+export async function listQuotations(ctx: Ctx, status = "", q = "", offset = 0, dates?: ListDates) {
   if (!can(ctx, "customers", "view") && !can(ctx, "jobs", "view")) throw forbidden();
   const s = QUOTE_TABS.some(([k]) => k === status) ? status : "";
   const rows = await withTx(ctx, async (c) => {
     await expireQuotations(c);
     return (await c.query(
       `SELECT * FROM (${LIST_SQL}) x WHERE ${statusWhere(s)} AND ($2::text = '' OR concat_ws(' ', x.doc_no, x.enquiry_no, x.mobile, x.first_name, x.last_name, x.company_name,
-              x.plate_code, x.plate_number, x.make, x.model, x.job_no) ILIKE '%' || $2 || '%')
-        ORDER BY x.created_at DESC ${blockSql(offset)}`, [s === "approved" ? "" : s, q.trim().slice(0, 80)])).rows;
+              x.plate_code, x.plate_number, x.make, x.model, x.job_no) ILIKE '%' || $2 || '%') AND ${datesSql("x.created_at", 3)}
+        ORDER BY x.created_at DESC ${blockSql(offset)}`, [s === "approved" ? "" : s, q.trim().slice(0, 80), ...datesArgs(dates)])).rows;
   });
   return toChunk(redact(ctx, rows.map((r) => ({ ...r, next: nextAction(r) })), { grand_total: "selling_price", approved_total: "selling_price" }, (r) => r.branch_id as string), offset);
 }

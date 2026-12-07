@@ -1,4 +1,6 @@
 import { listScope, can } from "@/lib/access";
+import { ServerDates } from "@/components/ServerDates";
+import { listDates } from "@/lib/list-dates";
 import { OlderRows } from "@/components/OlderRows";
 import { offsetOf } from "@/lib/paging";
 import { requireCtx } from "@/lib/session";
@@ -9,7 +11,7 @@ import { BillingTabs } from "@/components/BillingTabs";
 export default async function CreditNotes({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const sp = await searchParams;
   const ctx = await requireCtx();
-  const rows = await listCreditNotes(listScope(ctx), offsetOf(sp));
+  const rows = await listCreditNotes(listScope(ctx), offsetOf(sp), listDates(sp));
   return (
     <>
       <PageHead title="Credit notes" sub="Made from an invoice (open the invoice and choose Credit note). Each one needs the branch manager's approval." />
@@ -23,6 +25,7 @@ export default async function CreditNotes({ searchParams }: { searchParams: Prom
         {!rows.length && <p className="muted">No credit notes yet.</p>}
       </div>
       <OlderRows rows={rows} base="/billing/credit-notes" sp={sp} />
+      <ServerDates col="Made" />
     </>
   );
 }

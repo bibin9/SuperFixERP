@@ -1,4 +1,6 @@
 import { OlderRows } from "@/components/OlderRows";
+import { ServerDates } from "@/components/ServerDates";
+import { listDates } from "@/lib/list-dates";
 import { offsetOf } from "@/lib/paging";
 import { requireCtx } from "@/lib/session";
 import { listVouchers, VOUCHER_TYPES } from "@/lib/services/accounting";
@@ -9,7 +11,7 @@ import { AccountsTabs } from "@/components/AccountsTabs";
 export default async function Vouchers({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
   const sp = await searchParams;
-  const rows = await listVouchers(ctx, offsetOf(sp));
+  const rows = await listVouchers(ctx, offsetOf(sp), listDates(sp));
   return (
     <>
       <PageHead title="Vouchers" sub="Manual journal, payment, receipt, contra, debit and credit note vouchers. Each goes to the owner for approval and gets its number when posted.">
@@ -28,6 +30,7 @@ export default async function Vouchers({ searchParams }: { searchParams: Promise
         </table>
       </div>
       <OlderRows rows={rows} base="/accounts/vouchers" sp={sp} />
+      <ServerDates col="Date" />
     </>
   );
 }

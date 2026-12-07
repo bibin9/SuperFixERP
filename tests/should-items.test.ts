@@ -157,7 +157,7 @@ test("IN-03: tyres are received with their DOT and leave oldest first; batteries
   await rejects(ty.recordSerial(anil, line, "bt-001"), /already recorded|one serial/);
   const f = await ty.findSerial(anil, "BT-0");
   assert.equal(f.length, 1); assert.equal(f[0].under_warranty, true);
-  assert.equal((await adminQuery("SELECT warranty_until = current_date + interval '18 months' ok FROM part_serial WHERE serial_no = 'BT-001'"))[0].ok, true);
+  assert.equal((await adminQuery("SELECT warranty_until = (now() AT TIME ZONE 'Asia/Dubai')::date + interval '18 months' ok FROM part_serial WHERE serial_no = 'BT-001'"))[0].ok, true);
   assert.ok((await globalSearch(anil, "BT-001")).some((r) => r.type === "Serial" && /under warranty/.test(r.sub)));
   // Another branch sees nothing and cannot record.
   const omar = await ctxFor("omar", "QUS");
