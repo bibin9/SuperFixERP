@@ -88,15 +88,29 @@ export async function headOfficeLimit(c: PoolClient, branchId: string | null) {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
+/** True when the user can open the Approvals inbox (an admin role, or a role with Approvals view). */
+async function canOpenApprovals(c: PoolClient, userId: string) {
+  return !!(await c.query(
+    `SELECT 1 FROM user_branch_role ubr JOIN role r ON r.id = ubr.role_id JOIN app_user u ON u.id = ubr.user_id
+      WHERE ubr.user_id = $1 AND r.active AND u.status = 'active'
+        AND (r.is_admin OR EXISTS (SELECT 1 FROM permission p WHERE p.role_id = r.id AND p.screen = 'approvals' AND p.action = 'view'))
+      LIMIT 1`, [userId])).rowCount;
+}
+
 /** Creates the approver's task for a step. False when nobody but the requester could approve it (see below). */
-async function createTask(c: PoolClient, reqId: string, input: SubmitInput, step: StepRow, requestedBy: string): Promise<boolean> {
+async function createTask(c: PoolClient, reqId: string, input: SubmitInput, step: StepRow, requestedBy: string, laterStep = false): Promise<boolean | "line_manager_cannot_approve"> {
   const approverBranch = step.approver_role_scope === "supplying_branch" ? input.approverBranchId ?? input.branchId : input.branchId;
   let userId = step.approver_user_id;
   if (step.approver_role_scope === "line_manager") {
     const lm = input.subjectEmployeeId
       ? (await c.query("SELECT employee_line_manager_of($1) u", [input.subjectEmployeeId])).rows[0]?.u
       : (await c.query("SELECT employee_line_manager_user($1) u", [requestedBy])).rows[0]?.u;
-    if (lm) userId = lm;
+    // UAT, 7 Dec: under the four roles a line manager can be a technician, who has no Approvals screen; the item then
+    // sat unseen until it escalated to the Admin two days later. A line manager who cannot open Approvals is passed
+    // over: the next step (the Admin) takes it at once, or, when this is the only step, the step's own role does.
+    if (lm && !(await canOpenApprovals(c, lm))) {
+      if (laterStep) return "line_manager_cannot_approve";
+    } else if (lm) userId = lm;
   }
   // Rule 4: a user never approves their own document; if they are the only approver it goes to the backup.
   if (userId === requestedBy) userId = step.backup_user_id;
@@ -140,9 +154,15 @@ async function createTask(c: PoolClient, reqId: string, input: SubmitInput, step
  * passed and logged. Returns the step started, or null when every step was passed.
  */
 async function startNextStep(c: PoolClient, reqId: string, input: SubmitInput, steps: StepRow[], requestedBy: string) {
-  for (const s of steps) {
+  for (const [k, s] of steps.entries()) {
     await c.query("UPDATE approval_request SET current_seq = $2 WHERE id = $1", [reqId, s.seq]);
-    if (await createTask(c, reqId, input, s, requestedBy)) return s;
+    const made = await createTask(c, reqId, input, s, requestedBy, k < steps.length - 1);
+    if (made === "line_manager_cannot_approve") {
+      await c.query("INSERT INTO approval_action (request_id, branch_id, user_id, action, comment) VALUES ($1,$2,$3,'auto_approved',$4)",
+        [reqId, input.branchId, requestedBy, `${s.name}: passed on to the next approver, the line manager has no Approvals screen`]);
+      continue;
+    }
+    if (made) return s;
     await c.query("INSERT INTO approval_action (request_id, branch_id, user_id, action, comment) VALUES ($1,$2,$3,'auto_approved',$4)",
       [reqId, input.branchId, requestedBy, `${s.name}: passed automatically, nobody other than the person who raised it can approve this step`]);
   }

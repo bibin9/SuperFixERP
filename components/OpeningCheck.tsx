@@ -15,7 +15,9 @@ export function OpeningCheck({ action }: { action: (fd: FormData) => Promise<voi
     // only the Load button submits the form as an action.
     <form className="card" encType="multipart/form-data" onSubmit={(e) => {
       const by = (e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
-      if (by?.value === "load") return;
+      // The Load button carries data-load: a button with a formAction function cannot also carry name/value (React
+      // drops them), and without a mark the press was taken as another check and nothing was loaded (since 3 Dec).
+      if (by?.value === "load" || by?.dataset.load) return;
       e.preventDefault();
       const fd = new FormData(e.currentTarget);
       startTransition(() => check(fd));
@@ -29,7 +31,7 @@ export function OpeningCheck({ action }: { action: (fd: FormData) => Promise<voi
       </div>
       <p className="small muted">Trade receivables and payables must equal the open bills behind them, branch by branch. Each branch must balance; put any difference on 3900 opening balance equity. Customers are matched by customer number and suppliers by code.</p>
       <div className="row"><button className="btn ghost shrink" disabled={pending}>{pending ? "Checking…" : "Check the files"}</button>
-        {plan && !plan.errors.length && <button className="btn green shrink" formAction={action}>Load opening balances</button>}</div>
+        {plan && !plan.errors.length && <button className="btn green shrink" data-load="1" formAction={action}>Load opening balances</button>}</div>
       {state && !state.ok && <div className="flash err">{state.error}</div>}
       {plan && (
         <div style={{ marginTop: 12 }}>

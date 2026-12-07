@@ -576,9 +576,14 @@ export async function saveCheckin(ctx: Ctx, jobId: string, f: { damage?: string;
     // Check-in (UAT, 2 Dec): the odometer reading plus this record. Work can only start once the car is checked in.
     const odo = str(f.odometer_in) ? optOdometer(f.odometer_in) : job.odometer_in;
     if (odo === null || odo === undefined) throw invalid("Enter the odometer reading to check the car in.", { field: "odometer_in" });
-    if (odo !== job.odometer_in) {
+    // UAT, 7 Dec: a draft job card (made from the customer's yes) already carries the enquiry's reading, so the check
+    // against the car's last recorded reading ran only when the job had no reading at all and a draft skipped it
+    // (odometer 5 was taken against 58,200 km). It now runs until the car is checked in, whatever the draft carries.
+    if (job.odometer_in == null || !job.checked_in_at) {
       const v = (await c.query("SELECT odometer FROM vehicle WHERE id = $1", [job.vehicle_id])).rows[0];
-      if (realOdometer(v?.odometer) && odo < v.odometer && job.odometer_in == null) throw invalid(`Odometer is lower than the last recorded reading (${v.odometer} km).`, { field: "odometer_in" });
+      if (realOdometer(v?.odometer) && odo < v.odometer) throw invalid(`Odometer is lower than the last recorded reading (${v.odometer} km).`, { field: "odometer_in" });
+    }
+    if (odo !== job.odometer_in) {
       // A reading above the limit saved earlier (HQ-0013, 5,000,000 km) is replaced by the corrected one.
       await c.query("UPDATE vehicle SET odometer = greatest(CASE WHEN odometer > $3 THEN 0 ELSE coalesce(odometer, 0) END, $2) WHERE id = $1", [job.vehicle_id, odo, MAX_ODOMETER_KM]);
     }
