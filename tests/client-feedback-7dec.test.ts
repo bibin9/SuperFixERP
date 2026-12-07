@@ -205,7 +205,7 @@ test("vendor profile: finance, every transaction and the items purchased with pa
   await rejects(supplierProfile(await ctxFor("ramesh", "YAS"), agmc), "forbidden");
 });
 
-test("a quoted part with no stock shows as Back ordered at its branch once approved (stock list, item profile, reports)", async () => {
+test("a quoted part with no stock shows as Back ordered at its branch as soon as the quotation is saved (stock list, item profile, reports)", async () => {
   const priya = await ctxFor("priya", "YAS");
   const anil = await ctxFor("anil", "YAS");
   const item = (await one("INSERT INTO item (part_no, description, list_price, vat_code, item_type, category) VALUES ('BO-7DEC', 'Alternator 7 Dec', 900, 'SR', 'stock', 'parts') RETURNING id")).id;
@@ -216,11 +216,15 @@ test("a quoted part with no stock shows as Back ordered at its branch once appro
   await addEnquiryLine(priya, e.id, { line_type: "part", item_id: item, qty: "2" });
   const q = await saveQuotation(priya, e.id, {});
   const bo = async () => Number((await stockList(anil, "BO-7DEC")).find((r) => r.branch_code === "YAS")?.back_ordered ?? 0);
-  assert.equal(await bo(), 0, "a quotation not yet approved books nothing");
+  assert.equal(await bo(), 2, "client, 7 Dec: shown as back ordered once the quotation is saved");
+  assert.equal(Number((await stockList(anil, "BO-7DEC")).find((r) => r.branch_code === "YAS")?.on_hand), 0, "nothing on hand");
+  assert.equal(Number((await one("SELECT count(*) n FROM stock_commitment WHERE item_id = $1", [item])).n), 0, "display only: nothing is booked before approval");
+  const saeed0 = await ctxFor("saeed", "YAS");
+  assert.equal(Number((await runReport(saeed0, "stock_by_branch", { branches: [yas] })).rows.find((r) => r.part_no === "BO-7DEC")?.back_ordered), 2, "the Stock by branch report lists the quoted part");
   const ls = await adminQuery("SELECT id FROM quotation_line WHERE quotation_id = $1", [q.id]);
   await recordDecisionsByStaff(priya, q.id, Object.fromEntries(ls.map((l) => [l.id, "approved"])), "in_person", null);
   await createJobCard(priya, e.id, { odometer_in: "100000" });
-  assert.equal(await bo(), 2, "Stock by branch shows 2 back ordered at YAS");
+  assert.equal(await bo(), 2, "after approval it is still 2, not counted twice");
   const prof = await itemProfile(anil, item);
   assert.equal(Number(prof.stock.find((s) => s.code === "YAS")?.back_ordered), 2, "and so does the item profile");
   const saeed = await ctxFor("saeed", "YAS");
@@ -235,9 +239,11 @@ test("a quoted part with no stock shows as Back ordered at its branch once appro
   await adminQuery("UPDATE customer SET payment_terms_days = 30, credit_limit = 100000 WHERE id = $1", [trade]);
   const o = await ts.createOrder(priya, { customer_id: trade });
   await ts.addOrderLine(priya, o.id, { item_id: item, qty: "3" });
-  assert.equal(await bo(), 2, "a trade quotation not yet confirmed books nothing");
+  assert.equal(await bo(), 5, "a saved trade quotation counts too");
   await ts.confirmOrder(yousef, o.id, {});
-  assert.equal(await bo(), 5);
+  assert.equal(await bo(), 5, "confirming it does not count it twice");
+  await ts.cancelOrder(yousef, o.id);
+  assert.equal(await bo(), 2, "a cancelled order drops out");
 });
 
 test("customer merge with real history: job cards, invoices and receipts follow the customer kept", async () => {

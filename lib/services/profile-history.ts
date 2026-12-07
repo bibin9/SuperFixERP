@@ -3,7 +3,7 @@ import { withTx } from "../db";
 import { notFound } from "../errors";
 import { docLinks } from "./doc-links";
 import { D, Decimal } from "../money";
-import { backOrderedSql, salesOpenSql } from "../back-order-sql";
+import { backOrderedSql, openDemandSql } from "../back-order-sql";
 
 /** One row of a profile's transaction history; href opens the transaction itself. */
 export type HistoryRow = { kind: string; doc_no: string; date: string; status: string | null; amount: string | null; branch: string; href: string; note?: string | null };
@@ -72,7 +72,7 @@ export async function itemProfile(ctx: Ctx, itemId: string) {
          FROM branch b LEFT JOIN stock_balance sb ON sb.branch_id = b.id AND sb.item_id = $1
          LEFT JOIN (SELECT p.branch_id, sum(pl.qty - pl.received_qty) q FROM po_line pl JOIN purchase_order p ON p.id = pl.po_id
                      WHERE pl.item_id = $1 AND p.status IN ('approved','partly_received') GROUP BY p.branch_id) oo ON oo.branch_id = b.id
-        WHERE b.active AND (sb.item_id IS NOT NULL OR coalesce(oo.q,0) > 0 OR ${salesOpenSql("$1::uuid", "b.id")} > 0) ORDER BY b.code`, [itemId])).rows;
+        WHERE b.active AND (sb.item_id IS NOT NULL OR coalesce(oo.q,0) > 0 OR ${openDemandSql("$1::uuid", "b.id")} > 0) ORDER BY b.code`, [itemId])).rows;
     const onOrder = (await c.query(
       `SELECT p.id, p.doc_no, b.code branch, s.name_en supplier, p.delivery_date, sum(pl.qty - pl.received_qty) qty
          FROM po_line pl JOIN purchase_order p ON p.id = pl.po_id JOIN branch b ON b.id = p.branch_id JOIN supplier s ON s.id = p.supplier_id
