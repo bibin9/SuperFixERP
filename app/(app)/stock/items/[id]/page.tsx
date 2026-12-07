@@ -9,7 +9,7 @@ export default async function ItemProfile({ params, searchParams }: { params: Pr
   const ctx = await requireCtx();
   const { id } = await params;
   const sp = await searchParams;
-  const { item: i, stock, onOrder, moves, docs, cost } = await itemProfile(ctx, id);
+  const { item: i, stock, onOrder, inTransit, moves, docs, cost } = await itemProfile(ctx, id);
   const dir = sp.dir === "in" || sp.dir === "out" ? sp.dir : "";
   const shown = moves.filter((m) => !dir || (dir === "in" ? D(m.qty_in).gt(0) : D(m.qty_out).gt(0)));
   const base = `/stock/items/${id}`;
@@ -39,8 +39,9 @@ export default async function ItemProfile({ params, searchParams }: { params: Pr
       </PageHead>
       <StockTabs at="/stock" />
       <div className="card"><h2>Stock at each branch</h2>
-        {stock.length ? <table><thead><tr><th>Branch</th><th className="num">On hand</th><th className="num" title="Everything booked: approved job cards and approved transfer orders to other branches">Committed</th><th className="num">Free</th><th className="num" title="Ordered from suppliers on saved purchase orders, not received yet">On order</th><th className="num" title="Needed for approved quotations (job cards) and confirmed sales orders, but not in stock at this branch">Back ordered</th><th></th></tr></thead>
+        {stock.length ? <table><thead><tr><th>Branch</th><th className="num">On hand</th><th className="num" title="Everything booked: approved job cards and approved transfer orders to other branches">Committed</th><th className="num">Free</th><th className="num" title="Ordered from suppliers on saved purchase orders, not received yet">On order</th><th className="num" title="Needed for approved quotations (job cards) and confirmed sales orders, but not in stock at this branch">Back ordered</th><th className="num" title="Dispatched to this branch on a transfer order from another branch, not received yet">In transit</th><th></th></tr></thead>
           <tbody>{stock.map((s) => <tr key={s.branch_id}><td>{s.code} · {s.name_en}</td><td className="num">{D(s.on_hand).toString()}</td><td className="num">{D(s.committed).plus(s.reserved).toString()}{D(s.reserved).gt(0) && <div className="small muted">jobs {D(s.committed).toString()} · transfers {D(s.reserved).toString()}</div>}</td><td className="num"><b>{D(s.free).toString()}</b></td><td className="num">{D(s.on_order).gt(0) ? <b>{D(s.on_order).toString()}</b> : "0"}</td><td className="num">{D(s.back_ordered ?? 0).gt(0) ? <b style={{ color: "var(--warn, #b45309)" }}>{D(s.back_ordered).toString()}</b> : "0"}</td>
+            <td className="num">{D(s.in_transit ?? 0).gt(0) ? <a href="#in-transit"><b>{D(s.in_transit).toString()}</b></a> : "0"}</td>
             <td>{ctx.branchIds.includes(s.branch_id) && <Link className="small" href={`/stock/ledger?item=${id}&branch=${s.branch_id}`}>Stock ledger</Link>}</td></tr>)}</tbody></table>
           : <p className="small muted">Not stocked at any branch yet.</p>}
       </div>
@@ -50,6 +51,15 @@ export default async function ItemProfile({ params, searchParams }: { params: Pr
           <tbody>{onOrder.map((o) => <tr key={o.id}><td><Link href={`/purchasing/${o.id}`}>{o.doc_no}</Link></td><td>{o.branch}</td><td>{o.supplier}</td>
             <td className="small">{o.delivery_date ? d(new Date(o.delivery_date).toISOString().slice(0, 10)) : "—"}</td><td className="num">{D(o.qty).toString()}</td></tr>)}</tbody></table>
           : <p className="small muted">Nothing on order.</p>}
+      </div>
+      {/* Client, 7 Dec: stock on its way between branches shows here once dispatched, until the other branch receives it. */}
+      <div className="card" id="in-transit"><h2>In transit between branches</h2>
+        {inTransit.length ? <table><thead><tr><th>Transfer order</th><th>From</th><th>To</th><th>Dispatched</th><th>Status</th><th className="num">In transit</th></tr></thead>
+          <tbody>{inTransit.map((t) => <tr key={t.id}><td><Link href={`/stock/transfers/${t.id}`}>{t.doc_no}</Link></td><td>{t.from_code}</td><td>{t.to_code}</td>
+            <td className="small">{t.dispatched_at ? dt(t.dispatched_at) : "—"}</td>
+            <td>{t.status === "dispatched" ? <Status s="dispatched" /> : <span className="pill red" title={t.short_reason ?? undefined}>short on receipt{t.short_reason ? `: ${t.short_reason}` : ""}</span>}</td>
+            <td className="num"><b>{D(t.qty).toString()}</b></td></tr>)}</tbody></table>
+          : <p className="small muted">Nothing in transit.</p>}
       </div>
       <div className="card" id="related"><h2>Related transactions</h2>
         <details className="filterbox" open={rFiltering}><summary className="btn ghost sm">Filter{rFiltering ? " (on)" : ""}</summary>
