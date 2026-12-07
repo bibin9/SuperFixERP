@@ -72,7 +72,7 @@ export default async function QuickJob({ searchParams }: { searchParams: Promise
                 <td><div className="picker"><select name={`l${i}_pick`} data-f="pick" data-add="off" defaultValue={dv(`l${i}_pick`)} aria-label={`Line ${i + 1}: work or part`}>
                     <option value="">Pick the work or part…</option>
                     <optgroup label="Work (labour)">{services.map((x) => <option key={x.id} value={`svc:${x.id}`} data-price={x.labour_rate ?? ""} data-qty={x.standard_hours ?? 1}>{x.is_quick ? "★ " : ""}{x.name_en}</option>)}</optgroup>
-                    <optgroup label="Parts and items">{m.items.map((x) => <option key={x.id} value={`item:${x.id}`} data-price={x.list_price ?? ""} data-qty="1">{x.part_no} · {x.description}</option>)}</optgroup>
+                    <optgroup label="Parts and items">{m.items.map((x) => <option key={x.id} value={`item:${x.id}`} data-price={x.list_price ?? ""} data-qty="1">{x.part_no} · {x.description}{x.brand ? ` · ${x.brand}` : ""}</option>)}</optgroup>
                   </select>
                   {qsvc && <QuickAdd spec={qsvc} target={`l${i}_pick`} prefix="svc:" label="+ New work" />}{qitem && <QuickAdd spec={qitem} target={`l${i}_pick`} prefix="item:" label="+ New part" />}</div>
                   <input name={`l${i}_description`} data-f="typed" defaultValue={dv(`l${i}_description`)} placeholder="…or type the work or part (not on the list) and its price" aria-label={`Line ${i + 1}: typed work or part`} style={{ marginTop: 4 }} /></td>

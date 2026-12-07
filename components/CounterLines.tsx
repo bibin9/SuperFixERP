@@ -3,7 +3,7 @@ import { useState } from "react";
 import { ScanBox } from "@/components/ScanBox";
 import { matchCode } from "@/lib/scan-match";
 
-type Item = { id: string; part_no: string; description: string; gross: string; free: string; codes?: string };
+type Item = { id: string; part_no: string; description: string; brand?: string | null; gross: string; free: string; codes?: string };
 
 /** Counter-sale lines with a live VAT-inclusive total; the server prices and checks every line again. */
 export function CounterLines({ items, rows = 6 }: { items: Item[]; rows?: number }) {
@@ -36,7 +36,7 @@ export function CounterLines({ items, rows = 6 }: { items: Item[]; rows?: number
         <tbody>{lines.map((l, k) => (
           <tr key={k}>
             <td><select name="item_id" value={l.item} onChange={(e) => set(k, "item", e.target.value)} aria-label={`Item ${k + 1}`}>
-              <option value="">Choose an item</option>{items.map((i) => <option key={i.id} value={i.id}>{i.part_no} · {i.description} · AED {i.gross}</option>)}</select></td>
+              <option value="">Choose an item</option>{items.map((i) => <option key={i.id} value={i.id}>{i.part_no} · {i.description}{i.brand ? ` · ${i.brand}` : ""} · AED {i.gross}</option>)}</select></td>
             <td className="num">{byId[l.item] ? Number(byId[l.item].free).toString() : ""}</td>
             <td><input name="qty" value={l.qty} onChange={(e) => set(k, "qty", e.target.value)} inputMode="decimal" style={{ width: 70 }} aria-label={`Quantity ${k + 1}`} /></td>
             <td><input name="price" value={l.price} placeholder={byId[l.item]?.gross ?? ""} onChange={(e) => set(k, "price", e.target.value)} inputMode="decimal" style={{ width: 100 }} aria-label={`Price ${k + 1}`} /></td>

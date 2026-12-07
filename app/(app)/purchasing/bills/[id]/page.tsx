@@ -8,7 +8,7 @@ import { bankAccounts } from "@/lib/services/accounting";
 import { payBillAction, billUseAdvanceAction } from "@/app/actions-accounting";
 import { can } from "@/lib/access";
 import { Popup } from "@/components/Popup";
-import { Flash, Money, PageHead, Status, d, label } from "@/components/ui";
+import { Flash, Link, Money, PageHead, Status, d, label } from "@/components/ui";
 import { PurchTabs } from "@/components/PurchTabs";
 import { D } from "@/lib/money";
 import { ItemTag } from "@/components/ItemTag";
@@ -28,7 +28,7 @@ export default async function BillPage({ params, searchParams }: { params: Promi
   return (
     <>
       <PageHead title={`Supplier bill ${bill.doc_no}`} sub={`${bill.supplier_name} · invoice ${bill.supplier_invoice_no} of ${d(new Date(bill.invoice_date).toISOString().slice(0, 10))}${bill.import_declaration_no ? ` · Import Declaration No. ${bill.import_declaration_no}` : ""}`}>
-        <Status s={bill.match_status} /><Status s={bill.status} />{pay.payStatus && <Status s={pay.payStatus} text={PAY_STATUS_LABEL[pay.payStatus]} />}<PdfButton kind="supplier_bill" id={bill.id} className="btn ghost sm" /></PageHead>
+        <Link className="btn ghost sm" href={`/purchasing/suppliers/${bill.supplier_id}`}>Vendor profile</Link><Status s={bill.match_status} /><Status s={bill.status} />{pay.payStatus && <Status s={pay.payStatus} text={PAY_STATUS_LABEL[pay.payStatus]} />}<PdfButton kind="supplier_bill" id={bill.id} className="btn ghost sm" /></PageHead>
       <PurchTabs at="/purchasing/bills" />
       <Flash sp={sp} />
       {bill.status === "pending_approval" && <div className="flash warn">Does not match the order or receipt. Waiting for the accountant; nothing is posted yet.</div>}

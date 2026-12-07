@@ -11,7 +11,7 @@ export async function masters(ctx: Ctx) {
     services: (await c.query("SELECT id, code, name_en, standard_hours, labour_rate, is_quick FROM service WHERE active ORDER BY name_en")).rows,
     // UAT, 3 Dec ("which branch has these parts?"): free stock here and at the other branches, shown when picking a part.
     items: (await c.query(
-      `SELECT i.id, i.part_no, i.description, i.list_price, i.category, i.item_type, i.search_codes codes,
+      `SELECT i.id, i.part_no, i.description, i.brand, i.list_price, i.category, i.item_type, i.search_codes codes,
               CASE WHEN i.item_type = 'service' THEN NULL ELSE coalesce((SELECT (sb.on_hand - sb.committed - sb.reserved)::float FROM stock_balance sb WHERE sb.item_id = i.id AND sb.branch_id = $1), 0) END free_here,
               (SELECT string_agg(b.code || ' ' || trim(to_char(sb.on_hand - sb.committed - sb.reserved, 'FM999999990.###')), ', ' ORDER BY b.code)
                  FROM stock_balance sb JOIN branch b ON b.id = sb.branch_id

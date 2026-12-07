@@ -9,6 +9,7 @@ import { receiveStockAction } from "@/app/actions";
 import { Flash, Money, PageHead } from "@/components/ui";
 import { D } from "@/lib/money";
 import { StockTabs } from "@/components/StockTabs";
+import { KeepSearch } from "@/components/KeepSearch";
 import { Link } from "@/components/ui";
 
 export default async function Stock({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
@@ -27,7 +28,7 @@ export default async function Stock({ searchParams }: { searchParams: Promise<Re
         <details className="card"><summary><b>Opening stock or a receipt without a purchase order</b></summary>
           <form action={receiveStockAction} className="row">
             <div className="field"><label>Scan</label><ScanBox /></div>
-            <div className="field"><label>Item</label><div className="picker"><select name="item_id">{m.items.map((i) => <option key={i.id} value={i.id} data-codes={i.codes}>{i.part_no} · {i.description}</option>)}</select>{qi && <QuickAdd spec={qi} target="item_id" label="+ New part" />}</div></div>
+            <div className="field"><label>Item</label><div className="picker"><select name="item_id">{m.items.map((i) => <option key={i.id} value={i.id} data-codes={i.codes}>{i.part_no} · {i.description}{i.brand ? ` · ${i.brand}` : ""}</option>)}</select>{qi && <QuickAdd spec={qi} target="item_id" label="+ New part" />}</div></div>
             <div className="field"><label>Quantity</label><input name="qty" required /></div>
             <div className="field"><label>Unit cost (AED)</label><input name="unit_cost" required /></div>
             <div className="field"><label>Type</label><select name="kind"><option value="receipt">Receipt (before supplier bill)</option><option value="opening">Opening stock</option></select></div>
@@ -38,12 +39,12 @@ export default async function Stock({ searchParams }: { searchParams: Promise<Re
         </details>
       )}
       <div className="card">
-        <form className="row" style={{ marginBottom: 10 }}><div className="field"><label htmlFor="q">Search parts</label><input id="q" name="q" defaultValue={sp.q} placeholder="Part no., barcode, OEM no., description or vehicle" /></div><button className="btn ghost shrink">Filter</button></form>
+        <form className="row" style={{ marginBottom: 10 }}><div className="field"><label htmlFor="q">Search parts</label><input id="q" name="q" defaultValue={sp.q} placeholder="Part no., barcode, OEM no., description or vehicle" /></div><button className="btn ghost shrink">Filter</button>{sp.q && <a className="btn ghost shrink" href="/stock?q=">Show all</a>}<KeepSearch name="stock" path="/stock" /></form>
         <table>
-          <thead><tr><th>Part</th><th>Branch</th><th className="num">On hand</th><th className="num" title="Everything booked: set aside for approved job cards and for approved transfer orders to other branches, not dispatched yet">Committed</th><th className="num">Free</th><th className="num" title="Ordered from suppliers on saved purchase orders, not received yet">On order</th>{cost && <th className="num">Avg cost</th>}{cost && <th className="num">Value</th>}</tr></thead>
+          <thead><tr><th>Part</th><th>Branch</th><th className="num">On hand</th><th className="num" title="Everything booked: set aside for approved job cards and for approved transfer orders to other branches, not dispatched yet">Committed</th><th className="num">Free</th><th className="num" title="Ordered from suppliers on saved purchase orders, not received yet">On order</th><th className="num" title="Needed for approved quotations and confirmed sales orders but not in stock at this branch yet">Back ordered</th>{cost && <th className="num">Avg cost</th>}{cost && <th className="num">Value</th>}</tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={r.item_id + r.branch_code}><td><Link href={`/stock/ledger?item=${r.item_id}&branch=${r.branch_id}`}>{r.part_no}</Link><div className="small muted">{r.description}</div><Link className="small" href={`/stock/items/${r.item_id}`}>Item profile</Link></td><td>{r.branch_code}</td>
-              <td className="num">{D(r.on_hand).toString()}</td><td className="num" title={D(r.reserved).gt(0) ? `Job cards ${D(r.committed).toString()} · Transfer orders ${D(r.reserved).toString()}` : undefined}>{D(r.committed).plus(r.reserved).toString()}</td><td className="num"><b>{D(r.free).toString()}</b></td><td className="num">{D(r.on_order ?? 0).toString()}</td>
+              <td className="num">{D(r.on_hand).toString()}</td><td className="num" title={D(r.reserved).gt(0) ? `Job cards ${D(r.committed).toString()} · Transfer orders ${D(r.reserved).toString()}` : undefined}>{D(r.committed).plus(r.reserved).toString()}</td><td className="num"><b>{D(r.free).toString()}</b></td><td className="num">{D(r.on_order ?? 0).toString()}</td><td className="num">{D(r.back_ordered ?? 0).gt(0) ? <b style={{ color: "var(--warn, #b45309)" }}>{D(r.back_ordered).toString()}</b> : "0"}</td>
               {cost && <td className="num">{"avg_cost" in r ? <Money v={r.avg_cost} /> : <span className="muted">—</span>}</td>}
               {cost && <td className="num">{"stock_value" in r ? <Money v={r.stock_value} /> : <span className="muted">—</span>}</td>}</tr>
           ))}</tbody>

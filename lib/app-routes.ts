@@ -113,6 +113,7 @@ export const APP_ROUTES: string[] = [
   "/purchasing/petty-cash",
   "/purchasing/rfq",
   "/purchasing/rfq/[id]",
+  "/purchasing/suppliers/[id]",
   "/quotations",
   "/quotations/[id]",
   "/reports",

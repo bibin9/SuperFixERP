@@ -207,7 +207,18 @@ export type SupplierPayIn = { supplier_id: string; method: string; bank_account_
   /** Client, 4 Dec: an advance against a purchase order names it; nothing is allocated, all of it stays on account. */
   po_id?: string;
   /** PO second list, 4 Dec: the payment date, which can be an earlier day (backdated). Empty is today. */
-  doc_date?: string };
+  doc_date?: string;
+  /** Client, 7 Dec: paid from this ledger (any account under the Bank accounts or Cash-in-hand groups) instead of a bank account or petty cash. */
+  paid_from_account_id?: string };
+
+/** Client, 7 Dec: every ledger under the Bank and Cash groups (or with the bank or cash role), with its bank account when it has one. */
+export async function cashBankLedgers(ctx: Ctx) {
+  return withTx(ctx, async (c) => (await c.query(
+    `SELECT a.id, a.code, a.name, a.sub_type, a.account_group, (SELECT b.id FROM bank_account b WHERE b.account_id = a.id AND b.active LIMIT 1) bank_account_id
+       FROM account a WHERE a.active AND (a.sub_type IN ('bank','cash') OR a.account_group IN ('Bank accounts','Cash-in-hand','Bank OD accounts'))
+      ORDER BY CASE WHEN a.sub_type = 'cash' OR a.account_group = 'Cash-in-hand' THEN 1 ELSE 0 END, a.code`)).rows as
+    { id: string; code: string; name: string; sub_type: string; account_group: string; bank_account_id: string | null }[]);
+}
 
 /**
  * Pays a supplier, allocated bill by bill (any rest stays on account). Bills of other branches are
@@ -235,7 +246,16 @@ export async function paySupplier(ctx: Ctx, f: SupplierPayIn) {
     }
     let creditLine: PostLine;
     let bankId: string | null = null;
-    if (f.method === "cash") creditLine = { event: "petty_cash", credit: amount };
+    let fromAcct: string | null = null;
+    if (str(f.paid_from_account_id) && f.method !== "cheque") {
+      // Client, 7 Dec: a bank transfer or cash payment from any Bank or Cash ledger.
+      const a = (await c.query(`SELECT a.id, (SELECT b.id FROM bank_account b WHERE b.account_id = a.id AND b.active LIMIT 1) ba FROM account a
+                                 WHERE a.id = $1 AND a.active AND (a.sub_type IN ('bank','cash') OR a.account_group IN ('Bank accounts','Cash-in-hand','Bank OD accounts'))`, [f.paid_from_account_id])).rows[0];
+      if (!a) throw invalid("Choose a ledger under the Bank accounts or Cash-in-hand groups.");
+      if (f.method === "bank_transfer" && !str(f.reference)) throw invalid("Enter the bank transfer reference.");
+      fromAcct = a.id; bankId = a.ba ?? null;
+      creditLine = { accountId: a.id, credit: amount };
+    } else if (f.method === "cash") creditLine = { event: "petty_cash", credit: amount };
     else {
       const ba = (await c.query("SELECT * FROM bank_account WHERE id = $1 AND active", [f.bank_account_id])).rows[0];
       if (!ba) throw invalid("Choose the bank account the payment comes from.");
@@ -284,10 +304,10 @@ export async function paySupplier(ctx: Ctx, f: SupplierPayIn) {
     const pid = crypto.randomUUID();
     const jr = await postJournal(c, ctx, { branchId: b, date, sourceType: "supplier_payment", sourceId: pid, narration: poNo ? `Advance ${docNo} to ${sup.name_en} against ${poNo}` : `Payment ${docNo} to ${sup.name_en}`, lines });
     await c.query(
-      `INSERT INTO supplier_payment (id, branch_id, doc_no, doc_date, supplier_id, method, bank_account_id, amount, on_account, reference, cheque_no, cheque_date, cheque_status, idempotency_key, journal_id, posted_by, po_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+      `INSERT INTO supplier_payment (id, branch_id, doc_no, doc_date, supplier_id, method, bank_account_id, amount, on_account, reference, cheque_no, cheque_date, cheque_status, idempotency_key, journal_id, posted_by, po_id, paid_from_account_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
       [pid, b, docNo, date, sup.id, f.method, bankId, amount.toFixed(2), onAccount.toFixed(2), optStr(f.reference), f.method === "cheque" ? str(f.cheque_no) : null,
-        f.method === "cheque" ? f.cheque_date : null, f.method === "cheque" ? "issued" : null, f.idempotency_key, jr!.id, ctx.userId, f.po_id ?? null]);
+        f.method === "cheque" ? f.cheque_date : null, f.method === "cheque" ? "issued" : null, f.idempotency_key, jr!.id, ctx.userId, f.po_id ?? null, fromAcct]);
     for (const a of allocs) {
       await c.query("INSERT INTO supplier_payment_allocation (branch_id, payment_id, bill_id, opening_item_id, amount) VALUES ($1,$2,$3,$4,$5)",
         [a.branchId, pid, a.kind === "bill" ? a.id : null, a.kind === "opening" ? a.id : null, a.amt.toFixed(2)]);

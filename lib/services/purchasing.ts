@@ -332,17 +332,18 @@ export const PAY_STATUS_LABEL: Record<string, string> = { unpaid: "Unpaid", part
  * "save" makes it ready at once (or sends it for approval when that is switched on); without it the order is a draft.
  * With no lines it is the old start: a draft order that lines are added to on its own page.
  */
-export async function createPoWithLines(ctx: Ctx, f: Record<string, unknown>, lines: { item_id?: unknown; qty?: unknown; unit_price?: unknown; discount?: unknown; vat_code?: unknown }[], save: boolean) {
-  const b = here(ctx);
+export async function createPoWithLines(ctx: Ctx, f: Record<string, unknown>, lines: { item_id?: unknown; description?: unknown; qty?: unknown; unit_price?: unknown; discount?: unknown; vat_code?: unknown }[], save: boolean) {
+  // Client, 7 Dec: the location (the branch that orders and receives) is chosen on the form; it defaults to the current branch.
+  const b = str(f.branch_id) ? str(f.branch_id) : here(ctx);
   assertCan(ctx, "purchasing", "create", b);
-  const used = lines.filter((l) => str(l.item_id) || str(l.qty) || str(l.unit_price));
+  const used = lines.filter((l) => str(l.item_id) || str(l.description) || str(l.qty) || str(l.unit_price));
   return withTx(ctx, async (c) => {
     const po = await newPo(c, ctx, b, required(f.supplier_id, "Supplier"), f);
     for (const [i, l] of used.entries()) {
-      if (!str(l.item_id)) throw invalid(`Line ${i + 1}: choose the part.`);
+      if (!str(l.item_id) && !str(l.description)) throw invalid(`Line ${i + 1}: choose the part, or describe what is bought (not a stock item).`);
       if (!str(l.qty)) throw invalid(`Line ${i + 1}: enter the quantity.`);
       if (!str(l.unit_price)) throw invalid(`Line ${i + 1}: enter the unit price.`);
-      try { await insertPoLine(c, { id: po.id, branch_id: b }, { item_id: l.item_id, qty: l.qty, unit_price: l.unit_price, discount: l.discount, vat_code: optStr(l.vat_code) ?? undefined, _line_no: i + 1 }); }
+      try { await insertPoLine(c, { id: po.id, branch_id: b }, { item_id: optStr(l.item_id) ?? undefined, description: str(l.item_id) ? undefined : optStr(l.description) ?? undefined, qty: l.qty, unit_price: l.unit_price, discount: l.discount, vat_code: optStr(l.vat_code) ?? undefined, _line_no: i + 1 }); }
       catch (e) { onLine(i + 1, e); }
     }
     const status = save && used.length ? await submitPoIn(c, ctx, po.id) : "draft";
