@@ -5,6 +5,7 @@ import { issueAction } from "@/app/actions";
 import { poSaveOrderAction, poStepAction } from "@/app/actions-ops";
 import { D } from "@/lib/money";
 import { poLineText, partNextStep, needsOrder, type JobLinePo, type jobPoForm, type jobPartsFlow, type JobPartRow } from "@/lib/services/job-po";
+import { BulkSet } from "./BulkSet";
 
 const PO_COLOR: Record<string, string> = { draft: "amber", pending_approval: "amber", approved: "", partly_received: "violet", received: "green", rejected: "red", cancelled: "grey" };
 
@@ -50,6 +51,7 @@ export function JobPoBar({ jobId, back, form, pos, canSeePo, parts }: {
               </div>
               <div className="field"><label>Note to the supplier</label><input name="note" maxLength={300} placeholder="For the job card, if left empty" /></div>
               <h3>Lines to order</h3>
+              <BulkSet kind="check" prefix="pick." testId="bulk-po-lines" title="Lines:" buttons={[{ label: "Select all", value: "on" }, { label: "Clear", value: "off" }]} />
               <div className="tablewrap"><table className="jobpo">
                 <thead><tr><th><span className="vh">Order</span></th><th>#</th><th>Part or work</th><th className="num">Job qty</th><th className="num">On order</th><th className="num">Qty to order</th>{form.seeCost && <th className="num">Unit cost AED (excl. VAT)</th>}</tr></thead>
                 <tbody>{form.lines.map((l) => {

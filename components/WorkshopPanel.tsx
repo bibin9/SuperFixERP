@@ -14,6 +14,7 @@ import { SignaturePad } from "@/components/SignaturePad";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Status, dt, label, custName } from "@/components/ui";
 import { Popup } from "@/components/Popup";
+import { BulkSet } from "@/components/BulkSet";
 import type { QuickSpec } from "@/lib/services/quick-add";
 import { QuickAdd } from "./QuickAdd";
 import type { TechnicianGap } from "@/lib/services/technicians";
@@ -135,6 +136,8 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, quick, canAddUse
             <div className="popbtns"><Popup id="qc-form" wide title="Quality check" label="Record the quality check" className="btn green">
             <form action={qcAction}>
               <input type="hidden" name="job_id" value={job.id} />
+              {/* Client, 5 Dec: set every check at once, then change only the ones that differ. */}
+              {w.qcList.length > 1 && <BulkSet kind="select" prefix="qc[" testId="bulk-qc" title="Mark every check:" buttons={[{ label: "All done", value: "done" }, { label: "All N/A", value: "na" }]} />}
               <table><tbody>{w.qcList.map((i) => <tr key={i.code}><td>{i.name_en}</td><td>
                 <select name={`qc[${i.code}]`} defaultValue="" required aria-label={i.name_en}><option value="" disabled>Choose</option><option value="done">Done</option><option value="na">N/A</option><option value="failed">Failed</option></select></td>
                 <td><input name={`qcnote[${i.code}]`} placeholder="What failed" /></td></tr>)}</tbody></table>
@@ -172,7 +175,8 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, quick, canAddUse
           <form action={deliverAction}>
             <input type="hidden" name="job_id" value={job.id} />
             <div className="grid2">
-              <div>{w.deliveryList.map((i) => <label key={i.code} className="check"><input type="checkbox" name={`chk_${i.code}`} required /> {i.name_en}</label>)}
+              <div>{w.deliveryList.length > 1 && <BulkSet kind="check" prefix="chk_" testId="bulk-delivery" title="Hand-over checks:" buttons={[{ label: "Tick all", value: "on" }, { label: "Clear", value: "off" }]} />}
+                {w.deliveryList.map((i) => <label key={i.code} className="check"><input type="checkbox" name={`chk_${i.code}`} required /> {i.name_en}</label>)}
                 <div className="field"><label>Old parts</label><select name="old_parts" required defaultValue=""><option value="" disabled>Choose</option><option value="returned">Returned to the customer</option><option value="disposed">Disposed</option><option value="none">No old parts</option></select></div>
                 <div className="field"><label>Odometer out (km)</label><input name="odometer_out" inputMode="numeric" required defaultValue={job.odometer_in ?? ""} /></div>
                 <div className="field"><label>Received by</label><input name="received_by_name" required defaultValue={job.customer_type ? custName(job) : ""} list={w.drivers.length ? "approved-drivers" : undefined} />
@@ -247,7 +251,8 @@ export function BulkAssign({ job, lines, m, back, unassignedIds }: { job: Row; l
       <form action={assignLinesAction}>
         <input type="hidden" name="job_id" value={job.id} /><input type="hidden" name="$back" value={back} />
         {work.length > 1 && <><h4 style={{ margin: "0 0 4px" }}>Work lines</h4>
-          <p className="small muted" style={{ marginTop: 0 }}>Every line without a technician is ticked: leave them all for the whole job, or untick the ones someone else does.</p></>}
+          <p className="small muted" style={{ marginTop: 0 }}>Every line without a technician is ticked: leave them all for the whole job, or untick the ones someone else does.</p>
+          <BulkSet kind="check" name="line_id" testId="bulk-assign-lines" title="Work lines:" buttons={[{ label: "Select all", value: "on" }, { label: "Clear", value: "off" }]} /></>}
         {work.map((l) => <label key={l.id} className="check" style={work.length === 1 ? { display: "none" } : undefined}>
           <input type="checkbox" name="line_id" value={l.id} defaultChecked={work.length === 1 || unassignedIds.includes(l.id)} /> {l.line_no}. {l.description}
           {l.technician_name && <span className="small muted"> · now {l.technician_name}</span>}</label>)}

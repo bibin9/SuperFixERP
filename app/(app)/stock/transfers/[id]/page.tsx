@@ -10,6 +10,7 @@ import { Popup } from "@/components/Popup";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Flash, Link, Money, PageHead, Status, dt, label } from "@/components/ui";
 import { D } from "@/lib/money";
+import { BulkSet } from "@/components/BulkSet";
 
 export default async function TransferPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
@@ -45,12 +46,13 @@ export default async function TransferPage({ params, searchParams }: { params: P
       {t.reason && <div className="flash warn">{label(t.status)}: {t.reason}</div>}
       <form action={transferStepAction} className="card">
         <input type="hidden" name="id" value={id} />
+        {canReceive && lines.length > 1 && <BulkSet kind="fill" prefix="recv[" testId="bulk-transfer-receive" title="Received:" buttons={[{ label: "Everything sent arrived", value: "full" }, { label: "Set all to 0", value: "zero" }]} />}
         <table>
           <thead><tr><th>Part</th><th>For job</th><th className="num">Asked</th><th className="num">Sent</th><th className="num">Received</th>{cost && <th className="num">Unit cost</th>}<th>Short or damaged</th></tr></thead>
           <tbody>{lines.map((l) => (
             <tr key={l.id}><td>{l.part_no}<div className="small muted">{l.description}</div></td><td>{l.job_id ? <Link href={`/jobs/${l.job_id}`}>{l.job_no}</Link> : "—"}</td>
               <td className="num">{D(l.qty).toString()}</td><td className="num">{D(l.dispatched_qty).toString()}</td>
-              <td className="num">{canReceive ? <input name={`recv[${l.id}]`} defaultValue={D(l.dispatched_qty).toString()} style={{ width: 80, minWidth: 60 }} /> : D(l.received_qty).toString()}</td>
+              <td className="num">{canReceive ? <input name={`recv[${l.id}]`} defaultValue={D(l.dispatched_qty).toString()} data-full={D(l.dispatched_qty).toString()} style={{ width: 80, minWidth: 60 }} /> : D(l.received_qty).toString()}</td>
               {cost && <td className="num">{l.unit_cost ? <Money v={l.unit_cost} /> : "—"}</td>}
               <td className="small">{canReceive ? <input name={`why[${l.id}]`} placeholder="Reason if less arrived" /> : D(l.short_qty).gt(0) ? <><b>{D(l.short_qty).toString()}</b> {l.short_reason}</> : "—"}</td></tr>
           ))}</tbody>

@@ -17,6 +17,7 @@ import { D, fmtAED } from "@/lib/money";
 import { QuickAdd } from "./QuickAdd";
 import { Popup } from "./Popup";
 import { ConfirmButton } from "./ConfirmButton";
+import { BulkSet } from "./BulkSet";
 import type { QuickSpec } from "@/lib/services/quick-add";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -361,6 +362,7 @@ export function QuotationPanel(p: {
             <form action={staffDecisionAction}>
               <p className="small muted">Use this when the customer answered in person, by phone, by email or as a WhatsApp reply.{q.status !== "sent" && " You do not need to send the WhatsApp message first."}</p>
               <input type="hidden" name="quotation_id" value={q.id} /><input type="hidden" name="$back" value={p.back} />
+              {p.quotationLines.filter((l) => l.decision === "pending").length > 1 && <BulkSet kind="radio" prefix="d_" testId="bulk-answer" title="Every line:" buttons={[{ label: "Approve all", value: "approved" }, { label: "Decline all", value: "declined" }]} />}
               <table><tbody>{p.quotationLines.filter((l) => l.decision === "pending").map((l) => (
                 <tr key={l.id}><td>{l.description}</td><td style={{ whiteSpace: "nowrap" }}>
                   {/* Nothing chosen to start with (UAT, 3 Dec): each line needs the customer's answer. */}

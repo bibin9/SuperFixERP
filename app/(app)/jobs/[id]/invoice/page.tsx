@@ -9,6 +9,7 @@ import { ConfirmButton } from "@/components/ConfirmButton";
 import { D, fmtAED } from "@/lib/money";
 import { ItemTag } from "@/components/ItemTag";
 import { itemTags, tagOf } from "@/lib/services/item-tags";
+import { BulkSet } from "@/components/BulkSet";
 
 export default async function InvoiceDraft({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
@@ -37,6 +38,7 @@ export default async function InvoiceDraft({ params, searchParams }: { params: P
       ) : (
         <form action={postInvoiceAction} className="card">
           <input type="hidden" name="job_id" value={id} /><input type="hidden" name="idempotency_key" value={crypto.randomUUID()} />
+          {d.lines.length > 1 && <BulkSet kind="check" name="line_id" testId="bulk-invoice-lines" title="Lines to bill:" buttons={[{ label: "Select all", value: "on" }, { label: "Clear", value: "off" }]} />}
           <table className="invlines" data-live-scope="">
             <thead><tr><th>Bill</th><th>Line</th><th>Type</th><th className="num">Qty</th><th className="num">Unit price</th><th className="num">Discount</th><th className="num">Taxable</th><th className="num">VAT</th><th className="num">Total</th></tr></thead>
             <tbody>{d.lines.map((l) => (

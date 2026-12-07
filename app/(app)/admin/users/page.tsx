@@ -4,6 +4,7 @@ import { listUsers, listBranches, listRoles } from "@/lib/services/admin";
 import { createUserAction, userAccessAction, userPinAction, disableUserAction, resetPasswordAction } from "@/app/actions";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Flash, Link, PageHead } from "@/components/ui";
+import { BulkSet } from "@/components/BulkSet";
 
 type Grant = { branch: string; branch_id: string | null; role: string; role_id: string; role_code: string };
 const ROLE_HELP: Record<string, string> = {
@@ -21,8 +22,11 @@ export default async function Users({ searchParams }: { searchParams: Promise<Re
   const [users, branches, { roles }] = await Promise.all([listUsers(ctx, showOff), listBranches(ctx), listRoles(ctx)]);
   const active = branches.filter((b) => b.active);
   const branchBoxes = (chosen: (string | null)[] = []) => (
+    <div data-bulk-scope="">
+    {active.length > 1 && <BulkSet kind="check" name="branch_ids" testId="bulk-user-branches" title="Branches:" buttons={[{ label: "All branches", value: "on" }, { label: "Clear", value: "off" }]} />}
     <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
       {active.map((b) => <label key={b.id} className="check shrink"><input type="checkbox" name="branch_ids" value={b.id} defaultChecked={chosen.includes(b.id)} /> {b.code}</label>)}
+    </div>
     </div>
   );
   const roleSelect = (current?: string) => (
