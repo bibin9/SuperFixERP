@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { Ctx, assertCan, can } from "../access";
 import { withTx, withAnonTx, withBranchSystemTx } from "../db";
 import { forbidden, invalid, notFound } from "../errors";
-import { str, optStr, normaliseMobile } from "../validate";
+import { str, optStr, normaliseMobile, MAX_ODOMETER_KM } from "../validate";
 import { audit } from "./audit";
 import { saveAttachment, type Upload } from "./purchasing";
 import { createEnquiry } from "./enquiries";
@@ -40,6 +40,7 @@ export async function submitKeyDrop(code: string, f: Record<string, unknown>, ph
   if (!PNG.test(sig) || sig.length > 400000) throw invalid("The signature could not be read. Sign again.", { field: "signature" });
   const odo = str(f.odometer).replace(/[,\s]/g, "");
   if (odo && !/^\d{1,7}$/.test(odo)) throw invalid("Odometer: numbers only.", { field: "odometer" });
+  if (odo && Number(odo) > MAX_ODOMETER_KM) throw invalid(`Odometer: ${MAX_ODOMETER_KM.toLocaleString("en-US")} km at most. Check the reading.`, { field: "odometer" });
   if (photos.length > 3) throw invalid("Add at most 3 photos.");
   return withBranchSystemTx(b.id, async (c) => {
     const country = (await c.query("SELECT dial_code, mobile_regex, name FROM country WHERE code = 'AE'")).rows[0];

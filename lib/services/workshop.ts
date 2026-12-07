@@ -5,7 +5,7 @@ import { conflict, forbidden, invalid, notFound } from "../errors";
 import { audit } from "./audit";
 import { getSetting } from "./settings";
 import { D, parseDec } from "../money";
-import { optStr, required, str, int } from "../validate";
+import { optStr, required, str, int, MAX_ODOMETER_KM } from "../validate";
 import { setStatus, STATUS_LABEL, pendingExtraWork, unfinishedWork } from "./jobs";
 import { releaseStatus, maybeCloseJob } from "./billing";
 import { isTechnicianAt } from "./technicians";
@@ -635,7 +635,8 @@ export async function deliver(ctx: Ctx, jobId: string, f: Record<string, unknown
     if (missing.length) throw invalid(`Tick every walkthrough item: ${missing.map((m) => m.label).join(", ")}.`);
     const oldParts = str(f.old_parts);
     if (!["returned", "disposed", "none"].includes(oldParts)) throw invalid("Say what happened to the old parts.");
-    const odo = int(f.odometer_out, "Odometer out", 0);
+    const odo = int(f.odometer_out, "Odometer out", 0, MAX_ODOMETER_KM);
+    if (j.odometer_in !== null && j.odometer_in > MAX_ODOMETER_KM) throw invalid(`The check-in odometer of ${Number(j.odometer_in).toLocaleString("en-US")} km is too high. Correct it in the check-in on this job card first, then hand the car over.`);
     if (j.odometer_in !== null && odo < j.odometer_in) throw invalid("Odometer out is lower than the reading at check-in.");
     const sig = optStr(f.signature);
     if (sig && (!sig.startsWith("data:image/png;base64,") || sig.length > 400_000)) throw invalid("The signature could not be read. Sign again.");

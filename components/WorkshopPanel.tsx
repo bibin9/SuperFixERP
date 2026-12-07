@@ -130,7 +130,9 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, quick, canAddUse
           </Popup></div>}
         </div>}
         {(job.status === "quality_check" || w.qc.some((q) => q.result !== "pass")) && <div className="card" id="qc"><h2>Quality check</h2>
-          {w.qc.map((q) => <div key={q.id} className="small"><Status s={q.result === "pass" ? "passed" : "failed"} /> {q.full_name} <span className="muted">{dt(q.checked_at)}</span>
+          {/* UAT, 7 Dec (HQ-0015): every check is kept as history, newest first; only the latest one counts. */}
+          {w.qc.length > 1 && <p className="small muted" data-testid="qc-history-note">Checked {w.qc.length} times. Only the latest check counts{w.qc[0].result === "pass" ? ": it passed, so the earlier failure was fixed and checked again." : ": it failed, so the job went back to the workshop."}</p>}
+          {w.qc.map((q, i) => <div key={q.id} className="small" data-testid={i === 0 ? "qc-latest" : "qc-earlier"}>{w.qc.length > 1 && <b>{i === 0 ? "Latest check (counts): " : "Earlier check: "}</b>}<Status s={q.result === "pass" ? "passed" : "failed"} /> {q.full_name} <span className="muted">{dt(q.checked_at)}</span>
             {(q.items as Row[]).filter((i) => i.result === "failed").map((i) => <div key={i.code} className="muted">✗ {i.label}: {i.note}</div>)}{q.note && <div className="muted">{q.note}</div>}</div>)}
           {job.status === "quality_check" && w.canSupervise ? (
             <div className="popbtns"><Popup id="qc-form" wide title="Quality check" label="Record the quality check" className="btn green">

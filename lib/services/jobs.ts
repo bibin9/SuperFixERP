@@ -9,7 +9,7 @@ import { claimRequest, finishRequest } from "./requests";
 import { nextDocNo } from "./numbering";
 import { getSetting } from "./settings";
 import { D, r2, parseDec } from "../money";
-import { optStr, required, optInt, str, normaliseVin } from "../validate";
+import { optStr, required, optInt, str, normaliseVin, optOdometer, realOdometer, MAX_ODOMETER_KM } from "../validate";
 import { releaseCommitment } from "./stock";
 import { history as approvalHistory } from "./workflow";
 
@@ -87,7 +87,8 @@ export async function getJob(ctx: Ctx, id: string) {
               c.customer_type, c.title, c.first_name, c.last_name, c.company_name, c.mobile, c.whatsapp, c.trn, u.full_name advisor_name, e.doc_no enquiry_no, (SELECT sq.doc_no FROM quotation sq WHERE sq.id = j.source_quotation_id) source_quote_no,
               e.service_asked enquiry_asked, e.notes enquiry_notes, e.doc_date::text enquiry_date, e.source enquiry_source, e.contact_name enquiry_contact,
               e.contact_mobile enquiry_contact_mobile, e.follow_up_at enquiry_follow_up, e.odometer_in enquiry_odometer, e.fuel_level enquiry_fuel,
-              e.complaints enquiry_complaints, e.valuables enquiry_valuables, ea.full_name enquiry_advisor
+              e.complaints enquiry_complaints, e.valuables enquiry_valuables, ea.full_name enquiry_advisor,
+              (SELECT oj.doc_no FROM job_card oj WHERE oj.id = j.original_job_id) original_job_no
          FROM job_card j JOIN branch b ON b.id = j.branch_id JOIN vehicle v ON v.id = j.vehicle_id JOIN customer c ON c.id = j.customer_id
          LEFT JOIN app_user u ON u.id = j.advisor_id LEFT JOIN enquiry e ON e.id = j.enquiry_id LEFT JOIN app_user ea ON ea.id = e.assigned_to WHERE j.id = $1`, [id]);
     if (!j.rowCount) throw notFound("Job card");
@@ -554,7 +555,7 @@ export async function setNewTime(ctx: Ctx, jobId: string, f: { promised_at?: str
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 /** Saves the damage marks and, when given, the customer's signature. A signature, once taken, is not replaced. */
-export async function saveCheckin(ctx: Ctx, jobId: string, f: { damage?: string; signature?: string; signed_name?: string; odometer_in?: string; fuel_level?: string; vin?: string; colour?: string }) {
+export async function saveCheckin(ctx: Ctx, jobId: string, f: { damage?: string; signature?: string; signed_name?: string; odometer_in?: string; fuel_level?: string; vin?: string; colour?: string; job_type?: string; original_job_no?: string }) {
   const { ZONES, KINDS } = await import("../checkin");
   let marks: { z: string; k: string }[] = [];
   try { marks = JSON.parse(f.damage || "[]"); } catch { throw invalid("The damage marks could not be read. Mark them again."); }
@@ -573,12 +574,13 @@ export async function saveCheckin(ctx: Ctx, jobId: string, f: { damage?: string;
     if (["closed", "cancelled"].includes(job.status)) throw invalid("This job is closed.");
     if (sig && job.checkin_signature) throw invalid("The customer has signed the check-in already.");
     // Check-in (UAT, 2 Dec): the odometer reading plus this record. Work can only start once the car is checked in.
-    const odo = str(f.odometer_in) ? optInt(f.odometer_in, "Odometer", 0, 5_000_000) : job.odometer_in;
+    const odo = str(f.odometer_in) ? optOdometer(f.odometer_in) : job.odometer_in;
     if (odo === null || odo === undefined) throw invalid("Enter the odometer reading to check the car in.", { field: "odometer_in" });
     if (odo !== job.odometer_in) {
       const v = (await c.query("SELECT odometer FROM vehicle WHERE id = $1", [job.vehicle_id])).rows[0];
-      if (v?.odometer && odo < v.odometer && job.odometer_in == null) throw invalid(`Odometer is lower than the last recorded reading (${v.odometer} km).`, { field: "odometer_in" });
-      await c.query("UPDATE vehicle SET odometer = greatest(coalesce(odometer, 0), $2) WHERE id = $1", [job.vehicle_id, odo]);
+      if (realOdometer(v?.odometer) && odo < v.odometer && job.odometer_in == null) throw invalid(`Odometer is lower than the last recorded reading (${v.odometer} km).`, { field: "odometer_in" });
+      // A reading above the limit saved earlier (HQ-0013, 5,000,000 km) is replaced by the corrected one.
+      await c.query("UPDATE vehicle SET odometer = greatest(CASE WHEN odometer > $3 THEN 0 ELSE coalesce(odometer, 0) END, $2) WHERE id = $1", [job.vehicle_id, odo, MAX_ODOMETER_KM]);
     }
     const fuel = str(f.fuel_level) ? optInt(f.fuel_level, "Fuel level", 0, 8) : job.fuel_level;
     // Vehicle details still missing on the car's record are completed here (draft job card, UAT 2 Dec); what is
@@ -596,6 +598,9 @@ export async function saveCheckin(ctx: Ctx, jobId: string, f: { damage?: string;
     await c.query("UPDATE job_card SET odometer_in = $2, fuel_level = $3, checked_in_at = coalesce(checked_in_at, now()), checked_in_by = coalesce(checked_in_by, $4) WHERE id = $1",
       [jobId, odo, fuel, ctx.userId]);
     await c.query("UPDATE enquiry SET booking_status = 'checked_in' WHERE id = $1 AND booking_status = 'booked'", [job.enquiry_id]);
+    // UAT, 7 Dec: the job type, and for a warranty comeback the original job number, are set here again. They were on
+    // the old Create job card form, which became one press on 2 Dec, so a comeback could no longer be recorded.
+    if ("job_type" in f) await setJobType(c, ctx, job, f.job_type, f.original_job_no);
     await c.query(
       `UPDATE job_card SET damage_marks = $2::jsonb,
               checkin_signature = coalesce(checkin_signature, $3), checkin_signed_name = CASE WHEN checkin_signature IS NULL AND $3::text IS NOT NULL THEN $4 ELSE checkin_signed_name END,
@@ -604,6 +609,34 @@ export async function saveCheckin(ctx: Ctx, jobId: string, f: { damage?: string;
       [jobId, JSON.stringify(marks), sig || null, optStr(f.signed_name), ctx.userId]);
     await audit(c, ctx, "job_card", jobId, "checkin", { damage: marks, signed: !!sig }, job.branch_id);
   });
+}
+
+export const JOB_TYPE_LABEL: Record<string, string> = { service: "Service", repair: "Repair", warranty_comeback: "Warranty comeback", internal: "Internal", recovery: "Recovery", quick: "Quick job" };
+/** Job types a user can choose on the job card (a quick job is made only from the quick job screen). */
+export const JOB_TYPES_CHOOSABLE = ["service", "repair", "warranty_comeback", "internal", "recovery"];
+
+/**
+ * JC-08: the job type, and the original job for a warranty comeback (any branch, same car). Changed only while the
+ * job is still in the workshop; a quick job keeps its type.
+ */
+async function setJobType(c: PoolClient, ctx: Ctx, job: { id: string; branch_id: string; vehicle_id: string; job_type: string; original_job_id: string | null; status: string }, type: unknown, originalNo: unknown) {
+  const jt = str(type);
+  if (!jt) return;
+  if (!JOB_TYPES_CHOOSABLE.includes(jt)) throw invalid("Unknown job type.", { field: "job_type" });
+  let originalJob: string | null = null;
+  if (jt === "warranty_comeback") {
+    const no = str(originalNo).toUpperCase();
+    if (!no) throw invalid("Enter the original job number for a warranty comeback.", { field: "original_job_no" });
+    const o = await c.query("SELECT job_id FROM vehicle_history($1) WHERE doc_no = $2", [job.vehicle_id, no]);
+    if (!o.rowCount) throw invalid(`Job ${no} was not found for this car. Enter the job card number of the earlier visit.`, { field: "original_job_no" });
+    if (o.rows[0].job_id === job.id) throw invalid("A comeback must point to an earlier job, not to this one.", { field: "original_job_no" });
+    originalJob = o.rows[0].job_id;
+  }
+  if (jt === job.job_type && originalJob === (job.original_job_id ?? null)) return;
+  if (job.job_type === "quick") throw invalid("A quick job keeps its type.");
+  if (!JOB_EDITABLE.includes(job.status)) throw invalid(`The job type cannot be changed while the job is ${STATUS_LABEL[job.status]}.`);
+  await c.query("UPDATE job_card SET job_type = $2, original_job_id = $3 WHERE id = $1", [job.id, jt, originalJob]);
+  await audit(c, ctx, "job_card", job.id, "job_type", { job_type: { old: job.job_type, new: jt }, original_job_id: { old: job.original_job_id ?? null, new: originalJob } }, job.branch_id);
 }
 
 /** Adds one labelled check-in photo to the job card. */
