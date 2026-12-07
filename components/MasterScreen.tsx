@@ -1,6 +1,7 @@
 import type { Ctx } from "@/lib/access";
 import { getMaster, masterModule, groupNatures } from "@/lib/services/master-forms";
 import { AccountGroupAutofill } from "@/components/AccountGroupAutofill";
+import { ShowForFields } from "@/components/ShowForFields";
 import { MasterTabs, masterTabs } from "@/components/MasterTabs";
 import { Popup } from "@/components/Popup";
 import { can } from "@/lib/access";
@@ -34,11 +35,13 @@ export async function MasterScreen({ ctx, mkey, sp, back, title, sub, tabs = tru
       <input type="hidden" name="$master" value={mkey} /><input type="hidden" name="$back" value={back} />
       {r && <input type="hidden" name="$key" value={keyOf(r)} />}
       <div className="row">
+        {/* Client, 7 Dec: fields that depend on another (the item's Inventory / Non-inventory) change as it changes. */}
+        {def.fields.some((f) => f.showFor) && <ShowForFields kindSwitch={mkey === "items"} />}
         {def.fields.map((f) => {
           const locked = !!r && def.pk.includes(f.name);
           const v = r ? r[f.name] : undefined;
           return (
-            <div className="field" key={f.name} style={f.type === "textarea" ? { flexBasis: "100%" } : {}}>
+            <div className="field" key={f.name} style={f.type === "textarea" ? { flexBasis: "100%" } : {}} {...(f.showFor ? { "data-show-field": f.showFor.field, "data-show-values": f.showFor.values.join(",") } : {})}>
               <label>{f.label}{f.required ? "" : " (optional)"}</label>
               {locked ? <input value={label(f, v)} disabled />
                 : f.type === "bool" ? <input type="checkbox" name={f.name} defaultChecked={!!v} style={{ width: "auto", minHeight: 0 }} />
