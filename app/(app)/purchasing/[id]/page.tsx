@@ -10,12 +10,12 @@ import { poAdvanceAction } from "@/app/actions-ops";
 import { bankAccounts, cashBankLedgers } from "@/lib/services/accounting";
 import { canSee } from "@/lib/access";
 import { masters } from "@/lib/services/masters";
-import { can } from "@/lib/access";
+import { can, suppOk } from "@/lib/access";
 import { poLineAction, poStepAction, poSaveOrderAction, poImportDeclarationAction } from "@/app/actions-ops";
 import { isImportSupplier } from "@/lib/services/purchasing";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Popup } from "@/components/Popup";
-import { Flash, Link, Money, PageHead, Status, d, dt, label, ItemLink } from "@/components/ui";
+import { Flash, Link, Money, PageHead, Status, d, dt, label, ItemLink, SuppLink } from "@/components/ui";
 import { PurchTabs } from "@/components/PurchTabs";
 import { D, fmtAED } from "@/lib/money";
 import { today } from "@/lib/services/stock";
@@ -42,7 +42,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
   const ledgers = canPay ? await cashBankLedgers(ctx) : [];
   return (
     <>
-      <PageHead title={`Purchase order ${po.doc_no}`} sub={`${po.supplier_name} · ${po.branch_code} · Order date ${po.doc_date ? d(String(po.doc_date).slice(0, 10)) : "—"}${po.terms ? ` · ${po.terms}` : ""}`}><Status s={po.stage ?? po.status} text={PO_STAGE_LABEL[po.stage]} />{po.pay_status && <Status s={po.pay_status} text={PAY_STATUS_LABEL[po.pay_status]} />}<PdfButton kind="purchase_order" id={po.id} label="Download PO as PDF" className="btn ghost sm" /><Link className="btn ghost sm" href={`/purchasing/suppliers/${po.supplier_id}`}>Vendor profile</Link></PageHead>
+      <PageHead title={`Purchase order ${po.doc_no}`} sub={<><SuppLink id={po.supplier_id} ok={suppOk(ctx)}>{po.supplier_name}</SuppLink>{` · ${po.branch_code} · Order date ${po.doc_date ? d(String(po.doc_date).slice(0, 10)) : "—"}${po.terms ? ` · ${po.terms}` : ""}`}</>}><Status s={po.stage ?? po.status} text={PO_STAGE_LABEL[po.stage]} />{po.pay_status && <Status s={po.pay_status} text={PAY_STATUS_LABEL[po.pay_status]} />}<PdfButton kind="purchase_order" id={po.id} label="Download PO as PDF" className="btn ghost sm" /><Link className="btn ghost sm" href={`/purchasing/suppliers/${po.supplier_id}`}>Vendor profile</Link></PageHead>
       <PurchTabs at="/purchasing" />
       <Flash sp={sp} />
       {/* Client, 4 Dec: once the order is saved, two plain next steps: receive the goods now, or keep it pending receipt. */}

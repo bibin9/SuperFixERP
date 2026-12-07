@@ -1,7 +1,7 @@
 import { requireCtx } from "@/lib/session";
 import { receivablesAgeing, BUCKETS } from "@/lib/services/financials";
-import { Link, Money, PageHead, d, CustLink } from "@/components/ui";
-import { can as canDo } from "@/lib/access";
+import { Link, Money, PageHead, d, CustLink, SuppLink } from "@/components/ui";
+import { can as canDo, suppOk } from "@/lib/access";
 import { AccountsTabs } from "@/components/AccountsTabs";
 import { FinFilter } from "@/components/FinFilter";
 import { branchesParam } from "../page";
@@ -23,7 +23,7 @@ export default async function Receivables({ searchParams }: { searchParams: Prom
   );
 }
 
-export function Ageing({ r, kind, custOk }: { r: Awaited<ReturnType<typeof receivablesAgeing>>; kind: "customer" | "supplier"; custOk?: boolean }) {
+export function Ageing({ r, kind, custOk, suppProfile }: { r: Awaited<ReturnType<typeof receivablesAgeing>>; kind: "customer" | "supplier"; custOk?: boolean; suppProfile?: boolean }) {
   return (
     <div className="card">
       <table className="fin">
@@ -36,7 +36,8 @@ export function Ageing({ r, kind, custOk }: { r: Awaited<ReturnType<typeof recei
               return (
                 <tr key={b.code + pid}><td className="ind"><Link href={`/accounts/statement?party=${kind}&id=${pid}`}>{p.name}</Link> <span className="small muted">{p.no}</span>
                   {/* Client, 7 Dec: the customer's profile is one click away too. */}
-                  {p.customer_id && custOk && <> <CustLink id={p.customer_id}><span className="small">Profile</span></CustLink></>}</td>
+                  {p.customer_id && custOk && <> <CustLink id={p.customer_id}><span className="small">Profile</span></CustLink></>}
+                  {p.supplier_id && suppProfile && <> <SuppLink id={p.supplier_id}><span className="small">Profile</span></SuppLink></>}</td>
                   {BUCKETS.map(([k]) => <td key={k} className={`num ${k !== "not_due" && Number(p.b[k]) > 0 ? "neg" : ""}`}>{Number(p.b[k]) ? <Money v={p.b[k]} /> : ""}</td>)}
                   <td className="num"><b><Money v={p.total} /></b></td><td className="num">{Number(p.overdue) > 0 && <span className="neg"><Money v={p.overdue} /></span>}</td>
                   <td className="num">{Number(p.credit_limit) > 0 && <Money v={p.credit_limit} />}</td><td className={`num ${p.over_limit ? "neg" : ""}`}>{p.available !== "" && <Money v={p.available} />}</td>

@@ -1,5 +1,9 @@
 import { requireCtx } from "@/lib/session";
-import { canAnywhere } from "@/lib/access";
+import { canAnywhere, can } from "@/lib/access";
+import { getMaster } from "@/lib/services/master-forms";
+import { MasterForm } from "@/components/MasterScreen";
+import { masterActiveAction } from "@/app/actions";
+import { ConfirmButton } from "@/components/ConfirmButton";
 import { supplierProfile, sortHistory, sortRows, ITEM_SORTS } from "@/lib/services/profile-history";
 import { Flash, Link, Money, PageHead, Status, d } from "@/components/ui";
 import { PurchTabs } from "@/components/PurchTabs";
@@ -32,13 +36,20 @@ export default async function VendorProfile({ params, searchParams }: { params: 
   };
   const filtering = !!(sp.tx || from || to);
   const itemRows = sortRows(items, sp.isort, sp.idir, ITEM_SORTS, ["qty", "value", "receipts", "last_price"]);
+  // Client, 7 Dec: laid out like the customer profile: Active / Inactive, Edit details on this page, Make inactive.
+  const editMaster = can(ctx, "settings", "edit") ? await getMaster(ctx, "suppliers") : null;
+  const editRow = editMaster?.rows.find((r) => r.id === id) ?? null;
   return (
     <>
-      <PageHead title={s.name_en} sub={[s.code, s.trn && `TRN ${s.trn}`, s.phone, s.country, s.payment_terms_days ? `${s.payment_terms_days} days` : null, !s.active && "Inactive"].filter(Boolean).join(" · ")}>
+      <PageHead title={s.name_en} sub={<>{[s.code, s.trn && `TRN ${s.trn}`, s.phone, s.country, s.payment_terms_days ? `${s.payment_terms_days} days` : null].filter(Boolean).join(" · ")}{" · "}<span className={`pill ${s.active ? "green" : "grey"}`} data-testid="supplier-status">{s.active ? "Active" : "Inactive"}</span></>}>
         {canAnywhere(ctx, "purchasing", "view") && <Link className="btn ghost" href={`/purchasing?supplier=${id}`}>Purchase orders</Link>}
         {canAnywhere(ctx, "accounting", "view") && <Link className="btn ghost" href={`/accounts/statement?party=supplier&id=${id}`}>Statement</Link>}
         {canAnywhere(ctx, "accounting", "create") && <Link className="btn ghost" href={`/accounts/payables/pay?supplier=${id}`}>Pay supplier</Link>}
-        {canAnywhere(ctx, "settings", "view") && <Link className="btn ghost" href={`/admin/masters/suppliers?edit=${encodeURIComponent(JSON.stringify([id]))}`}>Edit details</Link>}
+        {editRow ? <Link className="btn ghost" href="#details">Edit details</Link>
+          : canAnywhere(ctx, "settings", "view") && <Link className="btn ghost" href={`/admin/masters/suppliers?edit=${encodeURIComponent(JSON.stringify([id]))}`}>Edit details</Link>}
+        {editRow && (
+          <form action={masterActiveAction} className="inline"><input type="hidden" name="$master" value="suppliers" /><input type="hidden" name="$key" value={JSON.stringify([id])} /><input type="hidden" name="$back" value={base} />
+            <input type="hidden" name="active" value={s.active ? "false" : "true"} /><ConfirmButton className="btn ghost" message={s.active ? "Make this supplier inactive? Their history stays; they are no longer offered on new purchase orders." : "Make this supplier active again?"}>{s.active ? "Make inactive" : "Make active"}</ConfirmButton></form>)}
       </PageHead>
       <PurchTabs at="/purchasing/suppliers" />
       <Flash sp={sp} />
@@ -82,6 +93,7 @@ export default async function VendorProfile({ params, searchParams }: { params: 
           {cost && <tfoot><tr><th colSpan={4}>Total</th><th className="num"><Money v={itemRows.reduce((a, r) => a.plus(r.value ?? 0), D(0)).toFixed(2)} /></th><th colSpan={3}></th></tr></tfoot>}
         </table></div> : <p className="small muted">Nothing received from this supplier yet.</p>}
       </div>
+      {editMaster && editRow && <div className="card" id="details"><h2>Details</h2><MasterForm def={editMaster.def} options={editMaster.options} mkey="suppliers" back={base} r={editRow} /></div>}
     </>
   );
 }

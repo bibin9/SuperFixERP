@@ -74,7 +74,7 @@ export async function itemProfile(ctx: Ctx, itemId: string) {
                      WHERE pl.item_id = $1 AND p.status IN ('approved','partly_received') GROUP BY p.branch_id) oo ON oo.branch_id = b.id
         WHERE b.active AND (sb.item_id IS NOT NULL OR coalesce(oo.q,0) > 0 OR ${openDemandSql("$1::uuid", "b.id")} > 0) ORDER BY b.code`, [itemId])).rows;
     const onOrder = (await c.query(
-      `SELECT p.id, p.doc_no, b.code branch, s.name_en supplier, p.delivery_date, sum(pl.qty - pl.received_qty) qty
+      `SELECT p.id, p.doc_no, b.code branch, s.name_en supplier, p.supplier_id, p.delivery_date, sum(pl.qty - pl.received_qty) qty
          FROM po_line pl JOIN purchase_order p ON p.id = pl.po_id JOIN branch b ON b.id = p.branch_id JOIN supplier s ON s.id = p.supplier_id
         WHERE pl.item_id = $1 AND p.status IN ('approved','partly_received') AND pl.qty > pl.received_qty
         GROUP BY p.id, b.code, s.name_en ORDER BY p.delivery_date NULLS LAST, p.created_at`, [itemId])).rows;

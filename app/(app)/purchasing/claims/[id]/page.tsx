@@ -4,8 +4,8 @@ import { claimStepAction } from "@/app/actions-ops";
 import { RecordHistory } from "@/components/RecordHistory";
 import { docHistory } from "@/lib/services/history";
 import { ConfirmButton } from "@/components/ConfirmButton";
-import { Flash, Link, Money, PageHead, Status, dt, ItemLink } from "@/components/ui";
-import { can as canDo } from "@/lib/access";
+import { Flash, Link, Money, PageHead, Status, dt, ItemLink, SuppLink } from "@/components/ui";
+import { can as canDo, suppOk } from "@/lib/access";
 import { PurchTabs } from "@/components/PurchTabs";
 import { D } from "@/lib/money";
 
@@ -18,7 +18,7 @@ export default async function Claim({ params, searchParams }: { params: Promise<
   const hidden = <><input type="hidden" name="id" value={id} /></>;
   return (
     <>
-      <PageHead title={`Warranty claim ${r.doc_no}`} sub={`${r.branch_code} · ${r.supplier_name} · opened by ${r.created_by_name ?? "—"} ${dt(r.created_at)}`}><Status s={r.status} /></PageHead>
+      <PageHead title={`Warranty claim ${r.doc_no}`} sub={<>{`${r.branch_code} · `}<SuppLink id={r.supplier_id} ok={suppOk(ctx)}>{r.supplier_name}</SuppLink>{` · opened by ${r.created_by_name ?? "—"} ${dt(r.created_at)}`}</>}><Status s={r.status} /></PageHead>
       <PurchTabs at="/purchasing/claims" />
       <Flash sp={sp} />
       <div className="card">

@@ -1,3 +1,4 @@
+// Client, 7 Dec: supplier names link to the supplier profile, laid out like the customer profile.
 // Client, 7 Dec: "customer and item wherever they are: clicking opens the customer or item profile, with an Edit option;
 // they should be hyperlinks", and "active and inactive for item and customers".
 // Checked in the browser as each role, with a screenshot of every scenario:
@@ -103,6 +104,7 @@ await step("PL-06", "Admin: Make inactive on the customer; hidden from the custo
   await Promise.all([p.waitForURL(/ok=/), p.click('button:has-text("Make inactive")')]); await settle(p);
   must(await p.locator('[data-testid=customer-status]:has-text("Inactive")').count(), "not Inactive");
   must(!(await p.locator('a.btn:has-text("New enquiry")').count()), "New enquiry still offered for an inactive customer");
+  must(!(await p.locator('summary:has-text("+ Add vehicle")').count()), "Add vehicle still offered for an inactive customer");
   await shot(p, "admin-customer-inactive-no-new-enquiry");
   const q = encodeURIComponent(custName.replace(/^(Mr|Mrs|Ms|Dr|M\/s\.)\s+/, "").split(" ")[0]);
   await go(p, `/customers?q=${q}`); must(!(await p.locator(`a[href="/customers/${custId}"]`).count()), "inactive customer in the Active list");
@@ -133,6 +135,33 @@ await step("PL-08", "Admin: quotations, enquiries, purchase order and store queu
   return out.join(" ");
 });
 
+await step("PL-13", "Admin: supplier names link to the supplier profile (PO list, PO, bills); the profile is laid out like the customer's: Active, Edit details on the page, Make inactive", async () => {
+  const p = await as("admin"); await go(p, "/purchasing");
+  const l = p.locator('a.plink[href^="/purchasing/suppliers/"]').first(); must(await l.count(), "no supplier link on the PO list"); await mark(l); await shot(p, "admin-po-list-supplier-link");
+  const sid = (await l.getAttribute("href")).split("/").pop();
+  const po = sql("SELECT po_id FROM po_line WHERE item_id IS NOT NULL ORDER BY po_id DESC LIMIT 1");
+  await go(p, `/purchasing/${po}`); const h = p.locator('p.sub a.plink[href^="/purchasing/suppliers/"]'); must(await h.count(), "no supplier link in the PO header"); await mark(h); await shot(p, "admin-po-header-supplier-link");
+  await go(p, "/purchasing/bills"); const bl = p.locator('a.plink[href^="/purchasing/suppliers/"]').first(); if (await bl.count()) await mark(bl); await shot(p, "admin-bills-supplier-link");
+  await go(p, `/purchasing/suppliers/${sid}`);
+  must(await p.locator('[data-testid=supplier-status]:has-text("Active")').count(), "no Active status");
+  must(await p.locator('a.btn[href="#details"]:has-text("Edit details")').count(), "Edit details does not open the form on the page");
+  await shot(p, "admin-supplier-profile");
+  await p.click('a.btn:has-text("Edit details")'); await p.waitForTimeout(300);
+  const f = p.locator("#details"); must(await f.isVisible(), "details form not shown"); await f.scrollIntoViewIfNeeded();
+  const ph = f.locator("input[name=phone]"); const old = await ph.inputValue().catch(() => null);
+  if (old !== null) { await ph.fill("+97140000000"); await shot(p, "admin-supplier-details-form");
+    await Promise.all([p.waitForURL(/ok=/), f.locator('button:has-text("Save changes")').click()]); await settle(p);
+    must(new URL(p.url()).pathname === `/purchasing/suppliers/${sid}`, "did not come back to the supplier profile");
+    must((await p.locator("p.sub").innerText()).includes("+97140000000"), "phone not saved");
+    await f.locator("input[name=phone]").fill(old); await Promise.all([p.waitForURL(/ok=/), f.locator('button:has-text("Save changes")').click()]); await settle(p); }
+  await Promise.all([p.waitForURL(/ok=/), p.click('button:has-text("Make inactive")')]); await settle(p);
+  must(await p.locator('[data-testid=supplier-status]:has-text("Inactive")').count(), "not Inactive"); await shot(p, "admin-supplier-inactive");
+  await go(p, "/purchasing"); const offered = await p.locator(`select[name=supplier_id] option[value="${sid}"]`).count();
+  await go(p, `/purchasing/suppliers/${sid}`); await Promise.all([p.waitForURL(/ok=/), p.click('button:has-text("Make active")')]); await settle(p);
+  must(await p.locator('[data-testid=supplier-status]:has-text("Active")').count(), "not Active again");
+  must(offered === 0, "inactive supplier still offered for a new purchase order");
+});
+
 // ---------------- Branch manager ----------------
 await step("PL-09", "Branch manager (yousef): customer links on job cards and invoices; customer profile has Edit and Make inactive; item profile has no Edit item (no master rights)", async () => {
   const p = await as("yousef"); await go(p, `/jobs/${job}`);
@@ -161,6 +190,7 @@ await step("PL-11", "Store keeper (anil): store queue, purchase order and transf
   if (c) await mark(itemLinks(p).first()); await shot(p, "store-keeper-store-queue");
   const po = sql("SELECT po_id FROM po_line WHERE item_id IS NOT NULL ORDER BY po_id DESC LIMIT 1");
   await go(p, `/purchasing/${po}`); must(await itemLinks(p).count(), "no item link on the PO for the store keeper"); await shot(p, "store-keeper-po-item-link");
+  must(await p.locator('p.sub a.plink[href^="/purchasing/suppliers/"]').count(), "no supplier link for the store keeper");
   await go(p, `/jobs/${job}`); must(await custLinks(p).count(), "store keeper (customers: view) should see the customer link"); await shot(p, "store-keeper-job-card");
   return `store queue item links: ${c}`;
 });
@@ -171,7 +201,8 @@ await step("PL-12", "Technician (ramesh): no customer links (no access to custom
   must(!(await custLinks(p).count()), "technician sees customer links");
   await go(p, `/jobs/${job}`);
   const blocked = (await p.locator("h1").innerText().catch(() => "")).trim();
-  must(!(await custLinks(p).count()), "technician sees a customer link on the job card"); await shot(p, "technician-job-card-no-customer-link");
+  must(!(await custLinks(p).count()), "technician sees a customer link on the job card");
+  must(!(await p.locator('a.plink[href^="/purchasing/suppliers/"]').count()), "technician sees a supplier link"); await shot(p, "technician-job-card-no-customer-link");
   return blocked;
 });
 

@@ -521,6 +521,9 @@ function masterBase(key: string, fd: FormData) {
   // Client, 7 Dec: an item edited from its profile (the Edit item popup) goes back to the profile.
   const itemBack = /^\/stock\/items\/[0-9a-f-]{36}$/.exec(String(fd.get("$back") ?? ""));
   if (key === "items" && itemBack) return itemBack[0];
+  // Client, 7 Dec: the same for a supplier edited on the supplier profile.
+  const suppBack = /^\/purchasing\/suppliers\/[0-9a-f-]{36}$/.exec(String(fd.get("$back") ?? ""));
+  if (key === "suppliers" && suppBack) return suppBack[0];
   return key === "accounts" && String(fd.get("$back") ?? "").startsWith("/accounts/chart") ? "/accounts/chart" : `/admin/masters/${key}`;
 }
 

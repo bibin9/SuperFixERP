@@ -72,7 +72,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           <tbody>{vehicles.map((v) => <tr key={v.id}><td><Link href={`/vehicles/${v.id}`} aria-label={plate(v)}><Plate v={v} /></Link></td><td>{v.make} {v.model} {v.model_year}</td><td>{v.vin ?? <span className="muted">n/a: {v.vin_missing_reason}</span>}</td><td className="num">{v.odometer?.toLocaleString()}</td></tr>)}</tbody>
         </table>}
         {/* Add vehicle is folded until needed (UAT, 2 Dec: a full empty form on every customer). */}
-        {can(ctx, "customers", "create") && (
+        {c.active && can(ctx, "customers", "create") && (
           <details open={!!vdups} style={{ marginTop: 10 }}><summary className="btn ghost sm" style={{ display: "inline-flex" }}>+ Add vehicle</summary>
           <form action={addVehicleAction} style={{ marginTop: 10 }}>
             {vdups && (

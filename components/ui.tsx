@@ -100,6 +100,10 @@ export function ItemLink({ id, ok = true, children }: { id?: string | null; ok?:
   return id && ok ? <Link className="plink" href={`/stock/items/${id}`} title="Open the item profile">{children}</Link> : <>{children}</>;
 }
 
+export function SuppLink({ id, ok = true, children }: { id?: string | null; ok?: boolean; children: React.ReactNode }) {
+  return id && ok ? <Link className="plink" href={`/purchasing/suppliers/${id}`} title="Open the supplier profile">{children}</Link> : <>{children}</>;
+}
+
 export function PageHead({ title, sub, children }: { title: string; sub?: React.ReactNode; children?: React.ReactNode }) {
   return (
     <div className="row" style={{ alignItems: "center", marginBottom: 14 }}>

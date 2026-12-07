@@ -1,9 +1,9 @@
 import { requireCtx } from "@/lib/session";
 import { listClaims, claimOptions } from "@/lib/services/supplier-claims";
-import { can, listScope } from "@/lib/access";
+import { can, listScope, suppOk } from "@/lib/access";
 import { openClaimAction } from "@/app/actions-ops";
 import { ScanBox } from "@/components/ScanBox";
-import { Flash, Link, PageHead, Status, dt, ItemLink } from "@/components/ui";
+import { Flash, Link, PageHead, Status, dt, ItemLink, SuppLink } from "@/components/ui";
 import { PurchTabs } from "@/components/PurchTabs";
 import { D } from "@/lib/money";
 
@@ -45,7 +45,7 @@ export default async function Claims({ searchParams }: { searchParams: Promise<R
           <thead><tr><th>Claim</th><th>Branch</th><th>Part</th><th className="num">Qty</th><th>Supplier</th><th>Job</th><th>Status</th><th>Opened</th></tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={r.id}><td><Link href={`/purchasing/claims/${r.id}`}>{r.doc_no}</Link></td><td>{r.branch_code}</td><td><ItemLink id={r.item_id} ok={can(ctx, "stock", "view")}>{r.part_no}</ItemLink><div className="small muted">{r.fault}</div></td>
-              <td className="num">{D(r.qty).toString()}</td><td>{r.supplier_name}</td><td>{r.job_no ?? (r.from_stock ? "shelf" : "")}</td>
+              <td className="num">{D(r.qty).toString()}</td><td><SuppLink id={r.supplier_id} ok={suppOk(ctx)}>{r.supplier_name}</SuppLink></td><td>{r.job_no ?? (r.from_stock ? "shelf" : "")}</td>
               <td><Status s={r.status} />{r.overdue && <span className="pill red">No answer</span>}</td><td className="small muted">{dt(r.created_at)}</td></tr>
           ))}</tbody>
         </table>

@@ -1,7 +1,7 @@
 import { requireCtx } from "@/lib/session";
 import { itemProfile, relatedTransactions, sortRows, RELATED_SORTS } from "@/lib/services/profile-history";
-import { Flash, Link, Money, PageHead, Status, d, dt, label } from "@/components/ui";
-import { can } from "@/lib/access";
+import { Flash, Link, Money, PageHead, Status, d, dt, label, SuppLink } from "@/components/ui";
+import { can, suppOk } from "@/lib/access";
 import { getMaster } from "@/lib/services/master-forms";
 import { masterActiveAction } from "@/app/actions";
 import { ConfirmButton } from "@/components/ConfirmButton";
@@ -62,7 +62,7 @@ export default async function ItemProfile({ params, searchParams }: { params: Pr
       {/* Client, 4 Dec: the open purchase orders behind the On order quantity. */}
       <div className="card" id="on-order"><h2>On order from suppliers</h2>
         {onOrder.length ? <table><thead><tr><th>Purchase order</th><th>Branch</th><th>Supplier</th><th>Delivery</th><th className="num">Still to come</th></tr></thead>
-          <tbody>{onOrder.map((o) => <tr key={o.id}><td><Link href={`/purchasing/${o.id}`}>{o.doc_no}</Link></td><td>{o.branch}</td><td>{o.supplier}</td>
+          <tbody>{onOrder.map((o) => <tr key={o.id}><td><Link href={`/purchasing/${o.id}`}>{o.doc_no}</Link></td><td>{o.branch}</td><td><SuppLink id={o.supplier_id} ok={suppOk(ctx)}>{o.supplier}</SuppLink></td>
             <td className="small">{o.delivery_date ? d(new Date(o.delivery_date).toISOString().slice(0, 10)) : "—"}</td><td className="num">{D(o.qty).toString()}</td></tr>)}</tbody></table>
           : <p className="small muted">Nothing on order.</p>}
       </div>
