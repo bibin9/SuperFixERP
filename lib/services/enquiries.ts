@@ -1,4 +1,5 @@
 import { blockSql, toChunk } from "../paging";
+import { datesSql, datesArgs, type ListDates } from "@/lib/list-dates";
 import { Ctx, assertCan, can, canSee, redact } from "../access";
 import { withTx } from "../db";
 import { forbidden, invalid, notFound } from "../errors";
@@ -95,7 +96,7 @@ export async function updateEnquiry(ctx: Ctx, id: string, f: Record<string, unkn
   });
 }
 
-export async function listEnquiries(ctx: Ctx, status = "", q = "", offset = 0) {
+export async function listEnquiries(ctx: Ctx, status = "", q = "", offset = 0, dates?: ListDates) {
   if (!can(ctx, "customers", "view")) throw forbidden();
   return toChunk(await withTx(ctx, async (c) => { await expireQuotations(c); return (await c.query(
     `SELECT e.*, b.code branch_code, c.customer_type, c.title, c.first_name, c.last_name, c.company_name, c.mobile, u.full_name assigned_name,
@@ -107,7 +108,8 @@ export async function listEnquiries(ctx: Ctx, status = "", q = "", offset = 0) {
        LEFT JOIN LATERAL (SELECT q.id, q.doc_no, q.revision, q.status, q.grand_total, q.approved_total FROM quotation q WHERE q.enquiry_id = e.id ORDER BY q.revision DESC LIMIT 1) lq ON true
       WHERE ($1 = '' OR e.status = $1 OR ($1 = 'active' AND e.status IN ('open','booked','quoted','approved')) OR ($1 = 'due' AND e.follow_up_at < now() AND e.status IN ('open','booked','quoted'))) AND e.doc_no NOT LIKE 'LEGACY-%'
         AND ($2 = '' OR concat_ws(' ', e.doc_no, lq.doc_no, e.contact_name, e.contact_mobile, e.service_asked, c.first_name, c.last_name, c.company_name, c.mobile, v.plate_code, v.plate_number, v.make, v.model) ILIKE '%' || $2 || '%')
-      ORDER BY e.created_at DESC ${blockSql(offset)}`, [status, q.trim().slice(0, 80)],
+        AND ${datesSql("e.created_at", 3)}
+      ORDER BY e.created_at DESC ${blockSql(offset)}`, [status, q.trim().slice(0, 80), ...datesArgs(dates)],
   )).rows; }).then((rows) => redact(ctx, rows, { quote_total: "selling_price", quote_approved: "selling_price" }, (r) => r.branch_id as string)), offset);
 }
 

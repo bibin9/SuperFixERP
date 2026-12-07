@@ -1,4 +1,6 @@
 import { OlderRows } from "@/components/OlderRows";
+import { ServerDates } from "@/components/ServerDates";
+import { listDates } from "@/lib/list-dates";
 import { offsetOf } from "@/lib/paging";
 import { requireCtx } from "@/lib/session";
 import { listInvoices } from "@/lib/services/billing";
@@ -15,7 +17,7 @@ export default async function Invoices({ searchParams }: { searchParams: Promise
   if (!canAnywhere(ctx, "invoices", "view")) throw forbidden();
   const sp = await searchParams;
   const status = FILTERS.some(([k]) => k === sp.status) ? sp.status ?? "" : "";
-  const rows = await listInvoices(listScope(ctx), { status, q: sp.q ?? "" }, offsetOf(sp));
+  const rows = await listInvoices(listScope(ctx), { status, q: sp.q ?? "" }, offsetOf(sp), listDates(sp));
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dubai" });
   return (
     <>
@@ -44,6 +46,7 @@ export default async function Invoices({ searchParams }: { searchParams: Promise
         {!rows.length && <p className="muted">No invoices match.</p>}
       </div>
       <OlderRows rows={rows} base="/invoices" sp={sp} />
+      <ServerDates col="Date" />
     </>
   );
 }

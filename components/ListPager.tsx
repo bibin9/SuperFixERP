@@ -17,8 +17,9 @@ const pages = new WeakMap<Element, number>();
 let busy = false;
 
 function items(list: Element): HTMLElement[] {
-  if (list.tagName === "TABLE") return Array.from((list as HTMLTableElement).tBodies).flatMap((b) => Array.from(b.rows));
-  return Array.from(list.children).filter((e) => !e.classList.contains("pgbar")) as HTMLElement[];
+  // Rows hidden by a list's date filter (ListTools) are left out of the pages.
+  if (list.tagName === "TABLE") return Array.from((list as HTMLTableElement).tBodies).flatMap((b) => Array.from(b.rows)).filter((r) => !r.hasAttribute("data-df-hide"));
+  return Array.from(list.children).filter((e) => !e.classList.contains("pgbar") && !e.hasAttribute("data-df-hide")) as HTMLElement[];
 }
 
 function lists(): Element[] {
@@ -101,9 +102,11 @@ export function ListPager({ user: u, defaultSize }: { user: string; defaultSize:
       pages.set(l, 1);
       busy = true; render(l); busy = false;
     };
+    const again = () => requestAnimationFrame(renderAll);
     main.addEventListener("click", click);
     main.addEventListener("change", change);
-    return () => { document.querySelectorAll(".main .pgbar").forEach((b) => b.remove()); ob.disconnect(); main.removeEventListener("click", click); main.removeEventListener("change", change); };
+    document.addEventListener("sf:lists", again);
+    return () => { document.querySelectorAll(".main .pgbar").forEach((b) => b.remove()); ob.disconnect(); main.removeEventListener("click", click); main.removeEventListener("change", change); document.removeEventListener("sf:lists", again); };
   }, [path, u, defaultSize]);
   return null;
 }

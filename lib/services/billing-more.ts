@@ -1,4 +1,5 @@
 import { blockSql, toChunk } from "../paging";
+import { datesSql, datesArgs, type ListDates } from "@/lib/list-dates";
 import crypto from "node:crypto";
 import type { PoolClient } from "pg";
 import { Ctx, assertCan, can, roleAt } from "../access";
@@ -150,11 +151,12 @@ registerHandler("credit_note", {
   },
 });
 
-export async function listCreditNotes(ctx: Ctx, offset = 0) {
+export async function listCreditNotes(ctx: Ctx, offset = 0, dates?: ListDates) {
   assertCan(ctx, "invoices", "view");
   return toChunk(await withTx(ctx, async (c) => (await c.query(
     `SELECT cn.*, i.doc_no invoice_no, i.bill_to_name, b.code branch_code, lv.name_en reason_name FROM credit_note cn JOIN sales_invoice i ON i.id = cn.invoice_id
-       JOIN branch b ON b.id = cn.branch_id LEFT JOIN lookup_value lv ON lv.list = 'credit_note_reason' AND lv.code = cn.reason ORDER BY cn.created_at DESC ${blockSql(offset)}`)).rows), offset);
+       JOIN branch b ON b.id = cn.branch_id LEFT JOIN lookup_value lv ON lv.list = 'credit_note_reason' AND lv.code = cn.reason
+      WHERE ${datesSql("cn.created_at", 1)} ORDER BY cn.created_at DESC ${blockSql(offset)}`, datesArgs(dates))).rows), offset);
 }
 
 export async function getCreditNote(ctx: Ctx, id: string) {

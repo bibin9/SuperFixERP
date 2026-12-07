@@ -1,4 +1,6 @@
 import { OlderRows } from "@/components/OlderRows";
+import { ServerDates } from "@/components/ServerDates";
+import { listDates } from "@/lib/list-dates";
 import { offsetOf } from "@/lib/paging";
 import { requireCtx } from "@/lib/session";
 import { listEnquiries, enquiryCounts } from "@/lib/services/enquiries";
@@ -15,7 +17,7 @@ export default async function Enquiries({ searchParams }: { searchParams: Promis
   const chip = sp.status ?? (sp.q ? "all" : "active");
   const status = chip === "all" ? "" : chip;
   const multi = ctx.allBranches || ctx.branchIds.length > 1;
-  const [rows, counts] = await Promise.all([listEnquiries(listScope(ctx), status, sp.q ?? "", offsetOf(sp)), enquiryCounts(listScope(ctx))]);
+  const [rows, counts] = await Promise.all([listEnquiries(listScope(ctx), status, sp.q ?? "", offsetOf(sp), listDates(sp)), enquiryCounts(listScope(ctx))]);
   return (
     <>
       <PageHead title="Enquiries" sub="Every job starts here: enquiry, then quotation, then the customer's approval, then the job card.">
@@ -27,7 +29,7 @@ export default async function Enquiries({ searchParams }: { searchParams: Promis
       {sp.view === "cards" ? (
         <div className="cardgrid">
           {rows.map((e) => (
-            <Link key={e.id} href={e.converted_job_id ? `/jobs/${e.converted_job_id}` : `/enquiries/${e.id}`} className="card lcard">
+            <Link key={e.id} href={e.converted_job_id ? `/jobs/${e.converted_job_id}` : `/enquiries/${e.id}`} className="card lcard" data-date={dt(e.created_at)}>
               <div className="lc-top"><b>{e.doc_no}</b><EnquiryStatus s={e.status} /></div>
               {e.vehicle_id && <div className="lc-car"><Plate v={e} /><span className="muted small">{e.make} {e.model}</span></div>}
               <div className="lc-cust">{e.customer_id ? custName(e) : `${e.contact_name ?? ""} ${e.contact_mobile ?? ""}`}</div>
@@ -40,10 +42,10 @@ export default async function Enquiries({ searchParams }: { searchParams: Promis
       ) : (
       <div className="card">
         <table>
-          <thead><tr><th>No.</th>{multi && <th>Branch</th>}<th>Customer</th><th>Vehicle</th><th>Service asked</th><th>Status</th><th>Next</th></tr></thead>
+          <thead><tr><th>No.</th><th>Date</th>{multi && <th>Branch</th>}<th>Customer</th><th>Vehicle</th><th>Service asked</th><th>Status</th><th>Next</th></tr></thead>
           <tbody>{rows.map((e) => (
             <tr key={e.id}>
-              <td><Link href={`/enquiries/${e.id}`}>{e.doc_no}</Link>{e.overdue && <div className="small" style={{ color: "var(--late)" }}>Follow-up due</div>}</td>{multi && <td>{e.branch_code}</td>}
+              <td><Link href={`/enquiries/${e.id}`}>{e.doc_no}</Link>{e.overdue && <div className="small" style={{ color: "var(--late)" }}>Follow-up due</div>}</td><td className="small">{dt(e.created_at)}</td>{multi && <td>{e.branch_code}</td>}
               <td>{e.customer_id ? custName(e) : `${e.contact_name ?? ""} ${e.contact_mobile ?? ""}`}</td>
               <td className="small">{e.vehicle_id ? <><Plate v={e} /> {e.make} {e.model}</> : <span className="muted">—</span>}</td>
               <td>{e.service_asked}</td>
@@ -56,11 +58,12 @@ export default async function Enquiries({ searchParams }: { searchParams: Promis
               </td>
             </tr>
           ))}
-          {!rows.length && <tr><td colSpan={multi ? 7 : 6} className="muted">No enquiries.</td></tr>}</tbody>
+          {!rows.length && <tr><td colSpan={multi ? 8 : 7} className="muted">No enquiries.</td></tr>}</tbody>
         </table>
       </div>
       )}
       <OlderRows rows={rows} base="/enquiries" sp={sp} />
+      <ServerDates col="Date" />
     </>
   );
 }

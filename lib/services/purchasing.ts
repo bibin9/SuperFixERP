@@ -1,4 +1,5 @@
 import { blockSql, toChunk } from "../paging";
+import { datesSql, datesArgs, type ListDates } from "@/lib/list-dates";
 import type { PoolClient } from "pg";
 import { Ctx, assertCan, can, canSee, redact } from "../access";
 import { withTx } from "../db";
@@ -283,7 +284,7 @@ export async function raiseReorderPo(ctx: Ctx, itemId: string, qty: unknown, sup
   });
 }
 
-export async function listPos(ctx: Ctx, status = "", offset = 0, supplierId = "") {
+export async function listPos(ctx: Ctx, status = "", offset = 0, supplierId = "", dates?: ListDates) {
   assertCan(ctx, "purchasing", "view");
   return toChunk(await withTx(ctx, async (c) => {
     // Client, 4 Dec: the stage (Pending receipt, Pending billing, Billed) and the payment status come with each order.
@@ -294,8 +295,8 @@ export async function listPos(ctx: Ctx, status = "", offset = 0, supplierId = ""
               ${PO_STAGE_COLS}
          FROM purchase_order p JOIN supplier s ON s.id = p.supplier_id JOIN branch b ON b.id = p.branch_id ${PO_STAGE_JOINS}) x
         WHERE ($1 = '' OR x.status = $1 OR x.stage = $1 OR ($1 = 'pending_receipt' AND x.status = 'partly_received'))
-          AND ($2 = '' OR x.supplier_id::text = $2)
-        ORDER BY x.created_at DESC ${blockSql(offset)}`, [status, /^[0-9a-f-]{36}$/i.test(supplierId) ? supplierId : ""])).rows;
+          AND ($2 = '' OR x.supplier_id::text = $2) AND ${datesSql("x.doc_date", 3, "date")}
+        ORDER BY x.created_at DESC ${blockSql(offset)}`, [status, /^[0-9a-f-]{36}$/i.test(supplierId) ? supplierId : "", ...datesArgs(dates)])).rows;
     return redact(ctx, rows, { ...PO_COST, ...PO_PAY_COST }, (r) => r.branch_id as string);
   }), offset);
 }
@@ -708,14 +709,15 @@ export async function unbilledLines(ctx: Ctx, supplierId: string) {
   });
 }
 
-export async function listBills(ctx: Ctx, offset = 0) {
+export async function listBills(ctx: Ctx, offset = 0, dates?: ListDates) {
   assertCan(ctx, "purchasing", "view");
   return toChunk(await withTx(ctx, async (c) => {
     const rows = (await c.query(
       `SELECT sb.*, s.name_en supplier_name, b.code branch_code,
               CASE WHEN sb.status <> 'posted' THEN NULL WHEN sb.paid_amount >= sb.grand_total THEN 'paid' WHEN sb.paid_amount > 0 THEN 'partly_paid' ELSE 'unpaid' END pay_status
          FROM supplier_bill sb JOIN supplier s ON s.id = sb.supplier_id JOIN branch b ON b.id = sb.branch_id
-        ORDER BY sb.created_at DESC ${blockSql(offset)}`)).rows;
+        WHERE ${datesSql("sb.invoice_date", 1, "date")}
+        ORDER BY sb.created_at DESC ${blockSql(offset)}`, datesArgs(dates))).rows;
     return redact(ctx, rows, PO_COST, (r) => r.branch_id as string);
   }), offset);
 }

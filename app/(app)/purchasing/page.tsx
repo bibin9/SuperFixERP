@@ -1,4 +1,6 @@
 import { OlderRows } from "@/components/OlderRows";
+import { ServerDates } from "@/components/ServerDates";
+import { listDates } from "@/lib/list-dates";
 import { QuickAdd } from "@/components/QuickAdd";
 import { quickSpec } from "@/lib/services/quick-add";
 import { offsetOf } from "@/lib/paging";
@@ -22,12 +24,12 @@ const STAGES = ["pending_receipt", "pending_billing", "billed"];
 export default async function Pos({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
   const sp = await searchParams;
-  const [rows, m] = await Promise.all([listPos(listScope(ctx), sp.status ?? "", offsetOf(sp), sp.supplier ?? ""), masters(ctx)]);
+  const [rows, m] = await Promise.all([listPos(listScope(ctx), sp.status ?? "", offsetOf(sp), sp.supplier ?? "", listDates(sp)), masters(ctx)]);
   const qs = await quickSpec(ctx, "suppliers");
   const here = ctx.currentBranchId;
   const locs = m.branches.filter((x: { id: string }) => x.id === here || can(ctx, "purchasing", "create", x.id));
   // UAT, 3 Dec: with no orders at all, lead with what the screen is for and the next step; filters and headers come with records.
-  const none = !rows.length && !sp.status && !sp.page && !sp.supplier;
+  const none = !rows.length && !sp.status && !sp.page && !sp.supplier && !sp.from && !sp.to;
   return (
     <>
       <PageHead title="Purchase orders" sub="Pick the supplier, add the lines and press Save order: the order is ready to send and to receive.">
@@ -69,18 +71,19 @@ export default async function Pos({ searchParams }: { searchParams: Promise<Reco
         {STAGES.map((s) => <Link key={s} className={sp.status === s ? "on" : ""} href={`/purchasing?status=${s}`}>{PO_STAGE_LABEL[s]}</Link>)}</div>
       <div className="card">
         <table>
-          <thead><tr><th>Order</th><th>Branch</th><th>Supplier</th><th>Status</th><th>Payment</th><th className="num">Received</th><th className="num">Total incl. VAT</th><th>Delivery</th><th><span className="vh">Actions</span></th></tr></thead>
+          <thead><tr><th>Order</th><th>Date</th><th>Branch</th><th>Supplier</th><th>Status</th><th>Payment</th><th className="num">Received</th><th className="num">Total incl. VAT</th><th>Delivery</th><th><span className="vh">Actions</span></th></tr></thead>
           <tbody>{rows.map((p) => (
-            <tr key={p.id}><td><Link href={`/purchasing/${p.id}`}>{p.doc_no}</Link></td><td>{p.branch_code}</td><td>{p.supplier_name}</td>
+            <tr key={p.id}><td><Link href={`/purchasing/${p.id}`}>{p.doc_no}</Link></td><td className="small">{p.doc_date ? d(String(p.doc_date).slice(0, 10)) : ""}</td><td>{p.branch_code}</td><td>{p.supplier_name}</td>
               <td>{/* Client, 4 Dec: Pending receipt, Pending billing and Billed in place of approved and received. */}<Status s={p.stage ?? p.status} text={PO_STAGE_LABEL[p.stage]} /></td>
               <td>{p.pay_status ? <Status s={p.pay_status} text={PAY_STATUS_LABEL[p.pay_status]} /> : Number(p.advance_paid ?? 0) > 0 ? <span className="pill violet">Advance paid</span> : <span className="muted small">—</span>}</td>
               <td className="num">{D(p.received).toString()} of {D(p.ordered).toString()}</td><td className="num">{"grand_total" in p ? <Money v={p.grand_total} /> : <span className="muted">hidden</span>}</td>
               <td className="small">{p.delivery_date ? d(new Date(p.delivery_date).toISOString().slice(0, 10)) : "—"}</td>
               <td>{["approved", "partly_received"].includes(p.status) && (can(ctx, "stock", "create", p.branch_id) || can(ctx, "purchasing", "edit", p.branch_id)) && <Link className="btn sm green" href={`/purchasing/${p.id}#receive`}>Receive into stock</Link>}</td></tr>
-          ))}{!rows.length && <tr><td colSpan={9} className="muted">No purchase orders.</td></tr>}</tbody>
+          ))}{!rows.length && <tr><td colSpan={10} className="muted">No purchase orders.</td></tr>}</tbody>
         </table>
       </div>
       <OlderRows rows={rows} base="/purchasing" sp={sp} />
+      <ServerDates col="Date" />
       </>}
     </>
   );
