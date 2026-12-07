@@ -7,8 +7,8 @@ import { offsetOf } from "@/lib/paging";
 import { requireCtx } from "@/lib/session";
 import { listBills, PAY_STATUS_LABEL } from "@/lib/services/purchasing";
 import { masters } from "@/lib/services/masters";
-import { can, listScope } from "@/lib/access";
-import { Flash, Link, Money, PageHead, Status, d } from "@/components/ui";
+import { can, listScope, suppOk } from "@/lib/access";
+import { Flash, Link, Money, PageHead, Status, d, SuppLink } from "@/components/ui";
 import { PurchTabs } from "@/components/PurchTabs";
 
 export default async function Bills({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
@@ -32,7 +32,7 @@ export default async function Bills({ searchParams }: { searchParams: Promise<Re
         <table>
           <thead><tr><th>Bill</th><th>Supplier</th><th>Their invoice</th><th>Date</th><th>Match</th><th>Status</th><th>Payment</th><th className="num">Total</th><th>Due</th></tr></thead>
           <tbody>{rows.map((b) => (
-            <tr key={b.id}><td><Link href={`/purchasing/bills/${b.id}`}>{b.doc_no}</Link><div className="small muted">{b.branch_code}</div></td><td>{b.supplier_name}</td><td>{b.supplier_invoice_no}</td><td className="small">{b.invoice_date ? d(String(b.invoice_date).slice(0, 10)) : ""}</td>
+            <tr key={b.id}><td><Link href={`/purchasing/bills/${b.id}`}>{b.doc_no}</Link><div className="small muted">{b.branch_code}</div></td><td><SuppLink id={b.supplier_id} ok={suppOk(ctx)}>{b.supplier_name}</SuppLink></td><td>{b.supplier_invoice_no}</td><td className="small">{b.invoice_date ? d(String(b.invoice_date).slice(0, 10)) : ""}</td>
               <td><Status s={b.match_status} /></td><td><Status s={b.status} /></td><td>{b.pay_status ? <Status s={b.pay_status} text={PAY_STATUS_LABEL[b.pay_status]} /> : <span className="muted small">—</span>}</td><td className="num">{"grand_total" in b ? <Money v={b.grand_total} /> : <span className="muted">hidden</span>}</td>
               <td className="small">{b.due_date ? d(new Date(b.due_date).toISOString().slice(0, 10)) : ""}</td></tr>
           ))}{!rows.length && <tr><td colSpan={9} className="muted">No supplier bills yet.</td></tr>}</tbody>

@@ -2,7 +2,8 @@ import { requireCtx } from "@/lib/session";
 import { unbilledLines, supplierImportInfo } from "@/lib/services/purchasing";
 import { masters } from "@/lib/services/masters";
 import { billAction } from "@/app/actions-ops";
-import { Flash, Money, PageHead } from "@/components/ui";
+import { Flash, Money, PageHead, ItemLink } from "@/components/ui";
+import { can } from "@/lib/access";
 import { PurchTabs } from "@/components/PurchTabs";
 import { today } from "@/lib/services/stock";
 import { D } from "@/lib/money";
@@ -36,7 +37,7 @@ export default async function NewBill({ searchParams }: { searchParams: Promise<
         {open.length > 1 && <BulkSet kind="fill" prefix="bq[" testId="bulk-bill-lines" title="Billed qty:" buttons={[{ label: "Bill every open line in full", value: "full" }, { label: "Clear", value: "clear" }]} />}
         <table><thead><tr><th>Receipt</th><th>Item</th><th className="num">Open qty</th><th className="num">Received at</th><th>Billed qty</th><th>Bill unit price</th></tr></thead>
           <tbody>{open.map((l) => (
-            <tr key={l.id}><td>{l.grn_no}<div className="small muted">{l.po_no}</div></td><td>{l.part_no}<div className="small muted">{l.description}</div><ItemTag t={tagOf(tags, l)} /></td>
+            <tr key={l.id}><td>{l.grn_no}<div className="small muted">{l.po_no}</div></td><td><ItemLink id={l.item_id} ok={can(ctx, "stock", "view")}>{l.part_no}</ItemLink><div className="small muted">{l.description}</div><ItemTag t={tagOf(tags, l)} /></td>
               <td className="num">{D(l.open_qty).toString()}</td><td className="num">{"unit_cost" in l ? <Money v={l.unit_cost} /> : "—"}</td>
               <td><input name={`bq[${l.id}]`} placeholder={D(l.open_qty).toString()} defaultValue={fill(l) ? D(l.open_qty).toString() : ""} style={{ width: 90, minWidth: 70 }} /></td>
               <td><input name={`bp[${l.id}]`} defaultValue={"unit_cost" in l ? D(l.unit_cost).toString() : ""} style={{ width: 110, minWidth: 80 }} /></td></tr>

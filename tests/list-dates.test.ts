@@ -41,7 +41,7 @@ test("every long list keeps only rows inside From and To, and is unchanged witho
     ["jobs", (d) => listJobs(yousef, "", "", 0, d), "created_at"],
     ["enquiries", (d) => listEnquiries(yousef, "", "", 0, d), "created_at"],
     ["quotations", (d) => listQuotations(yousef, "", "", 0, d), "created_at"],
-    ["customers", (d) => listCustomers(admin, "", 0, d), "created_at"],
+    ["customers", (d) => listCustomers(admin, "", 0, "active", d), "created_at"],
     ["invoices", (d) => listInvoices(admin, {}, 0, d), "doc_date"],
     ["advances", (d) => listAdvances(admin, undefined, 0, d), "created_at"],
     ["credit notes", (d) => listCreditNotes(admin, 0, d), "created_at"],

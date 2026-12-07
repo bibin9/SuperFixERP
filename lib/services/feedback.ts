@@ -56,7 +56,7 @@ export async function listFeedback(ctx: Ctx, filter = "") {
   if (!canAnywhere(ctx, "jobs", "view")) throw forbidden();
   return withTx(ctx, async (c) => {
     const rows = (await c.query(
-      `SELECT f.*, j.doc_no, b.code branch_code, c.customer_type, c.title, c.first_name, c.last_name, c.company_name, c.mobile, u.full_name followed_by_name
+      `SELECT f.*, j.doc_no, b.code branch_code, c.customer_type, c.title, c.first_name, c.last_name, c.company_name, c.mobile, u.full_name followed_by_name, c.id cust_id
          FROM job_feedback f JOIN job_card j ON j.id = f.job_card_id JOIN branch b ON b.id = f.branch_id JOIN customer c ON c.id = j.customer_id
          LEFT JOIN app_user u ON u.id = f.followed_up_by
         WHERE ($1 = '' OR ($1 = 'low' AND f.rating <= 2 AND f.followed_up_at IS NULL) OR ($1 = 'waiting' AND f.rating IS NULL))

@@ -1,7 +1,8 @@
+import { can } from "@/lib/access";
 import { requireCtx } from "@/lib/session";
 import { getComplaint } from "@/lib/services/complaints";
 import { workComplaintAction } from "@/app/actions-front";
-import { Flash, Link, PageHead, d, dt } from "@/components/ui";
+import { Flash, Link, PageHead, d, dt, CustLink } from "@/components/ui";
 
 export default async function ComplaintPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
@@ -12,7 +13,7 @@ export default async function ComplaintPage({ params, searchParams }: { params: 
   const hidden = <input type="hidden" name="id" value={k.id} />;
   return (
     <>
-      <PageHead title={`Complaint ${k.doc_no}`} sub={`${k.customer_name} · ${k.mobile} · ${k.branch_name}`}>
+      <PageHead title={`Complaint ${k.doc_no}`} sub={<><CustLink id={k.customer_id} ok={can(ctx, "customers", "view")}>{k.customer_name}</CustLink>{` · ${k.mobile} · ${k.branch_name}`}</>}>
         {closed ? <span className="pill green">Closed</span> : <span className={`pill ${k.overdue ? "red" : "amber"}`}>{k.overdue ? "Overdue" : k.status === "open" ? "Open" : "In progress"}</span>}
       </PageHead>
       <Flash sp={sp} />

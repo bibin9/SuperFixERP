@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { requireCtx } from "@/lib/session";
 import { dashboard, myDay, procurementCounts } from "@/lib/services/home";
 import { Icon } from "@/components/Icon";
-import { custName } from "@/components/ui";
+import { custName, CustLink } from "@/components/ui";
 import { whatsappAction } from "@/app/actions";
 import { canSee, roleAt, can, canAnywhere } from "@/lib/access";
 import { Link, Money, Status, dt, PageHead } from "@/components/ui";
@@ -12,6 +12,7 @@ import { homeBoards } from "@/lib/services/workshop";
 export default async function Home({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
   const sp = await searchParams;
+  const custOk = can(ctx, "customers", "view");
   // Owner and branch manager start on the owner dashboard; Home stays one click away (?home=1).
   // UAT, 3 Dec: nobody is sent to the owner dashboard any more; Home is the clean page with the shortcuts.
   // UAT, 2 Dec: a branch user starts on a clean page with three shortcuts, nothing else.
@@ -58,25 +59,25 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
         <div className="needs-head"><h2>Needs you now</h2><span className="muted small">Each line has one button: the next thing to do</span></div>
         <div className="grid2 needs">
           {can(ctx, "customers", "view") && <Panel icon="phone" tone="red" title="Reply or call back" n={m.callBack.length} empty="No follow-ups due today.">
-            {m.callBack.map((e) => <Row key={e.id} title={e.customer_id ? custName(e) : e.contact_name ?? e.doc_no} tag={e.customer_type === "company" ? "Company" : undefined}
+            {m.callBack.map((e) => <Row key={e.id} title={e.customer_id ? <CustLink id={e.cust_id} ok={custOk}>{custName(e)}</CustLink> : e.contact_name ?? e.doc_no} tag={e.customer_type === "company" ? "Company" : undefined}
               sub={<>{e.service_asked} · follow up <span style={e.overdue ? { color: "var(--late)" } : undefined}>{dt(e.follow_up_at)}</span></>}>
               <Link className="btn sm" href={`/enquiries/${e.id}`}>Open</Link></Row>)}
           </Panel>}
           {can(ctx, "customers", "view") && <Panel icon="chat" tone="violet" title="Waiting for customer OK" n={m.waiting.length} empty="No quotations waiting.">
-            {m.waiting.map((q) => <Row key={q.id} title={<>{q.job_no ?? q.doc_no} · {custName(q)}</>} sub={<>{q.make} {q.model} {q.model_year ?? ""} · quotation sent {dt(q.sent_at)}, no answer yet</>}>
+            {m.waiting.map((q) => <Row key={q.id} title={<>{q.job_no ?? q.doc_no} · <CustLink id={q.cust_id} ok={custOk}>{custName(q)}</CustLink></>} sub={<>{q.make} {q.model} {q.model_year ?? ""} · quotation sent {dt(q.sent_at)}, no answer yet</>}>
               <Link className="btn sm" href={q.job_id ? `/jobs/${q.job_id}` : `/enquiries/${q.enquiry_id}`}>Open</Link></Row>)}
           </Panel>}
           {m.toCreate.length > 0 && <Panel icon="job" tone="blue" title="Approved, create the job card" n={m.toCreate.length} empty="">
-            {m.toCreate.map((e) => <Row key={e.id} title={<>{e.doc_no} · {custName(e)}</>} sub={<>{e.make} {e.model} · {e.service_asked}</>}>
+            {m.toCreate.map((e) => <Row key={e.id} title={<>{e.doc_no} · <CustLink id={e.cust_id} ok={custOk}>{custName(e)}</CustLink></>} sub={<>{e.make} {e.model} · {e.service_asked}</>}>
               <Link className="btn sm" href={`/enquiries/${e.id}`}>Create job card</Link></Row>)}
           </Panel>}
           {can(ctx, "jobs", "view") && <Panel icon="check" tone="green" title="Ready for the customer" n={m.ready.length} empty="No cars waiting for collection.">
-            {m.ready.map((j) => <Row key={j.id} title={<>{j.doc_no} · {custName(j)}</>} sub={<>{j.make} {j.model} {j.model_year ?? ""} · {j.invoiced ? "invoiced, hand over the car" : "tell the customer and make the invoice"}</>}>
+            {m.ready.map((j) => <Row key={j.id} title={<>{j.doc_no} · <CustLink id={j.cust_id} ok={custOk}>{custName(j)}</CustLink></>} sub={<>{j.make} {j.model} {j.model_year ?? ""} · {j.invoiced ? "invoiced, hand over the car" : "tell the customer and make the invoice"}</>}>
               {can(ctx, "jobs", "edit") && <form action={whatsappAction}><input type="hidden" name="job_id" value={j.id} /><input type="hidden" name="event" value="car_ready" /><input type="hidden" name="$back" value={`/jobs/${j.id}`} /><button className="btn sm ghost">Car ready</button></form>}
               <Link className="btn sm" href={j.invoiced ? `/jobs/${j.id}` : `/jobs/${j.id}/invoice`}>{j.invoiced ? "Deliver" : "Invoice"}</Link></Row>)}
           </Panel>}
           {can(ctx, "jobs", "view") && <Panel icon="alert" tone="red" title="Running late, tell the customer" n={m.late.length} empty="Nothing late.">
-            {m.late.map((j) => <Row key={j.id} title={<>{j.doc_no} · {custName(j)}</>} sub={<>Promised {dt(j.promised_at)} · <Status s={j.status} /></>}>
+            {m.late.map((j) => <Row key={j.id} title={<>{j.doc_no} · <CustLink id={j.cust_id} ok={custOk}>{custName(j)}</CustLink></>} sub={<>Promised {dt(j.promised_at)} · <Status s={j.status} /></>}>
               <Link className="btn sm" href={`/jobs/${j.id}#newtime`}>Send new time</Link></Row>)}
           </Panel>}
         </div>

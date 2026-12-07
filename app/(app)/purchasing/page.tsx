@@ -8,12 +8,12 @@ import { today } from "@/lib/services/stock";
 import { requireCtx } from "@/lib/session";
 import { listPos } from "@/lib/services/purchasing";
 import { masters } from "@/lib/services/masters";
-import { can, listScope } from "@/lib/access";
+import { can, listScope, suppOk } from "@/lib/access";
 import { createPoWithLinesAction } from "@/app/actions-ops";
 import { PoLineRows } from "@/components/PoLineRows";
 import { canSee } from "@/lib/access";
 import { PO_STAGE_LABEL, PAY_STATUS_LABEL } from "@/lib/services/purchasing";
-import { Flash, Link, Money, PageHead, Status, d, label } from "@/components/ui";
+import { Flash, Link, Money, PageHead, Status, d, label, SuppLink } from "@/components/ui";
 import { PurchTabs } from "@/components/PurchTabs";
 import { D } from "@/lib/money";
 
@@ -73,7 +73,7 @@ export default async function Pos({ searchParams }: { searchParams: Promise<Reco
         <table>
           <thead><tr><th>Order</th><th>Date</th><th>Branch</th><th>Supplier</th><th>Status</th><th>Payment</th><th className="num">Received</th><th className="num">Total incl. VAT</th><th>Delivery</th><th><span className="vh">Actions</span></th></tr></thead>
           <tbody>{rows.map((p) => (
-            <tr key={p.id}><td><Link href={`/purchasing/${p.id}`}>{p.doc_no}</Link></td><td className="small">{p.doc_date ? d(String(p.doc_date).slice(0, 10)) : ""}</td><td>{p.branch_code}</td><td>{p.supplier_name}</td>
+            <tr key={p.id}><td><Link href={`/purchasing/${p.id}`}>{p.doc_no}</Link></td><td className="small">{p.doc_date ? d(String(p.doc_date).slice(0, 10)) : ""}</td><td>{p.branch_code}</td><td><SuppLink id={p.supplier_id} ok={suppOk(ctx)}>{p.supplier_name}</SuppLink></td>
               <td>{/* Client, 4 Dec: Pending receipt, Pending billing and Billed in place of approved and received. */}<Status s={p.stage ?? p.status} text={PO_STAGE_LABEL[p.stage]} /></td>
               <td>{p.pay_status ? <Status s={p.pay_status} text={PAY_STATUS_LABEL[p.pay_status]} /> : Number(p.advance_paid ?? 0) > 0 ? <span className="pill violet">Advance paid</span> : <span className="muted small">—</span>}</td>
               <td className="num">{D(p.received).toString()} of {D(p.ordered).toString()}</td><td className="num">{"grand_total" in p ? <Money v={p.grand_total} /> : <span className="muted">hidden</span>}</td>

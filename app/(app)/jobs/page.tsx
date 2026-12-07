@@ -5,7 +5,7 @@ import { offsetOf } from "@/lib/paging";
 import { requireCtx } from "@/lib/session";
 import { listJobs, jobCounts, STATUS_LABEL } from "@/lib/services/jobs";
 import { can, listScope } from "@/lib/access";
-import { Flash, Link, PageHead, Status, custName, Plate, dt } from "@/components/ui";
+import { Flash, Link, PageHead, Status, custName, Plate, dt, CustLink } from "@/components/ui";
 import { ListToolbar } from "@/components/ListToolbar";
 
 const STATUSES = ["active", "all", "approved", "awaiting_parts", "in_progress", "quality_check", "ready", "invoiced", "closed", "late"];
@@ -49,7 +49,7 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<Rec
           <table>
             <thead><tr><th>Job</th><th>Date</th>{multi && <th>Branch</th>}<th>Vehicle</th><th>Customer</th><th>Technicians</th><th className="num">Std / actual</th><th className="num">Value</th><th>Status</th><th>Promised</th></tr></thead>
             <tbody>{rows.map((j) => (
-              <tr key={j.id}><td><Link href={`/jobs/${j.id}`}>{j.doc_no}</Link></td><td className="small">{dt(j.created_at)}</td>{multi && <td>{j.branch_code}</td>}<td><Plate v={j} /> {j.make} {j.model}</td><td>{custName(j)}</td>
+              <tr key={j.id}><td><Link href={`/jobs/${j.id}`}>{j.doc_no}</Link></td><td className="small">{dt(j.created_at)}</td>{multi && <td>{j.branch_code}</td>}<td><Plate v={j} /> {j.make} {j.model}</td><td><CustLink id={j.customer_id} ok={can(ctx, "customers", "view")}>{custName(j)}</CustLink></td>
                 <td className="small">{j.techs ?? <span className="muted">Not assigned</span>}</td>
                 <td className="num small"><Hours std={j.std_h} act={j.actual_h} /></td>
                 <td className="num">{j.value == null ? "" : Number(j.value).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>

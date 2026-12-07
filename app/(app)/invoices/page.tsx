@@ -4,7 +4,7 @@ import { listDates } from "@/lib/list-dates";
 import { offsetOf } from "@/lib/paging";
 import { requireCtx } from "@/lib/session";
 import { listInvoices } from "@/lib/services/billing";
-import { Link, Money, PageHead, Status, d } from "@/components/ui";
+import { Link, Money, PageHead, Status, d, CustLink } from "@/components/ui";
 import { BillingTabs } from "@/components/BillingTabs";
 import { can, canAnywhere, listScope } from "@/lib/access";
 import { forbidden } from "@/lib/errors";
@@ -37,7 +37,7 @@ export default async function Invoices({ searchParams }: { searchParams: Promise
             const open = Number(r.open_amount) > 0;
             const overdue = open && ymd(r.due_date) < today;
             return (
-              <tr key={r.id}><td><Link href={`/invoices/${r.id}`}>{r.doc_no}</Link></td><td>{d(ymd(r.doc_date))}</td><td>{r.branch_code}</td><td>{r.bill_to_name}</td>
+              <tr key={r.id}><td><Link href={`/invoices/${r.id}`}>{r.doc_no}</Link></td><td>{d(ymd(r.doc_date))}</td><td>{r.branch_code}</td><td><CustLink id={r.customer_id} ok={can(ctx, "customers", "view")}>{r.bill_to_name}</CustLink></td>
                 <td>{r.job_no ?? (r.source === "counter" ? "Counter" : "")}</td><td className="small">{r.invoice_kind === "simplified" ? "Simplified" : "Tax"}{r.bill_to_type === "fleet" ? " · fleet" : ""}</td>
                 <td className="num"><Money v={r.grand_total} /></td><td className="num"><Money v={r.open_amount} /></td>
                 <td>{open ? <Status s={overdue ? "overdue" : "open"} /> : <Status s="settled" />} <span className="small">{d(ymd(r.due_date))}</span></td></tr>);

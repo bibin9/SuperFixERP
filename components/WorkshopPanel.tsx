@@ -12,7 +12,7 @@ import { assignAction, assignLinesAction, correctClockAction, partRequestAction,
 import { ExtraWorkButton } from "@/components/ExtraWorkButton";
 import { SignaturePad } from "@/components/SignaturePad";
 import { ConfirmButton } from "@/components/ConfirmButton";
-import { Status, dt, label, custName } from "@/components/ui";
+import { Status, dt, label, custName, ItemLink } from "@/components/ui";
 import { Popup } from "@/components/Popup";
 import { BulkSet } from "@/components/BulkSet";
 import type { QuickSpec } from "@/lib/services/quick-add";
@@ -108,7 +108,7 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, quick, canAddUse
       {/* Part requests and the quality check show only when there is something in them (UAT, 2 Dec: empty boxes). */}
       {(w.requests.length > 0 || (active && techOn)) && <div className={w.requests.length ? "card" : "popbtns"} id="part-requests">{w.requests.length > 0 && <h2>Part requests</h2>}
           {w.requests.map((r) => { const st = PR_STAGE[r.stage] ?? PR_STAGE.to_quote; const undecided = PR_UNDECIDED.includes(r.stage) && ["open", "needs_quote"].includes(r.status); return (
-            <div key={r.id} className="small" style={{ padding: "6px 0", borderBottom: "1px solid var(--line, #eee)" }}><b>{r.part_no ? `${r.part_no} · ${r.item_desc ?? ""}` : r.description}</b> × {Number(r.qty)} · asked by {r.requested_name} <span className="muted">{dt(r.requested_at)}</span>{r.note && <> · {r.note}</>}
+            <div key={r.id} className="small" style={{ padding: "6px 0", borderBottom: "1px solid var(--line, #eee)" }}><b>{r.part_no ? <ItemLink id={r.item_id} ok={can(ctx, "stock", "view")}>{`${r.part_no} · ${r.item_desc ?? ""}`}</ItemLink> : r.description}</b> × {Number(r.qty)} · asked by {r.requested_name} <span className="muted">{dt(r.requested_at)}</span>{r.note && <> · {r.note}</>}
               <div><span className={`pill ${st.tone}`}>{undecided || r.status === "follow_up" ? "Next: " : ""}{undecided && !active ? "Not quoted. Decide it before the car is handed over" : st.advisor}</span>{r.stage === "to_quote" && active && <> <a href="#new-line">Add it</a></>}
                 {r.status === "follow_up" && <span className="muted"> · owner {r.follow_up_name ?? "-"}, since {dt(r.follow_up_at)}{r.outcome_note ? ` · ${r.outcome_note}` : ""}</span>}
                 {["not_needed", "issued", "cancelled"].includes(r.status) && (r.closed_name || r.outcome_note) && <span className="muted"> · {[r.closed_name, r.closed_at && dt(r.closed_at), r.outcome_note].filter(Boolean).join(" · ")}</span>}</div>

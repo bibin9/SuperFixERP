@@ -49,7 +49,7 @@ export async function findSerial(ctx: Ctx, q: string) {
   if (s.length < 3) return [];
   return withTx(ctx, async (c) => (await c.query(
     `SELECT ps.serial_no, ps.fitted_on, ps.warranty_until, ps.warranty_until >= current_date under_warranty, i.part_no, i.description,
-            j.id job_id, j.doc_no job_no, v.plate_code, v.plate_number, v.make, v.model,
+            j.id job_id, j.doc_no job_no, v.plate_code, v.plate_number, v.make, v.model, ps.customer_id, i.id item_id,
             coalesce(cu.company_name, concat_ws(' ', cu.first_name, cu.last_name)) customer_name
        FROM part_serial ps JOIN item i ON i.id = ps.item_id LEFT JOIN job_card j ON j.id = ps.job_card_id
        LEFT JOIN vehicle v ON v.id = ps.vehicle_id LEFT JOIN customer cu ON cu.id = ps.customer_id

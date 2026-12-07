@@ -12,7 +12,7 @@ import { can, canAnywhere, fieldLevel } from "@/lib/access";
 import { addSuggestedAction } from "@/app/actions";
 import { createJobFromQuoteAction, addComplaintWorkAction, deferConcernAction, linkConcernAction } from "@/app/actions-quote";
 import { WorkLines, QuotationPanel, SaveQuoteForm, needsSave, quoteIsCurrent } from "@/components/WorkPanel";
-import { Flash, Link, Money, PageHead, Status, custName, plate, dt } from "@/components/ui";
+import { Flash, Link, Money, PageHead, Status, custName, plate, dt, CustLink, ItemLink } from "@/components/ui";
 import { ManualMessage } from "@/components/ManualMessage";
 import { StepLinks } from "@/components/StepLinks";
 import { Popup } from "@/components/Popup";
@@ -105,7 +105,7 @@ export default async function QuotationPage({ params, searchParams }: { params: 
     && quoteIsCurrent(lines, quotationLines.filter((x: { quotation_id: string }) => x.quotation_id === latestQ.id));
   return (
     <>
-      <PageHead title={`Quotation ${q.doc_no}`} sub={`${e.customer_id ? custName(e) : ""}${e.vehicle_id ? ` · ${plate(e)} · ${e.make} ${e.model}` : ""} · ${e.branch_name}`}>
+      <PageHead title={`Quotation ${q.doc_no}`} sub={<>{e.customer_id ? <CustLink id={e.customer_id} ok={can(ctx, "customers", "view")}>{custName(e)}</CustLink> : ""}{`${e.vehicle_id ? ` · ${plate(e)} · ${e.make} ${e.model}` : ""} · ${e.branch_name}`}</>}>
         {concernFirst ? <span className="pill amber">Concern to resolve</span> : <Status s={shown} />}
         <Link className="btn ghost sm" href={`/enquiries/${e.id}`}>Enquiry {e.doc_no}</Link>
         {view.job && <Link className="btn ghost sm" href={`/jobs/${view.job.id}`}>Job card {view.job.doc_no}</Link>}
@@ -187,15 +187,15 @@ export default async function QuotationPage({ params, searchParams }: { params: 
               <span className="small muted">The service and parts set up for that complaint are added, each marked for it. Change them in the table.</span>
             </form>
           )}
-          {!converted && <WorkLines tags={tags} save={showSave ? <SaveQuoteForm enquiryId={e.id} back={back} discountEdit={fieldLevel(ctx, "discount", b) === "edit"} isJob={false} q={quotations[0]} next={action} saved={saved} /> : null} quick={quick} owner={{ kind: "enquiry", id: e.id }} back={back} lines={lines} m={m} canEdit={canQuote} canSeePrices={canSeePrices}
+          {!converted && <WorkLines itemLinks={can(ctx, "stock", "view")} tags={tags} save={showSave ? <SaveQuoteForm enquiryId={e.id} back={back} discountEdit={fieldLevel(ctx, "discount", b) === "edit"} isJob={false} q={quotations[0]} next={action} saved={saved} /> : null} quick={quick} owner={{ kind: "enquiry", id: e.id }} back={back} lines={lines} m={m} canEdit={canQuote} canSeePrices={canSeePrices}
             discountEdit={fieldLevel(ctx, "discount", b) === "edit"} priceEdit={fieldLevel(ctx, "selling_price", b) === "edit"} open={open} requests={requests} deferred={deferred} />}
-          <QuotationPanel tags={tags} enquiryId={e.id} back={back} origin={origin} quotations={quotations} quotationLines={quotationLines} lines={lines}
+          <QuotationPanel itemLinks={can(ctx, "stock", "view")} tags={tags} enquiryId={e.id} back={back} origin={origin} quotations={quotations} quotationLines={quotationLines} lines={lines}
             canEdit={canQuote && open} canSeePrices={canSeePrices} discountEdit={fieldLevel(ctx, "discount", b) === "edit"} open={open && !converted} isJob={false} saveBelowLines={!converted} linesShown={!converted} />
         </>
       ) : (
         <div className="card"><h2>Lines on {q.doc_no}</h2>
           <table><thead><tr><th>#</th><th>Line</th><th>For customer request</th><th className="num">Qty</th>{canSeePrices && <th className="num">Total</th>}<th>Customer</th></tr></thead>
-            <tbody>{view.lines.map((l) => <tr key={l.id}><td>{l.line_no}</td><td>{l.description}<ItemTag t={tagOf(tags, l)} /></td><td className="small">{l.for_request ?? "—"}</td><td className="num">{D(l.qty).toString()}</td>{canSeePrices && <td className="num"><Money v={l.line_total} /></td>}<td><Status s={l.decision} /></td></tr>)}
+            <tbody>{view.lines.map((l) => <tr key={l.id}><td>{l.line_no}</td><td><ItemLink id={l.link_item_id} ok={can(ctx, "stock", "view")}>{l.description}</ItemLink><ItemTag t={tagOf(tags, l)} /></td><td className="small">{l.for_request ?? "—"}</td><td className="num">{D(l.qty).toString()}</td>{canSeePrices && <td className="num"><Money v={l.line_total} /></td>}<td><Status s={l.decision} /></td></tr>)}
               {!view.lines.length && <tr><td colSpan={6} className="muted">No lines.</td></tr>}</tbody></table>
         </div>
       )}

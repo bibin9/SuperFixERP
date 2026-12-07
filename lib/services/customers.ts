@@ -19,22 +19,23 @@ async function country(c: PoolClient, code: string) {
   return r.rows[0];
 }
 
-export async function listCustomers(ctx: Ctx, q = "", offset = 0, dates?: ListDates) {
+/** `show`: active customers (the default, as before), the inactive ones, or all (client, 7 Dec: Active / Inactive). */
+export async function listCustomers(ctx: Ctx, q = "", offset = 0, show: "active" | "inactive" | "all" = "active", dates?: ListDates) {
   assertCan(ctx, "customers", "view");
   return toChunk(await withTx(ctx, async (c) => (await c.query(
     `WITH page AS (
-       SELECT id, customer_no, customer_type, is_walk_in, title, first_name, last_name, company_name, mobile, email, created_at
-         FROM customer WHERE active AND ($1 = '' OR customer_no ILIKE '%'||$1||'%' OR first_name ILIKE '%'||$1||'%' OR last_name ILIKE '%'||$1||'%'
+       SELECT id, customer_no, customer_type, is_walk_in, title, first_name, last_name, company_name, mobile, email, created_at, active
+         FROM customer WHERE ($2 = 'all' OR active = ($2 = 'active')) AND ($1 = '' OR customer_no ILIKE '%'||$1||'%' OR first_name ILIKE '%'||$1||'%' OR last_name ILIKE '%'||$1||'%'
              OR company_name ILIKE '%'||$1||'%' OR (regexp_replace($1,'\\D','','g') <> '' AND mobile LIKE '%'||regexp_replace($1,'\\D','','g')||'%'))
-          AND ${datesSql("created_at", 2)}
+          AND ${datesSql("created_at", 3)}
         ORDER BY created_at DESC ${blockSql(offset)})
      -- Vehicles are counted for the 100 customers on the page only, in one pass (PERF-SQL-01).
-     SELECT p.id, p.customer_no, p.customer_type, p.is_walk_in, p.title, p.first_name, p.last_name, p.company_name, p.mobile, p.email,
+     SELECT p.id, p.customer_no, p.customer_type, p.is_walk_in, p.title, p.first_name, p.last_name, p.company_name, p.mobile, p.email, p.active,
             coalesce(n.vehicles, 0) vehicles, p.created_at
        FROM page p
        LEFT JOIN (SELECT owner_customer_id, count(*) vehicles FROM vehicle WHERE owner_customer_id IN (SELECT id FROM page) GROUP BY 1) n
          ON n.owner_customer_id = p.id
-      ORDER BY p.created_at DESC`, [q.trim(), ...datesArgs(dates)],
+      ORDER BY p.created_at DESC`, [q.trim(), show, ...datesArgs(dates)],
   )).rows), offset);
 }
 
@@ -270,6 +271,23 @@ export async function addDriver(ctx: Ctx, customerId: string, f: Record<string, 
 }
 
 /** Takes a driver off the approved list (or puts them back). */
+/**
+ * Client, 7 Dec: a customer is made inactive (kept with all their history, but no longer offered for new work) or active again.
+ * A merged customer stays inactive: their records are on the customer they were merged into.
+ */
+export async function setCustomerActive(ctx: Ctx, id: string, active: boolean) {
+  assertCan(ctx, "customers", "edit");
+  return withTx(ctx, async (c) => {
+    const cu = (await c.query("SELECT id, active, is_walk_in, merged_into FROM customer WHERE id = $1 FOR UPDATE", [id])).rows[0];
+    if (!cu) throw notFound("Customer");
+    if (cu.is_walk_in) throw invalid("The walk-in customer is always active.");
+    if (active && cu.merged_into) throw invalid("This customer was merged into another one and stays inactive.");
+    if (cu.active === active) return;
+    await c.query("UPDATE customer SET active = $2, version = version + 1 WHERE id = $1", [id, active]);
+    await audit(c, ctx, "customer", id, active ? "activate" : "deactivate", { active: [!active, active] });
+  });
+}
+
 export async function setDriverActive(ctx: Ctx, driverId: string, active: boolean) {
   assertCan(ctx, "customers", "edit");
   return withTx(ctx, async (c) => {

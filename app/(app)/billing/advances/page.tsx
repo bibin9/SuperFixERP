@@ -9,7 +9,7 @@ import { listAdvances } from "@/lib/services/billing";
 import { listCustomers } from "@/lib/services/customers";
 import { masters } from "@/lib/services/masters";
 import { advanceAction, refundAction } from "@/app/actions-billing";
-import { Flash, Link, Money, PageHead, custName, dt, label } from "@/components/ui";
+import { Flash, Link, Money, PageHead, custName, dt, label, CustLink } from "@/components/ui";
 import { BillingTabs } from "@/components/BillingTabs";
 import { withTx } from "@/lib/db";
 import { can, listScope } from "@/lib/access";
@@ -48,7 +48,7 @@ export default async function Advances({ searchParams }: { searchParams: Promise
             <form action={advanceAction}>
               <input type="hidden" name="customer_id" value={customerId!} />{jobId && <input type="hidden" name="job_card_id" value={jobId} />}
               <input type="hidden" name="idempotency_key" value={crypto.randomUUID()} /><input type="hidden" name="$back" value={back} />
-              <p><b>{custName(who)}</b>{job && <> · for job <Link href={`/jobs/${job.id}`}>{job.doc_no}</Link></>} · <Link href="/billing/advances">change</Link></p>
+              <p><b><CustLink id={customerId} ok={can(ctx, "customers", "view")}>{custName(who)}</CustLink></b>{job && <> · for job <Link href={`/jobs/${job.id}`}>{job.doc_no}</Link></>} · <Link href="/billing/advances">change</Link></p>
               <div className="row">
                 <div className="field"><label>Method</label><select name="method">{m.paymentMethods.map((pm) => <option key={pm.code} value={pm.code}>{pm.name}</option>)}</select></div><IntoLedgerFor ledgers={m.intoLedgers} methods={m.paymentMethods} />
                 <div className="field"><label>Amount incl. VAT (AED)</label><input name="amount" inputMode="decimal" required /></div>
@@ -65,7 +65,7 @@ export default async function Advances({ searchParams }: { searchParams: Promise
       <div className="card"><h2>{customerId ? "This customer's money held" : "Money held for customers"}</h2>
         <table>
           <thead><tr><th>Reference</th><th>Customer</th><th>Branch</th><th>Job</th><th>From</th><th className="num">Amount</th><th className="num">VAT in it</th><th className="num">Left</th><th>Taken</th>{canRefund && <th>Pay back</th>}</tr></thead>
-          <tbody>{rows.map((a) => <tr key={a.id}><td>{a.source === "advance" && a.source_id ? <Link href={`/print/receipt/${a.source_id}`} title="Print the receipt">{a.source_no}</Link> : a.source_no}</td><td>{a.customer_name}</td><td>{a.branch_code}</td><td>{a.job_no ?? ""}</td><td>{label(a.source)}</td>
+          <tbody>{rows.map((a) => <tr key={a.id}><td>{a.source === "advance" && a.source_id ? <Link href={`/print/receipt/${a.source_id}`} title="Print the receipt">{a.source_no}</Link> : a.source_no}</td><td><CustLink id={a.customer_id} ok={can(ctx, "customers", "view")}>{a.customer_name}</CustLink></td><td>{a.branch_code}</td><td>{a.job_no ?? ""}</td><td>{label(a.source)}</td>
             <td className="num"><Money v={a.amount} /></td><td className="num"><Money v={a.vat_amount} /></td><td className="num">{D(a.open).gt(0) ? <Money v={a.open} /> : <span className="muted">used</span>}</td><td className="small">{dt(a.created_at)}</td>
             {canRefund && <td>{D(a.open).gt(0) && a.branch_id === ctx.currentBranchId && (
               <details className="refund"><summary className="small">Refund</summary>

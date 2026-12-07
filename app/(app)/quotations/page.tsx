@@ -5,13 +5,14 @@ import { offsetOf } from "@/lib/paging";
 import { requireCtx } from "@/lib/session";
 import { can, listScope } from "@/lib/access";
 import { listQuotations, quotationCounts, QUOTE_TABS } from "@/lib/services/quote-flow";
-import { Flash, Link, Money, PageHead, Status, custName, Plate, dt } from "@/components/ui";
+import { Flash, Link, Money, PageHead, Status, custName, Plate, CustLink, dt } from "@/components/ui";
 import { ListToolbar } from "@/components/ListToolbar";
 
 /** Quotations list (UAT walkthrough, 2 Dec): every quotation at each stage, with what to do next. */
 export default async function Quotations({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const ctx = await requireCtx();
   const sp = await searchParams;
+  const custOk = can(ctx, "customers", "view");
   const [rows, counts] = await Promise.all([listQuotations(listScope(ctx), sp.status ?? "", sp.q ?? "", offsetOf(sp), listDates(sp)), quotationCounts(listScope(ctx))]);
   return (
     <>
@@ -29,7 +30,7 @@ export default async function Quotations({ searchParams }: { searchParams: Promi
               <td><Link href={`/quotations/${r.id}`}>{r.doc_no}</Link>{r.revision > 1 && <div className="small muted">revision {r.revision}</div>}</td>
               <td className="small">{dt(r.created_at)}</td>
               <td>{r.branch_code}</td>
-              <td>{custName(r)}<div className="small">{r.plate_number ? <><Plate v={r} /> {r.make} {r.model}</> : null}</div><div className="small muted">{r.mobile}</div></td>
+              <td><CustLink id={r.customer_id} ok={custOk}>{custName(r)}</CustLink><div className="small">{r.plate_number ? <><Plate v={r} /> {r.make} {r.model}</> : null}</div><div className="small muted">{r.mobile}</div></td>
               <td><Link href={`/enquiries/${r.enquiry_id}`}>{r.enquiry_no}</Link><div className="small muted">{r.service_asked}</div></td>
               <td className="num">{r.line_count ? <Money v={r.grand_total} /> : <span className="muted">—</span>}</td>
               <td className="num">{r.line_count ? <Money v={r.approved_total} /> : <span className="muted">—</span>}</td>

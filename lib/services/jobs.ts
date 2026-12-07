@@ -57,7 +57,7 @@ export async function listJobs(ctx: Ctx, status = "", q = "", offset = 0, dates?
   const late = status === "late";
   const term = q.trim().slice(0, 80);
   return toChunk(await withTx(ctx, async (c) => (await c.query(
-    `SELECT j.id, j.doc_no, j.status, j.job_type, j.promised_at, j.created_at, b.code branch_code, b.name_en branch_name, v.make, v.model, v.model_year, v.registered_in, v.plate_code, v.plate_number,
+    `SELECT j.id, j.customer_id, j.doc_no, j.status, j.job_type, j.promised_at, j.created_at, b.code branch_code, b.name_en branch_name, v.make, v.model, v.model_year, v.registered_in, v.plate_code, v.plate_number,
             c.customer_type, c.title, c.first_name, c.last_name, c.company_name, u.full_name advisor_name,
             (SELECT string_agg(x.description, ' + ' ORDER BY x.line_no) FROM (SELECT l.description, l.line_no FROM job_line l WHERE l.job_card_id = j.id AND l.line_type IN ('labour','part') ORDER BY l.line_no LIMIT 2) x) summary,
             (j.promised_at < now() AND j.status NOT IN ('ready','delivered','invoiced','closed','cancelled')) late,
@@ -114,7 +114,7 @@ export async function getJob(ctx: Ctx, id: string) {
     const latest = quotations[0];
     const qlines = latest ? (await c.query("SELECT * FROM quotation_line WHERE quotation_id = $1 ORDER BY line_no", [latest.id])).rows : [];
     const statusHistory = (await c.query("SELECT h.*, u.full_name FROM job_status_history h LEFT JOIN app_user u ON u.id = h.user_id WHERE job_card_id = $1 ORDER BY at", [id])).rows;
-    const invoices = (await c.query(`SELECT i.id, i.doc_no, i.doc_date, i.grand_total, i.paid_amount, i.credited_amount, i.invoice_kind, i.bill_to_name, i.source FROM sales_invoice i
+    const invoices = (await c.query(`SELECT i.id, i.doc_no, i.doc_date, i.grand_total, i.paid_amount, i.credited_amount, i.invoice_kind, i.bill_to_name, i.source, i.customer_id FROM sales_invoice i
        WHERE i.job_card_id = $1 OR EXISTS (SELECT 1 FROM sales_invoice_job x WHERE x.invoice_id = i.id AND x.job_card_id = $1) ORDER BY i.doc_no`, [id])).rows;
     const invoicedLineIds = (await c.query("SELECT sil.job_line_id FROM sales_invoice_line sil JOIN job_line l ON l.id = sil.job_line_id WHERE l.job_card_id = $1", [id])).rows.map((r) => r.job_line_id as string);
     const warranty = (await c.query("SELECT id, doc_no, claim_ref FROM warranty_claim WHERE job_card_id = $1 ORDER BY doc_no", [id])).rows;

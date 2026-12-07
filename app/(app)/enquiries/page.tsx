@@ -5,7 +5,7 @@ import { offsetOf } from "@/lib/paging";
 import { requireCtx } from "@/lib/session";
 import { listEnquiries, enquiryCounts } from "@/lib/services/enquiries";
 import { can, listScope } from "@/lib/access";
-import { Flash, Link, Money, PageHead, EnquiryStatus, custName, dt, Plate } from "@/components/ui";
+import { Flash, Link, Money, PageHead, EnquiryStatus, custName, dt, Plate, CustLink } from "@/components/ui";
 import { ListToolbar } from "@/components/ListToolbar";
 
 const TABS: [string, string][] = [["active", "Active"], ["all", "All"], ["open", "Open"], ["booked", "Open, booked"], ["quoted", "Quotation created"], ["approved", "Quotation approved, job card to create"], ["converted", "Job card created"], ["lost", "Cancelled"], ["due", "Follow-up due"]];
@@ -17,6 +17,7 @@ export default async function Enquiries({ searchParams }: { searchParams: Promis
   const chip = sp.status ?? (sp.q ? "all" : "active");
   const status = chip === "all" ? "" : chip;
   const multi = ctx.allBranches || ctx.branchIds.length > 1;
+  const custOk = can(ctx, "customers", "view");
   const [rows, counts] = await Promise.all([listEnquiries(listScope(ctx), status, sp.q ?? "", offsetOf(sp), listDates(sp)), enquiryCounts(listScope(ctx))]);
   return (
     <>
@@ -46,7 +47,7 @@ export default async function Enquiries({ searchParams }: { searchParams: Promis
           <tbody>{rows.map((e) => (
             <tr key={e.id}>
               <td><Link href={`/enquiries/${e.id}`}>{e.doc_no}</Link>{e.overdue && <div className="small" style={{ color: "var(--late)" }}>Follow-up due</div>}</td><td className="small">{dt(e.created_at)}</td>{multi && <td>{e.branch_code}</td>}
-              <td>{e.customer_id ? custName(e) : `${e.contact_name ?? ""} ${e.contact_mobile ?? ""}`}</td>
+              <td>{e.customer_id ? <CustLink id={e.customer_id} ok={custOk}>{custName(e)}</CustLink> : `${e.contact_name ?? ""} ${e.contact_mobile ?? ""}`}</td>
               <td className="small">{e.vehicle_id ? <><Plate v={e} /> {e.make} {e.model}</> : <span className="muted">—</span>}</td>
               <td>{e.service_asked}</td>
               <td><EnquiryStatus s={e.status} /></td>

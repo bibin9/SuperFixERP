@@ -3,7 +3,8 @@ import { getRfq } from "@/lib/services/rfq";
 import { rfqStepAction } from "@/app/actions-ops";
 import { Popup } from "@/components/Popup";
 import { ConfirmButton } from "@/components/ConfirmButton";
-import { Flash, Link, Money, PageHead, Status, d, dt } from "@/components/ui";
+import { Flash, Link, Money, PageHead, Status, d, dt, SuppLink } from "@/components/ui";
+import { suppOk } from "@/lib/access";
 import { PurchTabs } from "@/components/PurchTabs";
 import { D } from "@/lib/money";
 import { BulkSet } from "@/components/BulkSet";
@@ -54,7 +55,7 @@ export default async function Rfq({ params, searchParams }: { params: Promise<{ 
         <div style={{ overflowX: "auto" }}>
         <table className="compare">
           <thead>
-            <tr><th>Part</th><th className="num">Qty</th>{quotes.map((q) => <th key={q.id} className="num">{q.supplier_name}
+            <tr><th>Part</th><th className="num">Qty</th>{quotes.map((q) => <th key={q.id} className="num"><SuppLink id={q.supplier_id} ok={suppOk(ctx)}>{q.supplier_name}</SuppLink>
               {canEdit && <div><Popup id={`quote-${q.id}`} title={`Quote from ${q.supplier_name}`} label="Edit" className="btn ghost sm" wide>{quoteForm(q)}</Popup></div>}</th>)}
               {open && quotes.length > 0 && <th>Order from</th>}{lines.some((l) => l.po_no) && <th>Ordered on</th>}</tr>
           </thead>
