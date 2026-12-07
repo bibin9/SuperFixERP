@@ -7,7 +7,9 @@ import { backOrderedSql, openDemandSql } from "../back-order-sql";
 import { inTransitSql } from "../in-transit-sql";
 
 /** One row of a profile's transaction history; href opens the transaction itself. */
-export type HistoryRow = { kind: string; doc_no: string; date: string; status: string | null; amount: string | null; branch: string; href: string; note?: string | null };
+export type HistoryRow = { kind: string; doc_no: string; date: string; status: string | null; amount: string | null; branch: string; href: string; note?: string | null;
+  /** Client, 7 Dec: the customer or supplier the note starts with, and its profile. */
+  party?: { text: string; href: string } | null };
 
 const day = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : v ? String(v).slice(0, 10) : "");
 
@@ -99,21 +101,22 @@ export async function itemProfile(ctx: Ctx, itemId: string) {
     const add = async (on: boolean, sql: string) => {
       if (!on) return;
       for (const r of (await c.query(sql, [itemId])).rows)
-        docs.push({ kind: r.kind, doc_no: r.doc_no, date: day(r.dt), status: r.status, amount: r.amount == null ? null : String(r.amount), branch: r.branch, href: r.href, note: r.note });
+        docs.push({ kind: r.kind, doc_no: r.doc_no, date: day(r.dt), status: r.status, amount: r.amount == null ? null : String(r.amount), branch: r.branch, href: r.href, note: r.note,
+          party: r.party_name && r.party_href && (!r.party_href.startsWith("/customers/") || canAnywhere(ctx, "customers", "view")) ? { text: r.party_name, href: r.party_href } : null });
     };
     await add(canAnywhere(ctx, "purchasing", "view"),
       `SELECT 'Purchase order' kind, p.doc_no, p.created_at::date dt, p.status, ${cost ? "sum(pl.net_amount)" : "NULL::numeric"} amount, b.code branch, '/purchasing/' || p.id href,
-              s.name_en || ' · qty ' || trim(to_char(sum(pl.qty), 'FM999999990.###')) note
+              s.name_en || ' · qty ' || trim(to_char(sum(pl.qty), 'FM999999990.###')) note, s.name_en party_name, '/purchasing/suppliers/' || s.id party_href
          FROM po_line pl JOIN purchase_order p ON p.id = pl.po_id JOIN branch b ON b.id = p.branch_id JOIN supplier s ON s.id = p.supplier_id
-        WHERE pl.item_id = $1 GROUP BY p.id, b.code, s.name_en ORDER BY p.created_at DESC LIMIT 200`);
+        WHERE pl.item_id = $1 GROUP BY p.id, b.code, s.name_en, s.id ORDER BY p.created_at DESC LIMIT 200`);
     await add(canAnywhere(ctx, "purchasing", "view") || canAnywhere(ctx, "accounting", "view"),
       `SELECT 'Purchase invoice' kind, sb.doc_no, sb.invoice_date dt, sb.status, ${cost ? "sum(bl.net_amount)" : "NULL::numeric"} amount, b.code branch, '/purchasing/bills/' || sb.id href,
-              s.name_en || ' · qty ' || trim(to_char(sum(bl.qty), 'FM999999990.###')) note
+              s.name_en || ' · qty ' || trim(to_char(sum(bl.qty), 'FM999999990.###')) note, s.name_en party_name, '/purchasing/suppliers/' || s.id party_href
          FROM supplier_bill_line bl JOIN grn_line gl ON gl.id = bl.grn_line_id JOIN supplier_bill sb ON sb.id = bl.bill_id JOIN branch b ON b.id = sb.branch_id JOIN supplier s ON s.id = sb.supplier_id
-        WHERE gl.item_id = $1 GROUP BY sb.id, b.code, s.name_en ORDER BY sb.invoice_date DESC LIMIT 200`);
+        WHERE gl.item_id = $1 GROUP BY sb.id, b.code, s.name_en, s.id ORDER BY sb.invoice_date DESC LIMIT 200`);
     await add(canAnywhere(ctx, "invoices", "view"),
       `SELECT 'Sales invoice' kind, i.doc_no, i.doc_date dt, NULL status, ${prices ? "sum(il.taxable_amount)" : "NULL::numeric"} amount, b.code branch, '/invoices/' || i.id href,
-              i.bill_to_name || ' · qty ' || trim(to_char(sum(il.qty), 'FM999999990.###')) note
+              i.bill_to_name || ' · qty ' || trim(to_char(sum(il.qty), 'FM999999990.###')) note, i.bill_to_name party_name, '/customers/' || i.customer_id party_href
          FROM sales_invoice_line il JOIN sales_invoice i ON i.id = il.invoice_id JOIN branch b ON b.id = i.branch_id
         WHERE il.item_id = $1 GROUP BY i.id, b.code ORDER BY i.doc_date DESC LIMIT 200`);
     await add(canAnywhere(ctx, "customers", "view") || canAnywhere(ctx, "jobs", "view"),
@@ -197,7 +200,7 @@ export function sortRows<T extends Record<string, unknown>>(rows: T[], by: strin
 }
 
 /** One row of an item's related transactions (client, 7 Dec). */
-export type RelatedRow = { kind: string; doc_no: string; href: string | null; date: string; branch: string; status: string | null; qty_in: string | null; qty_out: string | null; amount: string | null; note: string | null; by: string | null };
+export type RelatedRow = { kind: string; doc_no: string; href: string | null; date: string; branch: string; status: string | null; qty_in: string | null; qty_out: string | null; amount: string | null; note: string | null; by: string | null; party?: { text: string; href: string } | null };
 export const RELATED_SORTS = ["kind", "doc_no", "date", "branch", "status", "qty_in", "qty_out", "amount", "note", "by"] as const;
 
 /**
@@ -212,7 +215,7 @@ export function relatedTransactions(p: { moves: { at: string | Date; move_type: 
       qty_in: qin > 0 ? String(m.qty_in) : null, qty_out: qout > 0 ? String(m.qty_out) : null,
       amount: m.unit_cost == null ? null : String(Math.round(Number(m.unit_cost) * (qin || qout) * 100) / 100), note: null, by: m.full_name ?? null });
   }
-  for (const d of p.docs) rows.push({ kind: d.kind, doc_no: d.doc_no, href: d.href, date: d.date, branch: d.branch, status: d.status, qty_in: null, qty_out: null, amount: d.amount, note: d.note ?? null, by: null });
+  for (const d of p.docs) rows.push({ kind: d.kind, doc_no: d.doc_no, href: d.href, date: d.date, branch: d.branch, status: d.status, qty_in: null, qty_out: null, amount: d.amount, note: d.note ?? null, by: null, party: d.party ?? null });
   return rows.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
 }
 

@@ -12,7 +12,7 @@ import { assignAction, assignLinesAction, correctClockAction, partRequestAction,
 import { ExtraWorkButton } from "@/components/ExtraWorkButton";
 import { SignaturePad } from "@/components/SignaturePad";
 import { ConfirmButton } from "@/components/ConfirmButton";
-import { Status, dt, label, custName, ItemLink } from "@/components/ui";
+import { Status, dt, label, custName, ItemLink, SignedName } from "@/components/ui";
 import { Popup } from "@/components/Popup";
 import { BulkSet } from "@/components/BulkSet";
 import type { QuickSpec } from "@/lib/services/quick-add";
@@ -169,7 +169,8 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, quick, canAddUse
             </>}
           </div>)}
         {w.delivery ? <div className="small">
-          Delivered {dt(w.delivery.delivered_at)} by {w.delivery.full_name} to <b>{w.delivery.received_by_name}</b> · odometer out {Number(w.delivery.odometer_out).toLocaleString()} km · old parts {w.delivery.old_parts}
+          Delivered {dt(w.delivery.delivered_at)} by {w.delivery.full_name} to <b>{/* Client, 7 Dec: when the customer took the car, their name opens the profile. */}
+            <SignedName name={w.delivery.received_by_name} c={job} ok={can(ctx, "customers", "view")} /></b> · odometer out {Number(w.delivery.odometer_out).toLocaleString()} km · old parts {w.delivery.old_parts}
           {w.delivery.release_basis && <div>Released because: {w.delivery.release_basis === "paid" ? "paid in full" : w.delivery.release_basis === "credit_terms" ? "customer on credit terms" : "released on credit by a manager"}{Number(w.delivery.balance_at_release) > 0 && can(ctx, "invoices", "view", b) && <> · AED {Number(w.delivery.balance_at_release).toFixed(2)} owed at hand-over</>}</div>}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {w.delivery.signature && <div><img src={w.delivery.signature} alt="Customer signature" style={{ maxWidth: 240, border: "1px solid #ddd", marginTop: 6 }} /></div>}

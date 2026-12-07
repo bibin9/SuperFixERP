@@ -64,20 +64,20 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
               <Link className="btn sm" href={`/enquiries/${e.id}`}>Open</Link></Row>)}
           </Panel>}
           {can(ctx, "customers", "view") && <Panel icon="chat" tone="violet" title="Waiting for customer OK" n={m.waiting.length} empty="No quotations waiting.">
-            {m.waiting.map((q) => <Row key={q.id} title={<>{q.job_no ?? q.doc_no} · <CustLink id={q.cust_id} ok={custOk}>{custName(q)}</CustLink></>} sub={<>{q.make} {q.model} {q.model_year ?? ""} · quotation sent {dt(q.sent_at)}, no answer yet</>}>
+            {m.waiting.map((q) => <Row key={q.id} title={<><Link className="plink" href={q.job_id && q.job_no ? `/jobs/${q.job_id}` : `/quotations/${q.id}`}>{q.job_no ?? q.doc_no}</Link> · <CustLink id={q.cust_id} ok={custOk}>{custName(q)}</CustLink></>} sub={<>{q.make} {q.model} {q.model_year ?? ""} · quotation sent {dt(q.sent_at)}, no answer yet</>}>
               <Link className="btn sm" href={q.job_id ? `/jobs/${q.job_id}` : `/enquiries/${q.enquiry_id}`}>Open</Link></Row>)}
           </Panel>}
           {m.toCreate.length > 0 && <Panel icon="job" tone="blue" title="Approved, create the job card" n={m.toCreate.length} empty="">
-            {m.toCreate.map((e) => <Row key={e.id} title={<>{e.doc_no} · <CustLink id={e.cust_id} ok={custOk}>{custName(e)}</CustLink></>} sub={<>{e.make} {e.model} · {e.service_asked}</>}>
+            {m.toCreate.map((e) => <Row key={e.id} title={<><Link className="plink" href={`/enquiries/${e.id}`}>{e.doc_no}</Link> · <CustLink id={e.cust_id} ok={custOk}>{custName(e)}</CustLink></>} sub={<>{e.make} {e.model} · {e.service_asked}</>}>
               <Link className="btn sm" href={`/enquiries/${e.id}`}>Create job card</Link></Row>)}
           </Panel>}
           {can(ctx, "jobs", "view") && <Panel icon="check" tone="green" title="Ready for the customer" n={m.ready.length} empty="No cars waiting for collection.">
-            {m.ready.map((j) => <Row key={j.id} title={<>{j.doc_no} · <CustLink id={j.cust_id} ok={custOk}>{custName(j)}</CustLink></>} sub={<>{j.make} {j.model} {j.model_year ?? ""} · {j.invoiced ? "invoiced, hand over the car" : "tell the customer and make the invoice"}</>}>
+            {m.ready.map((j) => <Row key={j.id} title={<><Link className="plink" href={`/jobs/${j.id}`}>{j.doc_no}</Link> · <CustLink id={j.cust_id} ok={custOk}>{custName(j)}</CustLink></>} sub={<>{j.make} {j.model} {j.model_year ?? ""} · {j.invoiced ? "invoiced, hand over the car" : "tell the customer and make the invoice"}</>}>
               {can(ctx, "jobs", "edit") && <form action={whatsappAction}><input type="hidden" name="job_id" value={j.id} /><input type="hidden" name="event" value="car_ready" /><input type="hidden" name="$back" value={`/jobs/${j.id}`} /><button className="btn sm ghost">Car ready</button></form>}
               <Link className="btn sm" href={j.invoiced ? `/jobs/${j.id}` : `/jobs/${j.id}/invoice`}>{j.invoiced ? "Deliver" : "Invoice"}</Link></Row>)}
           </Panel>}
           {can(ctx, "jobs", "view") && <Panel icon="alert" tone="red" title="Running late, tell the customer" n={m.late.length} empty="Nothing late.">
-            {m.late.map((j) => <Row key={j.id} title={<>{j.doc_no} · <CustLink id={j.cust_id} ok={custOk}>{custName(j)}</CustLink></>} sub={<>Promised {dt(j.promised_at)} · <Status s={j.status} /></>}>
+            {m.late.map((j) => <Row key={j.id} title={<><Link className="plink" href={`/jobs/${j.id}`}>{j.doc_no}</Link> · <CustLink id={j.cust_id} ok={custOk}>{custName(j)}</CustLink></>} sub={<>Promised {dt(j.promised_at)} · <Status s={j.status} /></>}>
               <Link className="btn sm" href={`/jobs/${j.id}#newtime`}>Send new time</Link></Row>)}
           </Panel>}
         </div>

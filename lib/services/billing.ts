@@ -369,7 +369,7 @@ export async function listInvoices(ctx: Ctx, filter: { status?: string; q?: stri
   assertCan(ctx, "invoices", "view");
   return toChunk(await withTx(ctx, async (c) => (await c.query(
     `SELECT i.id, i.doc_no, i.doc_date, i.bill_to_name, i.customer_id, i.grand_total, i.paid_amount, i.credited_amount, i.invoice_kind, i.source, i.bill_to_type,
-            i.grand_total - i.paid_amount - i.credited_amount open_amount, i.due_date, b.code branch_code, j.doc_no job_no
+            i.grand_total - i.paid_amount - i.credited_amount open_amount, i.due_date, b.code branch_code, j.doc_no job_no, i.job_card_id
        FROM sales_invoice i JOIN branch b ON b.id = i.branch_id LEFT JOIN job_card j ON j.id = i.job_card_id
       WHERE ($1 = '' OR ($1 = 'open' AND i.paid_amount + i.credited_amount < i.grand_total) OR ($1 = 'settled' AND i.paid_amount + i.credited_amount >= i.grand_total)
              OR ($1 = 'overdue' AND i.paid_amount + i.credited_amount < i.grand_total AND i.due_date < (now() AT TIME ZONE 'Asia/Dubai')::date))

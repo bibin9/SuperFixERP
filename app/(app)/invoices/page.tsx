@@ -36,7 +36,7 @@ export default async function Invoices({ searchParams }: { searchParams: Promise
             const overdue = open && ymd(r.due_date) < today;
             return (
               <tr key={r.id}><td><Link href={`/invoices/${r.id}`}>{r.doc_no}</Link></td><td>{d(ymd(r.doc_date))}</td><td>{r.branch_code}</td><td><CustLink id={r.customer_id} ok={can(ctx, "customers", "view")}>{r.bill_to_name}</CustLink></td>
-                <td>{r.job_no ?? (r.source === "counter" ? "Counter" : "")}</td><td className="small">{r.invoice_kind === "simplified" ? "Simplified" : "Tax"}{r.bill_to_type === "fleet" ? " · fleet" : ""}</td>
+                <td>{r.job_no ? (can(ctx, "jobs", "view") ? <Link className="plink" href={`/jobs/${r.job_card_id}`}>{r.job_no}</Link> : r.job_no) : (r.source === "counter" ? "Counter" : "")}</td><td className="small">{r.invoice_kind === "simplified" ? "Simplified" : "Tax"}{r.bill_to_type === "fleet" ? " · fleet" : ""}</td>
                 <td className="num"><Money v={r.grand_total} /></td><td className="num"><Money v={r.open_amount} /></td>
                 <td>{open ? <Status s={overdue ? "overdue" : "open"} /> : <Status s="settled" />} <span className="small">{d(ymd(r.due_date))}</span></td></tr>);
           })}</tbody>

@@ -77,7 +77,7 @@ export async function listKeyDrops(ctx: Ctx, all = false) {
 export async function getKeyDrop(ctx: Ctx, id: string) {
   return withTx(ctx, async (c) => {
     const k = (await c.query(
-      `SELECT k.*, to_char(k.created_at AT TIME ZONE 'Asia/Dubai', 'Dy DD Mon YYYY HH24:MI') at, e.doc_no enquiry_no, u.full_name done_by_name
+      `SELECT k.*, to_char(k.created_at AT TIME ZONE 'Asia/Dubai', 'Dy DD Mon YYYY HH24:MI') at, e.doc_no enquiry_no, e.customer_id link_customer_id, u.full_name done_by_name
          FROM key_drop k LEFT JOIN enquiry e ON e.id = k.enquiry_id LEFT JOIN app_user u ON u.id = k.done_by WHERE k.id = $1`, [id])).rows[0];
     if (!k) throw notFound("Key drop");
     assertCan(ctx, "customers", "view", k.branch_id);
