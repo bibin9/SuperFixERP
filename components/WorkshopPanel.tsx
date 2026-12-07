@@ -76,7 +76,7 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, quick, canAddUse
                       <div className="field"><label>Work or part</label><div className="picker"><select name="pick" required defaultValue="">
                         <option value="" disabled>Pick the work or part…</option>
                         <optgroup label="Labour and services">{(m.services ?? []).map((s) => <option key={s.id} value={`svc:${s.id}`}>{s.name_en} · {Number(s.standard_hours)} h</option>)}</optgroup>
-                        <optgroup label="Parts and service items">{m.items.map((i) => <option key={i.id} value={`item:${i.id}`}>{i.part_no} · {i.description}{stockText(i)}</option>)}</optgroup>
+                        <optgroup label="Parts and service items">{m.items.map((i) => <option key={i.id} value={`item:${i.id}`}>{i.part_no} · {i.description}{i.brand ? ` · ${i.brand}` : ""}{stockText(i)}</option>)}</optgroup>
                         <optgroup label="Other"><option value="outside">Outside work</option></optgroup>
                       </select>
                       {/* A part or service not on the list is added here (line check, 3 Dec). */}
@@ -121,7 +121,7 @@ export async function WorkshopPanel({ ctx, job, lines, m, back, quick, canAddUse
               <ScanBox />
               {/* No "+ New part" here: that form asks for the list price, VAT and stock settings, which are not the technician's job (UAT).
                   A part not in the list is described in words; the advisor or store adds it to the part list and the quotation. */}
-              <div className="field"><label>Part</label><select name="item_id" defaultValue=""><option value="">Part not in the list (describe it)</option>{m.items.map((i) => <option key={i.id} value={i.id} data-codes={i.codes}>{i.part_no} · {i.description}{stockText(i)}</option>)}</select></div>
+              <div className="field"><label>Part</label><select name="item_id" defaultValue=""><option value="">Part not in the list (describe it)</option>{m.items.map((i) => <option key={i.id} value={i.id} data-codes={i.codes}>{i.part_no} · {i.description}{i.brand ? ` · ${i.brand}` : ""}{stockText(i)}</option>)}</select></div>
               <div className="row"><div className="field"><label>Quantity</label><input name="qty" defaultValue="1" inputMode="decimal" /></div>
                 <div className="field"><label>Part needed (if not in the list)</label><input name="description" placeholder="For example: rear wiper blade, 16 inch" /></div></div>
               <div className="field"><label>Note</label><input name="note" /></div>

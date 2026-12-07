@@ -84,7 +84,7 @@ export function WorkLines(p: {
   // part is no longer active keeps it as its own choice.
   const pickOptions = (keep?: string) => (<>
     <optgroup label="Labour and services">{p.m.services.map((s) => <option key={s.id} value={`svc:${s.id}`} data-qty={String(s.standard_hours ?? 1)} data-price={p.canSeePrices ? String(s.labour_rate ?? "") : undefined}>{s.name_en} · {D(s.standard_hours).toString()} h{p.canSeePrices && s.labour_rate ? ` · AED ${s.labour_rate}` : ""}</option>)}</optgroup>
-    <optgroup label="Parts and service items">{p.m.items.map((i) => <option key={i.id} value={`item:${i.id}`} data-codes={i.codes} data-qty="1" data-price={p.canSeePrices ? String(i.list_price ?? "") : undefined}>{i.part_no} · {i.description}{i.item_type === "service" ? " (service)" : ""}{p.canSeePrices ? ` · AED ${i.list_price}` : ""}{stockText(i)}</option>)}</optgroup>
+    <optgroup label="Parts and service items">{p.m.items.map((i) => <option key={i.id} value={`item:${i.id}`} data-codes={i.codes} data-qty="1" data-price={p.canSeePrices ? String(i.list_price ?? "") : undefined}>{i.part_no} · {i.description}{i.brand ? ` · ${i.brand}` : ""}{i.item_type === "service" ? " (service)" : ""}{p.canSeePrices ? ` · AED ${i.list_price}` : ""}{stockText(i)}</option>)}</optgroup>
     <optgroup label="Other"><option value="outside">Outside work (type the description)</option></optgroup>
     {keep && keep !== "outside" && !p.m.services.some((s) => `svc:${s.id}` === keep) && !p.m.items.some((i) => `item:${i.id}` === keep) && <option value={keep}>As it is now</option>}
   </>);

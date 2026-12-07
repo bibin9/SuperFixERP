@@ -5,6 +5,7 @@ import { audit, diff } from "./audit";
 import { parseDec } from "../money";
 import { keptRule } from "../validate";
 import type { RuleName } from "../rules";
+import { GROUP_NATURE, type Nature } from "../account-groups";
 
 /**
  * Master forms (FSD v0.10, section 3.10): every list of business values that the system uses has an
@@ -28,6 +29,20 @@ export type MField = {
    */
   addList?: string;
 };
+/** The type and sub-type a group gives an account: Tally's fixed groups, else what the accounts in it mostly are. */
+export async function groupNature(c: import("pg").PoolClient, group: string): Promise<Nature | null> {
+  if (GROUP_NATURE[group]) return GROUP_NATURE[group];
+  const r = (await c.query(`SELECT account_type FROM account WHERE account_group = $1 GROUP BY account_type ORDER BY count(*) DESC LIMIT 1`, [group])).rows[0];
+  return r ? { type: r.account_type, sub: "normal" } : null;
+}
+/** Every group's nature, for the screen to fill in Type and Sub-type when a group is picked. */
+export async function groupNatures(ctx: Ctx): Promise<Record<string, Nature>> {
+  return withTx(ctx, async (c) => {
+    const out: Record<string, Nature> = {};
+    for (const r of (await c.query("SELECT name_en FROM lookup_value WHERE list = 'account_group' AND active")).rows) { const n = await groupNature(c, r.name_en); if (n) out[r.name_en] = n; }
+    return out;
+  });
+}
 /** Options of a dropdown kept as names in a pick list (see MField.addList). */
 const namesOf = (list: string) => `SELECT name_en, name_en FROM lookup_value WHERE list = '${list}' AND active ORDER BY sort, name_en`;
 export type MDef = {
@@ -206,8 +221,8 @@ export const MASTERS: MDef[] = [
       // group is picked from a list (Tally's groups and every group already used), with + Add new for another.
       { name: "code", label: "Code", type: "text", pattern: "^[0-9]{3,8}$", hint: "3 to 8 digits. Leave empty to get the next free number for the type" }, { name: "name", label: "Name", type: "text", required: true },
       { name: "account_group", label: "Group", type: "select", required: true, sql: namesOf("account_group"), addList: "account_group" },
-      { name: "account_type", label: "Type", type: "select", required: true, values: [["asset", "Asset"], ["liability", "Liability"], ["equity", "Equity"], ["income", "Income"], ["expense", "Expense"]] },
-      { name: "sub_type", label: "Sub-type", type: "select", required: true,
+      { name: "account_type", label: "Type", type: "select", hint: "Filled in from the group", values: [["asset", "Asset"], ["liability", "Liability"], ["equity", "Equity"], ["income", "Income"], ["expense", "Expense"]] },
+      { name: "sub_type", label: "Sub-type", type: "select", hint: "The account's role: Cash and Bank show on payment screens, Receivable and Payable are the customer and supplier control accounts, VAT feeds the VAT return; anything else is Normal",
         values: [["normal", "Normal"], ["cash", "Cash"], ["bank", "Bank"], ["receivable", "Receivable"], ["payable", "Payable"], ["vat_output", "VAT output"], ["vat_input", "VAT input"], ["stock", "Stock"]] },
       { name: "name_ar", label: "Name (Arabic)", type: "text" },
       { name: "party_type", label: "Needs a party on every entry", type: "select", values: [["customer", "Customer"], ["supplier", "Supplier"]], hint: "Set for receivable and payable control ledgers" },
@@ -385,6 +400,14 @@ export async function saveMaster(ctx: Ctx, mkey: string, form: Record<string, un
       if (f.lookup && v !== null && !(await c.query("SELECT 1 FROM lookup_value WHERE list = $1 AND code = $2 AND active", [f.lookup, v])).rowCount) throw invalid(`Choose a valid ${f.label.toLowerCase()}.`, { field: f.name });
       if (f.sql && v !== null && !(await c.query({ text: f.sql, rowMode: "array" })).rows.some((r) => String(r[0]) === v)) throw invalid(`Choose a valid ${f.label.toLowerCase()}.`, { field: f.name });
       values[f.name] = v;
+    }
+    // Client, 7 Dec: the Type and Sub-type follow the Group when they are left empty (Sub-type is no longer required).
+    if (d.key === "accounts") {
+      const g = String(values.account_group ?? "");
+      const nat = await groupNature(c, g);
+      if (!values.account_type) values.account_type = (editKey ? stored.account_type : null) ?? nat?.type ?? null;
+      if (!values.account_type) throw invalid("Choose the type: this group has no accounts yet to take it from.", { field: "account_type" });
+      if (!values.sub_type) values.sub_type = (editKey ? stored.sub_type : null) ?? nat?.sub ?? "normal";
     }
     // Client, 4 Dec: a new ledger account without a code gets the next free number of its type (1xxx assets and so on).
     if (d.key === "accounts" && !values.code) values.code = editKey ? stored.code : await nextAccountCode(c, String(values.account_type ?? ""));

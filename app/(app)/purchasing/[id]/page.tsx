@@ -7,7 +7,7 @@ import { docHistory } from "@/lib/services/history";
 import { requireCtx } from "@/lib/session";
 import { getPo, poMoney, PO_STAGE_LABEL, PAY_STATUS_LABEL } from "@/lib/services/purchasing";
 import { poAdvanceAction } from "@/app/actions-ops";
-import { bankAccounts } from "@/lib/services/accounting";
+import { bankAccounts, cashBankLedgers } from "@/lib/services/accounting";
 import { canSee } from "@/lib/access";
 import { masters } from "@/lib/services/masters";
 import { can } from "@/lib/access";
@@ -39,9 +39,10 @@ export default async function PoPage({ params, searchParams }: { params: Promise
   const money = await poMoney(ctx, id);
   const canPay = can(ctx, "accounting", "create", b) && !["cancelled", "rejected"].includes(po.status);
   const banks = canPay ? await bankAccounts(ctx) : [];
+  const ledgers = canPay ? await cashBankLedgers(ctx) : [];
   return (
     <>
-      <PageHead title={`Purchase order ${po.doc_no}`} sub={`${po.supplier_name} · ${po.branch_code} · Order date ${po.doc_date ? d(String(po.doc_date).slice(0, 10)) : "—"}${po.terms ? ` · ${po.terms}` : ""}`}><Status s={po.stage ?? po.status} text={PO_STAGE_LABEL[po.stage]} />{po.pay_status && <Status s={po.pay_status} text={PAY_STATUS_LABEL[po.pay_status]} />}<PdfButton kind="purchase_order" id={po.id} label="Download PO as PDF" className="btn ghost sm" /></PageHead>
+      <PageHead title={`Purchase order ${po.doc_no}`} sub={`${po.supplier_name} · ${po.branch_code} · Order date ${po.doc_date ? d(String(po.doc_date).slice(0, 10)) : "—"}${po.terms ? ` · ${po.terms}` : ""}`}><Status s={po.stage ?? po.status} text={PO_STAGE_LABEL[po.stage]} />{po.pay_status && <Status s={po.pay_status} text={PAY_STATUS_LABEL[po.pay_status]} />}<PdfButton kind="purchase_order" id={po.id} label="Download PO as PDF" className="btn ghost sm" /><Link className="btn ghost sm" href={`/purchasing/suppliers/${po.supplier_id}`}>Vendor profile</Link></PageHead>
       <PurchTabs at="/purchasing" />
       <Flash sp={sp} />
       {/* Client, 4 Dec: once the order is saved, two plain next steps: receive the goods now, or keep it pending receipt. */}
@@ -93,7 +94,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
           {editable && (
             <tr className="newline" data-scan-scope>
               <td className="muted">+</td>
-              <td><div className="picker"><select form="po-new-line" name="item_id" defaultValue="" aria-label="Item"><option value="">Not a stock item (describe it)</option>{m.items.map((i) => <option key={i.id} value={i.id} data-codes={i.codes}>{i.part_no} · {i.description}</option>)}</select>{qi && <QuickAdd spec={qi} target="item_id" label="+ Add new" />}</div>
+              <td><div className="picker"><select form="po-new-line" name="item_id" defaultValue="" aria-label="Item"><option value="">Not a stock item (describe it)</option>{m.items.map((i) => <option key={i.id} value={i.id} data-codes={i.codes}>{i.part_no} · {i.description}{i.brand ? ` · ${i.brand}` : ""}</option>)}</select>{qi && <QuickAdd spec={qi} target="item_id" label="+ Add new" />}</div>
                 <input form="po-new-line" name="description" placeholder="Description (if not an item)" aria-label="Description" style={{ marginTop: 4 }} /><ScanBox select="item_id" label="Scan a part barcode" /></td>
               <td className="small muted">—</td>
               <td className="num"><input form="po-new-line" name="qty" required inputMode="decimal" aria-label="Quantity" style={{ width: 80, minWidth: 60 }} /></td><td />
@@ -123,7 +124,11 @@ export default async function PoPage({ params, searchParams }: { params: Promise
                   <div className="row">
                     <div className="field"><label>Amount (AED)</label><input name="amount" inputMode="decimal" required defaultValue={cost && po.grand_total ? D(po.grand_total).toFixed(2) : ""} /></div>
                     <div className="field"><label>Method</label><select name="method" data-add="off" data-search="off"><option value="bank_transfer">Bank transfer</option><option value="cheque">Cheque</option><option value="cash">Cash (petty cash)</option></select></div>
-                    <div className="field"><label>From bank account</label><select name="bank_account_id" data-add="off">{banks.map((x) => <option key={x.id} value={x.id}>{x.name} · {x.bank_name}</option>)}</select></div>
+                    {/* Client, 7 Dec: every ledger under the Bank accounts and Cash-in-hand groups, not only the registered bank accounts. */}
+                    <div className="field"><label>Paid from (bank or cash ledger)</label><select name="paid_from" data-add="off">
+                      <optgroup label="Bank accounts">{banks.map((x) => <option key={x.id} value={`ba:${x.id}`}>{x.name} · {x.bank_name}</option>)}</optgroup>
+                      <optgroup label="Other bank and cash ledgers">{ledgers.filter((l) => !l.bank_account_id).map((l) => <option key={l.id} value={`acct:${l.id}`}>{l.code} · {l.name} ({l.account_group})</option>)}</optgroup>
+                    </select></div>
                   </div>
                   <div className="row">
                     <div className="field"><label>Transfer reference</label><input name="reference" /></div>
@@ -165,7 +170,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
                   <p className="small muted">Send back parts that are not billed yet. They leave stock now, and the order line opens again for a replacement. For parts already billed, raise a debit note to the supplier.</p>
                   {gl.length > 1 && <BulkSet kind="fill" prefix="rq[" testId="bulk-po-return" title="Quantity to return:" buttons={[{ label: "Return all", value: "full" }, { label: "Clear", value: "clear" }]} />}
                   <table><thead><tr><th>Part</th><th className="num">Can go back</th><th>Quantity to return</th></tr></thead><tbody>
-                    {gl.map((x) => <tr key={x.id}><td>{x.part_no} · {x.description}</td><td className="num">{Number(x.returnable)}</td><td><input name={`rq[${x.id}]`} inputMode="decimal" placeholder="0" data-full={String(Number(x.returnable))} style={{ width: 90, minWidth: 70 }} /></td></tr>)}
+                    {gl.map((x) => <tr key={x.id}><td>{x.part_no} · {x.description}{x.brand ? ` · ${x.brand}` : ""}</td><td className="num">{Number(x.returnable)}</td><td><input name={`rq[${x.id}]`} inputMode="decimal" placeholder="0" data-full={String(Number(x.returnable))} style={{ width: 90, minWidth: 70 }} /></td></tr>)}
                   </tbody></table>
                   <div className="row" style={{ marginTop: 8 }}>
                     <div className="field"><label>Reason</label><select name="reason" data-add="list:supplier_return_reason" required defaultValue=""><option value="" disabled>Choose</option>{returnReasons.map((r) => <option key={r.code} value={r.code}>{r.name_en}</option>)}</select></div>

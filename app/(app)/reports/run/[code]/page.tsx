@@ -38,11 +38,16 @@ export default async function RunReport({ params, searchParams }: { params: Prom
       <ReportFilters all={r.branches} chosen={r.chosen} dates={r.def.dates === "range"} dateLabel={r.def.dateLabel} from={f.from} to={f.to}
         people={r.def.people} advisor={f.advisor} technician={f.technician} advisors={r.people.advisors} technicians={r.people.technicians}
         extra={r.def.extra} x={f.x} archive={!!r.def.archive} source={f.source} runs={r.runs}
-        exportHref={`/api/reports/export?ref=std:${code}${query ? `&${query}` : ""}`} canExport={r.canExport} />
+        exportHref={`/api/reports/export?ref=std:${code}${query ? `&${query}` : ""}`} canExport={r.canExport}>
+        {/* Client, 7 Dec: Open shows every pending document (draft, waiting for approval, approved, partly received...), Closed the finished ones. */}
+        {r.statusFilter && <div className="field"><label htmlFor="oc">Open or closed</label><select id="oc" name="oc" defaultValue={r.oc} data-testid="report-oc"><option value="">All</option><option value="open">Open (pending)</option><option value="closed">Closed</option></select></div>}
+        {r.sort && <><input type="hidden" name="sort" value={r.sort} /><input type="hidden" name="dir" value={r.dir} /></>}
+      </ReportFilters>
       <p className="small muted no-print" data-testid="report-sub">{sub} · {r.rows.length} row(s){r.truncated ? `, first ${r.max} shown` : ""}</p>
       <ChartFor chart={r.def.chart} columns={cols} rows={r.rows} title={r.def.name} />
       <div className="card">
-        <ReportTable columns={cols} rows={r.rows} totals={r.totals}
+        <ReportTable columns={cols} rows={r.rows} totals={r.totals} sort={r.sort} dir={r.dir}
+          sortHref={(k, d) => { const q = qs(sp, ["sort", "dir", "done"]); return `/reports/run/${code}?${q ? `${q}&` : ""}sort=${encodeURIComponent(k)}&dir=${d}`; }}
           rowAction={r.def.rowAction === "service_due" ? (row) => (
             <form action={serviceReminderAction}><input type="hidden" name="job_id" value={String(row.id)} /><input type="hidden" name="$back" value={back} />
               <button className="btn wa sm" data-testid="prepare-reminder">Prepare WhatsApp</button></form>) : undefined} />

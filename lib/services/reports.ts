@@ -5,6 +5,8 @@ import { forbidden, invalid, notFound } from "../errors";
 import { getSetting } from "./settings";
 import { techMinutes, splitLineMinutes } from "./workshop";
 import { attendanceDays } from "./hr-time";
+import { sortRows } from "./profile-history";
+import { backOrderedSql } from "../back-order-sql";
 
 /**
  * M16 standard reports (FSD 4.16). Each report is a definition in the registry below: its columns, the
@@ -329,12 +331,51 @@ const REPORTS: ReportDef[] = [
     // Client, 4 Dec: On order, the quantity on saved purchase orders not received yet; a part only on order is listed too.
     // Client, 4 Dec (second round): Committed is everything booked, job cards and approved transfer orders alike.
     query: (f, p) => `SELECT * FROM (SELECT b.code branch, it.part_no, it.description, coalesce(it.category, '') category, sb.on_hand, sb.committed + sb.reserved committed, sb.on_hand - sb.committed - sb.reserved available,
-        coalesce((SELECT sum(sc.back_ordered) FROM stock_commitment sc WHERE sc.item_id = sb.item_id AND sc.branch_id = sb.branch_id AND sc.status = 'active'), 0) back_ordered,
+        ${backOrderedSql("sb.item_id", "sb.branch_id", "sb.on_hand - sb.committed - sb.reserved")} back_ordered,
         coalesce((SELECT sum(pl.qty - pl.received_qty) FROM po_line pl JOIN purchase_order po ON po.id = pl.po_id
                    WHERE pl.item_id = sb.item_id AND po.branch_id = sb.branch_id AND po.status IN ('approved','partly_received')), 0) on_order,
         round(sb.avg_cost, 2) avg_cost, round(sb.on_hand * sb.avg_cost, 2) value, ${D("sb.last_move_at::date")} last_move
       FROM stock_balance sb JOIN item it ON it.id = sb.item_id JOIN branch b ON b.id = sb.branch_id
-      WHERE sb.branch_id = ANY(${p.add(f.branches)}::uuid[])) x WHERE (x.on_hand <> 0 OR x.committed <> 0 OR x.on_order > 0) ORDER BY x.branch, x.part_no`,
+      WHERE sb.branch_id = ANY(${p.add(f.branches)}::uuid[])) x WHERE (x.on_hand <> 0 OR x.committed <> 0 OR x.on_order > 0 OR x.back_ordered > 0) ORDER BY x.branch, x.part_no`,
+  },
+  // Client, 7 Dec: add-on reports. Total stock of each part across all the branches, and its average cost.
+  {
+    code: "stock_all_branches", area: "Parts", name: "Total stock across all branches", desc: "Each part's total on hand, committed, free and on order across every branch you can see, with the quantity at each branch and the value at average cost.",
+    module: "stock", dates: "none",
+    columns: [{ key: "part_no", label: "Part no." }, { key: "description", label: "Item" }, { key: "brand", label: "Brand" }, { key: "category", label: "Category" },
+      { key: "on_hand", label: "Total on hand", type: "num", total: true }, { key: "committed", label: "Committed", type: "num", total: true }, { key: "free", label: "Free", type: "num", total: true },
+      { key: "back_ordered", label: "Back-ordered", type: "num", total: true },
+      { key: "on_order", label: "On order", type: "num", total: true }, { key: "by_branch", label: "On hand by branch" }, { key: "branches", label: "Branches stocking it", type: "int" },
+      money("value", "Value at average cost", "purchase_cost")],
+    query: (f, p) => `SELECT * FROM (SELECT it.id, it.part_no, it.description, coalesce(it.brand, '') brand, coalesce(it.category, '') category,
+        coalesce(sum(sb.on_hand), 0) on_hand, coalesce(sum(sb.committed + sb.reserved), 0) committed, coalesce(sum(sb.on_hand - sb.committed - sb.reserved), 0) free,
+        coalesce((SELECT sum(pl.qty - pl.received_qty) FROM po_line pl JOIN purchase_order po ON po.id = pl.po_id
+                   WHERE pl.item_id = it.id AND po.branch_id = ANY(${p.add(f.branches)}::uuid[]) AND po.status IN ('approved','partly_received')), 0) on_order,
+        coalesce(sum(${backOrderedSql("sb.item_id", "sb.branch_id", "sb.on_hand - sb.committed - sb.reserved")}), 0) back_ordered,
+        string_agg(CASE WHEN sb.on_hand <> 0 THEN b.code || ' ' || trim(to_char(sb.on_hand, 'FM999999990.###')) END, ' · ' ORDER BY b.code) by_branch,
+        count(*) FILTER (WHERE sb.on_hand > 0)::int branches, round(coalesce(sum(sb.on_hand * sb.avg_cost), 0), 2) value
+      FROM item it LEFT JOIN stock_balance sb ON sb.item_id = it.id AND sb.branch_id = ANY(${p.add(f.branches)}::uuid[]) LEFT JOIN branch b ON b.id = sb.branch_id
+      WHERE it.active AND it.item_type <> 'service' GROUP BY it.id) x WHERE (x.on_hand <> 0 OR x.committed <> 0 OR x.on_order > 0 OR x.back_ordered > 0) ORDER BY x.part_no`,
+    link: (r) => (r.id ? `/stock/items/${r.id}` : null),
+  },
+  {
+    code: "average_cost", area: "Parts", name: "Average cost", desc: "Each part's weighted average cost across your branches and at each branch, with the quantity, the value and the last purchase price.",
+    module: "stock", dates: "none",
+    columns: [{ key: "part_no", label: "Part no." }, { key: "description", label: "Item" }, { key: "brand", label: "Brand" }, { key: "on_hand", label: "Total on hand", type: "num", total: true },
+      money("avg_cost", "Average cost (all branches)", "purchase_cost"), { key: "by_branch", label: "Average cost by branch" },
+      money("min_cost", "Lowest branch cost", "purchase_cost"), money("max_cost", "Highest branch cost", "purchase_cost"),
+      money("last_cost", "Last purchase price", "purchase_cost"), { key: "last_received", label: "Last received", type: "date" }, money("value", "Value", "purchase_cost")],
+    query: (f, p) => `SELECT * FROM (SELECT it.id, it.part_no, it.description, coalesce(it.brand, '') brand, coalesce(sum(sb.on_hand), 0) on_hand,
+        CASE WHEN sum(sb.on_hand) FILTER (WHERE sb.on_hand > 0) > 0 THEN round(sum(sb.on_hand * sb.avg_cost) FILTER (WHERE sb.on_hand > 0) / sum(sb.on_hand) FILTER (WHERE sb.on_hand > 0), 2)
+             ELSE round(max(sb.avg_cost), 2) END avg_cost,
+        string_agg(CASE WHEN sb.avg_cost > 0 THEN b.code || ' ' || trim(to_char(sb.avg_cost, 'FM999999990.00')) END, ' · ' ORDER BY b.code) by_branch,
+        round(min(sb.avg_cost) FILTER (WHERE sb.avg_cost > 0), 2) min_cost, round(max(sb.avg_cost) FILTER (WHERE sb.avg_cost > 0), 2) max_cost,
+        (SELECT round(gl.unit_cost, 2) FROM grn_line gl JOIN grn g ON g.id = gl.grn_id WHERE gl.item_id = it.id AND g.branch_id = ANY(${p.add(f.branches)}::uuid[]) ORDER BY g.received_at DESC LIMIT 1) last_cost,
+        (SELECT ${D("g.received_at::date")} FROM grn_line gl JOIN grn g ON g.id = gl.grn_id WHERE gl.item_id = it.id AND g.branch_id = ANY(${p.add(f.branches)}::uuid[]) ORDER BY g.received_at DESC LIMIT 1) last_received,
+        round(coalesce(sum(sb.on_hand * sb.avg_cost), 0), 2) value
+      FROM item it JOIN stock_balance sb ON sb.item_id = it.id AND sb.branch_id = ANY(${p.add(f.branches)}::uuid[]) JOIN branch b ON b.id = sb.branch_id
+      WHERE it.item_type <> 'service' GROUP BY it.id) x WHERE x.on_hand <> 0 OR x.avg_cost > 0 ORDER BY x.part_no`,
+    link: (r) => (r.id ? `/stock/items/${r.id}` : null),
   },
   {
     code: "back_orders", area: "Parts", name: "Back orders", desc: "Parts committed to jobs that are not in stock yet, with the expected date and age.",
@@ -767,6 +808,19 @@ export function columnsFor(ctx: Ctx, def: ReportDef, f: Filters) {
 
 export type ReportResult = Awaited<ReturnType<typeof runReport>>;
 
+/**
+ * Client, 7 Dec: "Under Open, all types of pending transactions." A status counts as closed when the document is
+ * finished one way or another (closed, delivered, invoiced, paid, settled, received, cancelled, rejected, lost...);
+ * every other status (draft, waiting for approval, approved, partly received, sent, open, in progress...) is open.
+ */
+const CLOSED_STATUSES = new Set(["closed", "delivered", "invoiced", "completed", "finished", "cancelled", "canceled", "rejected", "declined", "expired",
+  "superseded", "converted", "lost", "settled", "paid", "received", "billed", "signed_off", "cleared", "disposed", "returned", "reversed", "amended",
+  "job_card_created", "quotation_created", "done", "resolved", "void", "written_off", "refunded", "applied", "used", "left", "hired"]);
+export function isClosedStatus(v: unknown) {
+  const s = String(v ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  return CLOSED_STATUSES.has(s);
+}
+
 /** Runs a standard report with the shared rules (branch scope, hidden fields, data source, row cap). */
 export async function runReport(ctx: Ctx, code: string, q: RunInput) {
   const def = reportDef(code);
@@ -788,12 +842,21 @@ export async function runReport(ctx: Ctx, code: string, q: RunInput) {
       if (def.link) o.$link = def.link(r);
       return o;
     });
+    // Client, 7 Dec: a Status filter (Open / Closed) on every report with a status column, and sorting on every column.
+    const statusKey = cols.find((x) => x.key === "status")?.key ?? cols.find((x) => x.type === "status" && /status/.test(x.key))?.key ?? null;
+    const oc = statusKey && (q.oc === "open" || q.oc === "closed") ? q.oc : "";
+    let shown = oc ? clean.filter((r) => isClosedStatus(r[statusKey!]) === (oc === "closed")) : clean;
+    const sortKey = s1(q.sort), sortDir = s1(q.dir) === "asc" ? "asc" : "desc";
+    if (sortKey && cols.some((x) => x.key === sortKey)) {
+      const numeric = cols.filter((x) => ["money", "num", "int", "pct", "hours"].includes(x.type ?? "")).map((x) => x.key);
+      shown = sortRows(shown, sortKey, sortDir, cols.map((x) => x.key), numeric);
+    }
     const totals: Row = {};
-    for (const col of cols) if (col.total) totals[col.key] = clean.reduce((s, r) => s + (Number(r[col.key]) || 0), 0);
+    for (const col of cols) if (col.total) totals[col.key] = shown.reduce((s, r) => s + (Number(r[col.key]) || 0), 0);
     const people = def.people?.length ? await peopleOptions(c, f.branches) : { advisors: [], technicians: [] };
     const runs = def.archive ? (await c.query("SELECT id, run_no, to_char(cutoff, 'DD/MM/YYYY') cutoff FROM archive_run ORDER BY run_no DESC")).rows : [];
-    return { def: { ...def, columns: cols }, filters: f, branches: br.all, chosen: br.chosen, columns: cols, rows: clean, totals, truncated, max, people, runs,
-      canExport: canExport(ctx, f.branches) };
+    return { def: { ...def, columns: cols }, filters: f, branches: br.all, chosen: br.chosen, columns: cols, rows: shown, totals, truncated, max, people, runs,
+      canExport: canExport(ctx, f.branches), statusFilter: !!statusKey, oc, sort: sortKey && cols.some((x) => x.key === sortKey) ? sortKey : "", dir: sortDir };
   });
 }
 

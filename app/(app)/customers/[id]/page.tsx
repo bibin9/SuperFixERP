@@ -5,7 +5,8 @@ import { getCustomer } from "@/lib/services/customers";
 import { masters } from "@/lib/services/masters";
 import { can } from "@/lib/access";
 import { CustomerForm } from "@/components/CustomerForm";
-import { addVehicleAction, driverAction } from "@/app/actions";
+import { addVehicleAction, driverAction, mergeCustomerAction } from "@/app/actions";
+import { Popup } from "@/components/Popup";
 import { Flash, Link, PageHead, custName, plate, Plate, dt, label, Money, Status, d } from "@/components/ui";
 import { customerTransactions, customerFinance, sortHistory } from "@/lib/services/profile-history";
 
@@ -41,8 +42,23 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       <PageHead title={custName(c)} sub={`${c.customer_no} · ${c.mobile}${c.trn ? ` · TRN ${c.trn}` : ""}`}>
         {can(ctx, "customers", "create") && <Link className="btn" href={`/enquiries/new?customer=${id}`}>New enquiry</Link>}
         {ctx.currentBranchId && can(ctx, "jobs", "edit", ctx.currentBranchId) && <Link className="btn ghost" href={`/complaints/new?customer=${id}`}>Open a complaint</Link>}
+        {/* Client, 7 Dec: "How can we edit a Customer Profile?": the details form is at the bottom; this opens it. */}
+        {can(ctx, "customers", "edit") && <Link className="btn ghost" href="#details">Edit details</Link>}
+        {can(ctx, "customers", "edit") && ctx.grants.some((g) => g.isAdmin) && c.active && !c.is_walk_in && (
+          <Popup id="merge-customer" title="Merge this customer into another" label="Merge" className="btn ghost">
+            <form action={mergeCustomerAction}>
+              <input type="hidden" name="customer_id" value={id} />
+              <p className="small">Use this when <b>{custName(c)}</b> ({c.customer_no}) is a duplicate. Its vehicles, enquiries, job cards, invoices,
+                receipts, credit notes, advances and balance move to the customer you keep, and this one is deactivated and marked as merged.
+                <b> A merge cannot be undone.</b></p>
+              <div className="field"><label>Customer to keep: customer no. or mobile</label><input name="into" required placeholder="e.g. C1002 or 050 123 4567" /></div>
+              <div className="field"><label>Reason</label><input name="reason" required placeholder="e.g. Same person, registered twice" /></div>
+              <button className="btn red">Merge into that customer</button>
+            </form>
+          </Popup>)}
       </PageHead>
       <Flash sp={sp} />
+      {c.merged_into && <div className="flash warn">This customer was merged into <Link href={`/customers/${c.merged_into}`}>another customer</Link> on {dt(c.merged_at)}. Its records are there now.</div>}
       <div className="card">
         <h2>Vehicles</h2>
         {vehicles.length === 0 && <p className="small muted">No vehicle yet.</p>}
@@ -52,7 +68,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         </table>}
         {/* Add vehicle is folded until needed (UAT, 2 Dec: a full empty form on every customer). */}
         {can(ctx, "customers", "create") && (
-          <details open={!!vdups || !vehicles.length} style={{ marginTop: 10 }}><summary className="btn ghost sm" style={{ display: "inline-flex" }}>+ Add vehicle</summary>
+          <details open={!!vdups || (!vehicles.length && c.customer_type === "individual")} style={{ marginTop: 10 }}><summary className="btn ghost sm" style={{ display: "inline-flex" }}>+ Add vehicle</summary>
           <form action={addVehicleAction} style={{ marginTop: 10 }}>
             {vdups && (
               <div className="flash warn"><b>Matches an existing vehicle:</b>
@@ -137,7 +153,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           </div>
         </form>}
       </div>}
-      {can(ctx, "customers", "edit") && <div className="card"><h2>Details</h2><CustomerForm back={back} countries={m.countries} titles={m.titles} lookups={m.lookups} terms={m.paymentTerms} c={c} dups={sp.dups ? JSON.parse(sp.dups) : undefined} /></div>}
+      {can(ctx, "customers", "edit") && <div className="card" id="details"><h2>Details</h2><CustomerForm back={back} countries={m.countries} titles={m.titles} lookups={m.lookups} terms={m.paymentTerms} c={c} dups={sp.dups ? JSON.parse(sp.dups) : undefined} /></div>}
       {consents.length > 0 && <div className="card"><h2>Consent history (PDPL)</h2>
         <table><tbody>{consents.map((x) => <tr key={x.id}><td>{x.consent ? "Opted in" : "Not opted in"}</td><td>{label(x.channel)}</td><td className="muted">{dt(x.at)}</td></tr>)}</tbody></table>
       </div>}

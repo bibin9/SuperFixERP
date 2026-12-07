@@ -2,7 +2,7 @@ import { blockSql, toChunk } from "../paging";
 import type { PoolClient } from "pg";
 import { Ctx, assertCan, canSee } from "../access";
 import { withTx } from "../db";
-import { invalid, notFound, conflict } from "../errors";
+import { invalid, notFound, conflict, forbidden } from "../errors";
 import { audit, diff } from "./audit";
 import { idRule } from "../id-rules";
 import { normaliseMobile, normaliseVin, keptRule, optIsoDate, optStr, required, str, optInt, int, rule as fieldRule } from "../validate";
@@ -275,5 +275,101 @@ export async function setDriverActive(ctx: Ctx, driverId: string, active: boolea
     if (!d) throw notFound("Driver");
     await audit(c, ctx, "customer", d.customer_id, active ? "driver_restored" : "driver_removed", { name: d.name });
     return d.customer_id as string;
+  });
+}
+
+// ---------- merge (client, 7 Dec) ----------
+/** Tables whose rows simply move to the customer that is kept. Journal lines and the consent log are append-only (see below). */
+// Refunds and voucher lines are append-only records: they stay under the duplicate (its page points to the customer
+// kept), and their effect on the ledger moves with the merge journal below.
+const MERGE_MOVE: [string, string][] = [
+  ["complaint_case", "customer_id"], ["credit_note", "customer_id"], ["customer_advance", "customer_id"], ["customer_contact", "customer_id"],
+  ["customer_driver", "customer_id"], ["enquiry", "customer_id"], ["job_card", "customer_id"],
+  ["message_log", "customer_id"], ["opening_item", "customer_id"], ["part_serial", "customer_id"], ["receipt", "customer_id"],
+  ["sales_invoice", "customer_id"], ["sales_order", "customer_id"], ["vehicle", "owner_customer_id"],
+];
+const isAdminCtx = (ctx: Ctx) => ctx.grants.some((g) => g.isAdmin);
+
+/** What a merge would move, for the confirmation on the screen. */
+export async function mergePreview(ctx: Ctx, fromId: string, intoId: string) {
+  return withTx(ctx, async (c) => {
+    const [from, into] = await Promise.all([fromId, intoId].map(async (id) => (await c.query("SELECT * FROM customer WHERE id = $1", [id])).rows[0]));
+    if (!from || !into) throw notFound("Customer");
+    const counts: Record<string, number> = {};
+    for (const [t, col] of MERGE_MOVE) counts[t] = Number((await c.query(`SELECT count(*) n FROM ${t} WHERE ${col} = $1`, [fromId])).rows[0].n);
+    return { from, into, counts };
+  });
+}
+
+/**
+ * Merges the duplicate customer `fromId` into `intoId` (Admin only; it cannot be undone):
+ * - vehicles, enquiries, job cards, invoices, receipts, credit notes, advances, sales orders and the rest move to the customer kept;
+ * - the duplicate's ledger balance moves with a journal ("Customer merge") per branch and account, since posted entries never change;
+ * - the duplicate is deactivated and marked "merged into" the one kept; both are audited.
+ */
+export async function mergeCustomers(ctx: Ctx, fromId: string, intoId: string, reason: unknown) {
+  assertCan(ctx, "customers", "edit");
+  if (!isAdminCtx(ctx)) throw forbidden("Only the Admin can merge customers.");
+  const why = required(reason, "Reason for the merge");
+  if (!fromId || !intoId || fromId === intoId) throw invalid("Choose the other customer to merge with.");
+  return withTx(ctx, async (c) => {
+    const rows = (await c.query("SELECT * FROM customer WHERE id = ANY($1) FOR UPDATE", [[fromId, intoId]])).rows;
+    const from = rows.find((r) => r.id === fromId), into = rows.find((r) => r.id === intoId);
+    if (!from || !into) throw notFound("Customer");
+    if (from.merged_into) throw invalid("This customer was already merged into another one.");
+    if (into.merged_into || !into.active) throw invalid("The customer to keep is inactive or merged; choose an active customer.");
+    if (from.is_walk_in || into.is_walk_in) throw invalid("The walk-in customer cannot be merged.");
+    const archived = (await c.query(
+      `SELECT 1 FROM archive_member a WHERE (a.tbl = 'sales_invoice' AND a.row_id IN (SELECT id::text FROM sales_invoice WHERE customer_id = $1))
+          OR (a.tbl = 'receipt' AND a.row_id IN (SELECT id::text FROM receipt WHERE customer_id = $1))
+          OR (a.tbl = 'job_card' AND a.row_id IN (SELECT id::text FROM job_card WHERE customer_id = $1)) LIMIT 1`, [fromId])).rowCount;
+    if (archived) throw invalid("Some of this customer's documents are archived (read only), so it cannot be merged.");
+    // A vehicle linked to both keeps one link.
+    await c.query("DELETE FROM vehicle_customer WHERE customer_id = $1 AND vehicle_id IN (SELECT vehicle_id FROM vehicle_customer WHERE customer_id = $2)", [fromId, intoId]);
+    await c.query("UPDATE vehicle_customer SET customer_id = $2 WHERE customer_id = $1", [fromId, intoId]);
+    const moved: Record<string, number> = {};
+    for (const [t, col] of MERGE_MOVE) {
+      const n = (await c.query(`UPDATE ${t} SET ${col} = $2 WHERE ${col} = $1`, [fromId, intoId])).rowCount ?? 0;
+      if (n) moved[t] = n;
+    }
+    // The ledger balance: posted lines never change, so a journal moves each balance to the customer kept.
+    const bal = (await c.query(
+      `SELECT branch_id, account_id, sum(debit) - sum(credit) net FROM journal_line WHERE customer_id = $1 GROUP BY 1, 2 HAVING sum(debit) <> sum(credit)`, [fromId])).rows;
+    const date = (await c.query("SELECT (now() AT TIME ZONE 'Asia/Dubai')::date::text d")).rows[0].d;
+    const journals: string[] = [];
+    if (bal.length) {
+      const { assertOpenPeriod } = await import("./accounting");
+      await assertOpenPeriod(c, date);
+      const { postJournal } = await import("./ledger");
+      for (const b of [...new Set(bal.map((x) => x.branch_id as string))]) {
+        const lines = bal.filter((x) => x.branch_id === b).flatMap((x) => {
+          const n = Number(x.net), amt = Math.abs(n).toFixed(2);
+          return n > 0 ? [{ accountId: x.account_id, debit: amt, customerId: intoId }, { accountId: x.account_id, credit: amt, customerId: fromId }]
+                       : [{ accountId: x.account_id, credit: amt, customerId: intoId }, { accountId: x.account_id, debit: amt, customerId: fromId }];
+        });
+        const j = await postJournal(c, ctx, { branchId: b, date, sourceType: "customer_merge", sourceId: intoId,
+          narration: `Customer merge: ${from.customer_no ?? ""} ${displayName(from)} into ${into.customer_no ?? ""} ${displayName(into)}`, lines });
+        if (j) journals.push(j.docNo);
+      }
+    }
+    await c.query("UPDATE customer SET active = false, merged_into = $2, merged_at = now(), version = version + 1 WHERE id = $1", [fromId, intoId]);
+    await audit(c, ctx, "customer", fromId, "merge", { into: intoId, into_no: into.customer_no, reason: why, moved, journals });
+    await audit(c, ctx, "customer", intoId, "merged_in", { from: fromId, from_no: from.customer_no, reason: why, moved, journals });
+    return { moved, journals, into: intoId };
+  });
+}
+
+/** The customer to keep in a merge, by customer no. or mobile (client, 7 Dec). */
+export async function findCustomerForMerge(ctx: Ctx, key: string, notId: string) {
+  return withTx(ctx, async (c) => {
+    const k = key.trim();
+    let r = (await c.query("SELECT id, active FROM customer WHERE upper(customer_no) = upper($1) AND id <> $2", [k, notId])).rows;
+    if (!r.length) {
+      const digits = k.replace(/\D/g, "");
+      if (digits.length >= 7) r = (await c.query("SELECT id, active FROM customer WHERE right(regexp_replace(mobile, '\\D', '', 'g'), 9) = right($1, 9) AND id <> $2 AND active", [digits, notId])).rows;
+    }
+    if (!r.length) throw invalid(`No other customer with the customer no. or mobile "${k}".`);
+    if (r.length > 1) throw invalid("More than one customer has this mobile; enter the customer no. instead.");
+    return r[0] as { id: string };
   });
 }

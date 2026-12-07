@@ -23,12 +23,19 @@ export function cell(col: Col, v: unknown) {
 }
 const right = (c: Col) => ["money", "num", "int", "pct", "hours"].includes(c.type ?? "");
 
-export function ReportTable({ columns, rows, totals, rowAction }: { columns: Col[]; rows: Row[]; totals: Row; rowAction?: (r: Row) => React.ReactNode }) {
+export function ReportTable({ columns, rows, totals, rowAction, sortHref, sort, dir }: { columns: Col[]; rows: Row[]; totals: Row; rowAction?: (r: Row) => React.ReactNode;
+  /** Client, 7 Dec: every column title sorts the report (press again to reverse). */
+  sortHref?: (key: string, dir: "asc" | "desc") => string; sort?: string; dir?: string }) {
+  const head = (c: Col) => {
+    if (!sortHref) return c.label;
+    const on = sort === c.key; const next = on && dir === "asc" ? "desc" : on ? "asc" : right(c) || c.type === "date" ? "desc" : "asc";
+    return <Link className="sorthead" href={sortHref(c.key, next)} title={`Sort by ${c.label.toLowerCase()}`}>{c.label}{on ? (dir === "asc" ? " ▲" : " ▼") : " ↕"}</Link>;
+  };
   const hasTotals = Object.keys(totals).length > 0 && rows.length > 1;
   return (
     <div className="tablewrap">
       <table className="report" data-testid="report-table">
-        <thead><tr>{rowAction && <th className="no-print" />}{columns.map((c) => <th key={c.key} className={right(c) ? "num" : ""}>{c.label}</th>)}</tr></thead>
+        <thead><tr>{rowAction && <th className="no-print" />}{columns.map((c) => <th key={c.key} className={right(c) ? "num" : ""} aria-sort={sort === c.key ? (dir === "asc" ? "ascending" : "descending") : undefined}>{head(c)}</th>)}</tr></thead>
         <tbody>
           {rows.map((r, i) => (
             <tr key={i} className={r.$subtotal ? "subtotal" : ""}>
