@@ -16,9 +16,9 @@ async function as(user) {
 }
 const settle = async (p) => { await p.waitForTimeout(500); await p.waitForLoadState("networkidle"); };
 const go = async (p, path) => { await p.goto(B + path); await settle(p); };
-const body = async (p) => (await p.locator("main").innerText()).replace(/[ \t]+/g, " ");
+const body = async (p) => (await p.locator("main").first().innerText()).replace(/[ \t]+/g, " ");
 const flash = async (p) => (await p.locator(".flash").allInnerTexts()).join(" | ").replace(/\s+/g, " ");
-const heads = async (p, sel = "[data-testid=report-table]") => (await p.locator(`${sel} thead th`).evaluateAll((els) => els.map((e) => (e.textContent || "").trim()))).filter(Boolean);
+const heads = async (p, sel = "[data-testid=report-table]") => (await p.locator(`${sel} thead th`).evaluateAll((els) => els.map((e) => (e.textContent || "").replace(/[↕↑↓]/g, "").trim()))).filter(Boolean); // sort arrows on the headings
 const rowsText = async (p, sel = "[data-testid=report-table]") => (await p.locator(`${sel} tbody tr`).allInnerTexts()).map((x) => x.replace(/\s+/g, " "));
 const results = []; let pass = 0, fail = 0;
 const step = async (id, name, fn) => {
@@ -36,20 +36,25 @@ const saeed = await as("saeed"), priya = await as("priya"), yousef = await as("y
 // ---------------------------------------------------------------- data for the period (through the normal screens)
 await step("TC-RP00-01", "Setup: Priya invoices the ready job and takes payment by card and cash; a counter sale; Anil raises a PO and asks QUS for parts", async () => {
   await go(priya, "/jobs"); await priya.click("a:has-text('YAS-1483')"); await settle(priya);
-  await priya.click("a:has-text('Prepare the invoice')"); await settle(priya); await priya.click("button:has-text('Post invoice')"); await settle(priya);
-  await priya.selectOption("select[name=method]", "card"); await priya.fill("input[name=amount]", "200"); await priya.fill("input[name=reference]", "SLIP-6001");
-  await priya.click("button:has-text('Record payment')"); await settle(priya);
-  await priya.selectOption("select[name=method]", "cash"); await priya.click("button:has-text('Record payment')"); await settle(priya);
+  await priya.click("a:has-text('Prepare the invoice')"); await settle(priya);
+  await Promise.all([priya.waitForURL(/\/invoices\/[0-9a-f-]{36}/), priya.click("button:has-text('Post invoice')")]); await settle(priya);
+  // A card payment carries the card type, last four digits and approval code (PR 64, 7 Dec).
+  const pf = priya.locator("form#payment-form");
+  await pf.locator("select[name=method]").selectOption("card"); await pf.locator("input[name=amount]").fill("200"); await pf.locator("select[name=card_type]").selectOption({ index: 1 });
+  await pf.locator("input[name=card_last4]").fill("4821"); await pf.locator("input[name=reference]").fill("SLIP-6001");
+  await pf.locator("button:has-text('Record payment')").click(); await settle(priya);
+  await pf.locator("select[name=method]").selectOption("cash"); await pf.locator("button:has-text('Record payment')").click(); await settle(priya);
   must(!(await priya.locator("button:has-text('Record payment')").count()), "invoice still open: " + (await flash(priya)));
   await go(priya, "/billing/counter-sale"); const v = await priya.locator("select[name=item_id] option", { hasText: "OIL-5W30-L" }).first().getAttribute("value");
   await priya.locator("select[name=item_id]").first().selectOption(v); await priya.locator("input[name=qty]").first().fill("2");
   await priya.fill("input[name=bill_to_name]", "Ali"); await priya.selectOption("select[name=method]", "cash"); await priya.click("button:has-text('Post sale')"); await settle(priya);
   must(/67\.20/.test(await body(priya)), "counter sale not posted: " + (await flash(priya)));
-  await go(anil, "/purchasing"); await anil.click("summary:has-text('New purchase order')"); await anil.selectOption("select[name=supplier_id]", { label: "Bridgestone Middle East" });
-  await anil.click("button:has-text('Create and add lines')"); await settle(anil);
-  const t = await anil.locator("select[name=item_id] option", { hasText: "TYR-2656517" }).getAttribute("value"); await anil.selectOption("select[name=item_id]", t);
-  await anil.fill("input[name=qty]", "8"); await anil.fill("input[name=unit_price]", "285"); await anil.click("button:has-text('Add line')"); await settle(anil);
-  await anil.click("button:has-text('Submit for approval')"); await settle(anil);
+  // One New purchase order form since the client's 4 Dec PO flow (Save order).
+  await go(anil, "/purchasing"); await anil.click("a:has-text('+ New purchase order')"); await settle(anil);
+  const card = anil.locator("#new-po"); await card.locator("select[name=supplier_id]").selectOption({ label: "Bridgestone Middle East" });
+  const ps = card.locator("select[name=item_id]").first(); await ps.selectOption(await ps.locator("option", { hasText: "TYR-2656517" }).first().getAttribute("value"));
+  await card.locator("input[name=qty]").first().fill("8"); await card.locator("input[name=unit_price]").first().fill("285");
+  await Promise.all([anil.waitForURL(/\/purchasing\/[0-9a-f-]{36}/), card.locator("button:has-text('Save order')").click()]); await settle(anil);
   await go(anil, "/stock/transfers"); await anil.click("summary:has-text('Ask another branch for parts')");
   const f = anil.locator("form:has(button:has-text('Send request'))"); await f.locator("select[name=from_branch_id]").selectOption({ label: "QUS · Al Quoz" }).catch(async () => {
     const o = await f.locator("select[name=from_branch_id] option", { hasText: "QUS" }).first().getAttribute("value"); await f.locator("select[name=from_branch_id]").selectOption(o); });
@@ -109,27 +114,33 @@ await step("TC-RP04-02", "TR-04 pending LPO and TR-05 pending transfer notes lis
   await go(saeed, "/reports/run/pending_transfers"); rs = await rowsText(saeed); must(rs.some((r) => /QUS/.test(r) && /YAS/.test(r)), "transfer: " + rs.join(" / "));
   return rs.join(" / ");
 });
-await step("TC-RP06-01", "TR-06 insurance register: Ramesh's policy in the 60-day band; the 30-day view is empty", async () => {
-  await go(fatima, "/reports/run/insurance_register"); let rs = await rowsText(fatima); must(rs.some((r) => /Ramesh/.test(r) && /Daman/.test(r) && /60 days/.test(r)), rs.join(" / "));
+// The seeded expiry dates are fixed while today moves on: the bands are checked against each row's own days left.
+const daysLeft = (r) => { const m = r.match(/(\d\d\/\d\d\/\d{4}) (\d+)(?![\d/])/g); return m ? Number(m[m.length - 1].split(" ")[1]) : NaN; };
+await step("TC-RP06-01", "TR-06 insurance register: Ramesh's policy in the band for its days left; the 30-day view only lists policies within 30 days", async () => {
+  await go(fatima, "/reports/run/insurance_register"); let rs = await rowsText(fatima); const r = rs.find((x) => /Ramesh/.test(x) && /Daman/.test(x)); must(r, rs.join(" / "));
+  const d = daysLeft(r); const band = d <= 30 ? "30 days" : d <= 60 ? "60 days" : "90 days"; must(r.includes(band), `band for ${d} days: ${r}`);
   const h = await heads(fatima); must(h.includes("Premium"), "HR should see the premium");
-  await go(fatima, "/reports/run/insurance_register?within=30"); rs = await rowsText(fatima); must(/Nothing/.test(rs[0]), "30-day: " + rs[0]);
-  return "Daman DM-77-1203 in 60 days band";
+  await go(fatima, "/reports/run/insurance_register?within=30"); rs = await rowsText(fatima);
+  must(d <= 30 ? rs.some((x) => /Ramesh/.test(x)) : /Nothing/.test(rs[0]), "30-day: " + rs.join(" / "));
+  must(rs.every((x) => /Nothing/.test(x) || daysLeft(x) <= 30), "30-day view lists a later policy: " + rs.join(" / "));
+  return `Daman DM-77-1203: ${d} days left, ${band} band`;
 });
-await step("TC-RP06-02", "Document expiries: 30 days lists Ramesh's passport and Khalid's visa (seeded for the renewal demo); 60 days adds the two other visas", async () => {
-  await go(fatima, "/reports/run/document_expiries?within=30"); let rs = await rowsText(fatima);
-  must(rs.length === 2 && rs.some((r) => /Ramesh/.test(r) && /Passport/i.test(r)) && rs.some((r) => /Khalid/.test(r) && /Visa/i.test(r)), "30: " + rs.join(" / "));
-  await go(fatima, "/reports/run/document_expiries?within=60"); rs = await rowsText(fatima);
-  must(rs.filter((r) => /Visa/i.test(r)).length === 3 && rs.some((r) => /Passport/i.test(r)), "60: " + rs.join(" / ")); return rs.map((r) => r.slice(0, 50)).join(" / ");
+await step("TC-RP06-02", "Document expiries: the 30-day view lists only documents within 30 days (Khalid's visa among them); 60 days adds the later ones", async () => {
+  await go(fatima, "/reports/run/document_expiries?within=30"); const r30 = await rowsText(fatima);
+  must(r30.some((r) => /Khalid/.test(r) && /Visa/i.test(r)), "30: " + r30.join(" / ")); must(r30.every((r) => daysLeft(r) <= 30), "30-day view lists a later one: " + r30.join(" / "));
+  await go(fatima, "/reports/run/document_expiries?within=60"); const r60 = await rowsText(fatima);
+  must(r60.length >= r30.length && r60.every((r) => daysLeft(r) <= 60), "60: " + r60.join(" / "));
+  return `${r30.length} within 30 days, ${r60.length} within 60: ` + r60.map((r) => r.slice(0, 40)).join(" / ");
 });
 
 // ---------------------------------------------------------------- access: branch scope and hidden fields (RB-11)
-await step("TC-RP03-01", "Hidden fields: the foreman sees selling prices but no cost or stock value; HR sees no sales reports; a technician has no Reports menu", async () => {
-  await go(khalid, "/reports/run/quote_conversion"); let h = await heads(khalid); must(h.includes("Quoted") && h.includes("Conversion %"), "foreman quote heads " + h);
-  await go(khalid, "/reports/run/stock_by_branch"); h = await heads(khalid); must(!h.some((x) => /Average cost|^Value$/.test(x)) && h.length > 2, "foreman stock heads " + h);
-  await go(fatima, "/reports/all"); const t = await body(fatima); must(!/Sales report/.test(t) && /Employee insurance register/.test(t), "HR index wrong");
-  await go(fatima, "/reports/run/sales_register"); must(/could not be shown/.test(await body(fatima)), "HR opened sales");
+// Four roles (migration 046): the foreman and HR roles are gone (khalid is a technician, fatima.hr an Admin). The branch
+// user sees selling prices but no cost or stock value; a technician has no Reports menu.
+await step("TC-RP03-01", "Hidden fields: the branch user sees selling prices but no cost or stock value; a technician has no Reports menu", async () => {
+  await go(priya, "/reports/run/quote_conversion"); let h = await heads(priya); must(h.includes("Quoted") && h.includes("Conversion %"), "branch user quote heads " + h);
+  await go(priya, "/reports/run/stock_by_branch"); h = await heads(priya); must(!h.some((x) => /Average cost|^Value$/.test(x)) && h.length > 2, "branch user stock heads " + h);
   await go(ramesh, "/"); must(!/Reports dashboard/.test(await ramesh.locator('nav[aria-label="Main menu"]').evaluate((e) => e.textContent)), "technician has Reports menu");
-  await go(ramesh, "/reports"); must(/could not be shown/.test(await body(ramesh)), "technician opened reports"); return "foreman: " + h.join(", ");
+  await go(ramesh, "/reports"); must(/could not be shown/.test(await body(ramesh)), "technician opened reports"); return "branch user stock heads: " + h.join(", ");
 });
 await step("TC-RP03-02", "Branch scope: the YAS manager only reports on YAS; asking for QUS in the address is refused", async () => {
   await go(yousef, "/reports/run/stock_by_branch"); const rs = await rowsText(yousef); must(rs.every((r) => r.startsWith("YAS")), "other branch rows");
@@ -145,14 +156,14 @@ await step("TC-RP03-03", "Stock report: the advisor sees no cost or value column
 });
 
 // ---------------------------------------------------------------- export and print (RB-09)
-await step("TC-RP07-01", "Export: the owner downloads Excel and CSV of the sales report; the advisor has no export and the link is refused", async () => {
+await step("TC-RP07-01", "Export: the owner downloads Excel and CSV of the sales report; a technician's export link is refused", async () => {
   await go(saeed, "/reports/run/sales_register"); const x = await dl(saeed, "[data-testid=export-xlsx]");
   must(x.name.endsWith(".xlsx") && x.buf.slice(0, 2).toString() === "PK" && x.buf.includes(Buffer.from("xl/worksheets/sheet1.xml")), "xlsx " + x.name);
   const c = await dl(saeed, "[data-testid=export-csv]"); const csv = c.buf.toString("utf8"); must(/Invoice,Date,Branch,Customer/.test(csv) && /Total/.test(csv), "csv " + csv.slice(0, 120));
   fs.writeFileSync(`${EV}/p6-sales.xlsx`, x.buf); fs.writeFileSync(`${EV}/p6-sales.csv`, c.buf);
-  await go(priya, "/reports/run/sales_register"); must(!(await priya.locator("[data-testid=export-xlsx]").count()), "advisor sees Excel");
-  const r = await priya.request.get(`${B}/api/reports/export?ref=std:sales_register&format=xlsx`); must(r.status() === 403, "status " + r.status());
-  return `${x.name} ${x.buf.length} bytes; CSV ${csv.split("\n").length} lines; advisor 403`;
+  // Branch users have reports view and export since the four roles (migration 046); a technician has neither.
+  const r = await ramesh.request.get(`${B}/api/reports/export?ref=std:sales_register&format=xlsx`); must(r.status() === 403, "technician export status " + r.status());
+  return `${x.name} ${x.buf.length} bytes; CSV ${csv.split("\n").length} lines; technician 403`;
 });
 await step("TC-RP07-02", "Print or PDF: the letterhead appears only when printing, filters and buttons are hidden", async () => {
   await go(saeed, "/reports/run/sales_summary"); must(!(await saeed.locator(".letterhead").isVisible()), "letterhead on screen");
@@ -245,7 +256,7 @@ await step("TC-RP11-01", "RB-07 share: Priya shares her copy with Yousef and the
 });
 await step("TC-RP11-02", "RB-11 on sharing: the owner's report with cost, shared with advisors, opens for Priya with a clear message instead of the cost", async () => {
   await go(saeed, builtUrl.replace(B, "")); const box = saeed.locator("[data-testid=share-box]");
-  await box.locator("label", { hasText: /^\s*Service advisor|Advisor/ }).first().locator("input").check(); await box.locator("button:has-text('Save sharing')").click(); await settle(saeed);
+  await box.locator("label", { hasText: /^\s*Branch user|Service advisor|Advisor/ }).first().locator("input").check(); await box.locator("button:has-text('Save sharing')").click(); await settle(saeed);
   await go(priya, builtUrl.replace(B, "")); const e = await priya.locator("[data-testid=report-error]").innerText(); must(/not available to you/.test(e), e); return e;
 });
 await step("TC-RP12-01", "Pin: the owner pins the sales summary as a bar chart to the reports dashboard, then unpins it", async () => {

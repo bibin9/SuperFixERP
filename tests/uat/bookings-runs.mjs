@@ -66,8 +66,11 @@ await step("TC-BK02-03", "booking calendar lists the booking and the bay and tec
 });
 let enq2 = "";
 await step("TC-BK03-01", "a second booking over the technician's hours shows the warning before saving", async () => {
-  await go(priya, "/enquiries/new"); await priya.fill("input[name=contact_name]", "Hamdan Walk-in"); await priya.fill("input[name=contact_mobile]", "0501112233");
-  await priya.fill("input[name=service_asked]", "AC not cooling"); await priya.fill("input[name=follow_up_at]", "2026-12-01T10:00"); await priya.click("button:has-text('Save'), button:has-text('Create')"); await settle(priya); enq2 = priya.url();
+  // A new enquiry starts from the customer and takes the complaint from the list (UAT, 2 Dec).
+  await go(priya, "/enquiries/new?q=Fatima"); await Promise.all([priya.waitForURL(/customer=/), priya.locator("main tr", { hasText: "Fatima" }).locator("a").first().click()]);
+  await priya.selectOption("select[aria-label='Choose a complaint']", { index: 1 }); await priya.fill("input[name=follow_up_at]", "2026-12-01T10:00");
+  if (await priya.locator("select[name=source] option").count() > 1) await priya.selectOption("select[name=source]", { index: 1 });
+  await priya.click("button:has-text('Save enquiry')"); await priya.waitForURL(/\/enquiries\/[0-9a-f-]{36}/); await settle(priya); enq2 = priya.url().split("?")[0];
   must(/\/enquiries\/[0-9a-f-]{36}/.test(enq2), `not on the enquiry: ${enq2}`);
   await priya.fill("#bk-when", `${D1}T11:00`); await priya.selectOption("#bk-bay", { label: "B1 (9 h a day)" }); await priya.selectOption("#bk-tech", { label: "Ramesh K. (4 h a day)" });
   await priya.fill("#bk-hours", "2"); await priya.waitForSelector("[data-testid=overbook-warning]"); const w = await priya.locator("[data-testid=overbook-warning]").innerText();
@@ -110,7 +113,9 @@ await step("TC-RN01-01", "schedule a pickup on the enquiry; its charge goes on t
   await f.locator("#run-from").fill("Al Raha Gardens, villa 12"); await f.locator("#run-to").fill("Superfix Yas");
   await f.locator("#run-driver").selectOption({ label: "Yousef Kareem" }); await f.locator("#run-veh").fill("Flatbed AD 4 22817"); await f.locator("#run-charge").fill("100");
   await f.locator("button:has-text('Schedule run')").click(); await settle(priya); const fl = await flash(priya);
-  must(/YAS-RUN-26-\d+ scheduled/.test(fl) && /added to the work lines/.test(fl), fl); const t = await body(priya);
+  must(/YAS-RUN-26-\d+ scheduled/.test(fl) && /added to the work lines/.test(fl), fl);
+  // The work lines are on the quotation page since UAT 2 Dec.
+  await go(priya, "/quotations"); await priya.click("a:has-text('YAS-Q-26-00001')"); await settle(priya); const t = await body(priya); await go(priya, new URL(enqUrl).pathname);
   must(/Pickup Al Raha Gardens, villa 12 to Superfix Yas/.test(t), "charge line missing"); return fl.match(/YAS-RUN-26-\d+/)[0];
 });
 await step("TC-RN01-02", "a run without a driver is refused, in red under Driver, with the rest kept", async () => {
@@ -139,10 +144,12 @@ await step("TC-RN02-02", "cancelling a run needs a reason", async () => {
   await priya.click("[data-testid=runs-table] button:has-text('Cancel')"); await settle(priya); must(/Run cancelled/.test(await flash(priya)), await flash(priya)); return "reason required";
 });
 await step("TC-RN03-01", "drop-off run on a job card shows on the job and on the booking calendar day", async () => {
-  await go(priya, "/jobs"); await priya.click("a:has-text('YAS-1484')"); await settle(priya); await priya.click("#runs button[data-popup=schedule-run]");
+  await go(priya, "/jobs"); await priya.click("a:has-text('YAS-1484')"); await settle(priya); // The run button (Pickup / drop-off) sits under More actions on the job card;
+  // popups are shown in place by inline-popups.mjs, so opening More actions shows the form.
+  await priya.click("summary:has-text('More actions')"); await priya.locator("[data-testid=run-form]").first().waitFor();
   const f = priya.locator("[data-testid=run-form]"); await f.locator("#run-when").fill(`${D1}T18:30`); await f.locator("#run-to").fill("Saadiyat, villa 7");
   await f.locator("#run-driver").selectOption({ label: "Yousef Kareem" }); await f.locator("button:has-text('Schedule run')").click(); await settle(priya);
-  must(/Drop-off/.test(await priya.locator("#runs").innerText()), "not on job"); await go(priya, `/bookings?date=${D1}`);
+  must(/Drop-off/.test(await body(priya)), "not on job"); await go(priya, `/bookings?date=${D1}`);
   must(/Saadiyat, villa 7/.test(await body(priya)), "not on calendar"); return "on job and calendar";
 });
 
@@ -151,7 +158,8 @@ await step("TC-VV01-01", "vehicle page: owner with actions, open job lines with 
   await go(priya, "/jobs"); await priya.click("a:has-text('YAS-1484')"); await settle(priya);
   const vh = await priya.locator("a[href^='/vehicles/']").first().getAttribute("href"); await go(priya, vh); const t = await body(priya);
   const head = await priya.locator("[data-testid=vehicle-customer]").innerText();
-  must(/Call/.test(head) && /Book a visit/.test(head) && /Customer file/.test(head), `actions: ${head.slice(0, 120)}`);
+  // The owner's name opens the customer file and New enquiry sits in the page head (vehicle page, UAT 2 Dec).
+  must(/Call/.test(head) && /WhatsApp/.test(head) && await priya.locator("[data-testid=vehicle-customer] a[href^='/customers/']").count() && await priya.locator("main a, main button", { hasText: "New enquiry" }).count(), `actions: ${head.slice(0, 120)}`);
   const ow = await priya.locator("[data-testid=open-work]").innerText(); must(/YAS-1484/.test(ow) && /Technician/i.test(ow) && /Est\. hours/i.test(ow) && /Arjun P\./.test(ow), "open work table");
   must(/(Working|Paused|Not started|Done)/.test(ow), "line status"); must(/Next service/.test(t) && /Past services, all branches/.test(t), "sections");
   await priya.screenshot({ path: `${EV}/vv-vehicle-page.png`, fullPage: true }); return (await priya.locator("[data-testid=next-service]").innerText());
@@ -167,10 +175,13 @@ await step("TC-VV01-02", "service interval: a wrong value is shown in red under 
 await step("TC-FE01-01", "customer form: a wrong mobile is shown in red under Mobile and the typed name stays", async () => {
   await go(priya, "/customers/new"); await priya.fill("input[name=mobile]", "12345"); await priya.fill("input[name=first_name]", "Layla"); await priya.fill("input[name=last_name]", "Haddad"); await priya.selectOption("select[name=title]", { index: 1 }); await priya.selectOption("select[name=id_type]", "Passport"); await priya.fill("input[name=id_number]", "P1234567");
   await priya.click("button:has-text('Save'), button:has-text('Create'), button:has-text('Add customer')"); await settle(priya);
-  const e = await inlineErr(priya); must(/Mobile/.test(e) && /Mobile/.test(await fieldOfErr(priya)), `${e}`);
+  // Checked on the spot since the field checks of 30 Nov: the message is under Mobile before anything is sent.
+  await priya.waitForSelector(".field-err", { timeout: 4000 }); const e = await priya.locator(".field-err").first().innerText();
+  must(/Mobile/.test(e) && /Mobile/.test(await priya.locator(".field-err").first().evaluate((x) => (x.closest(".field")?.querySelector("label")?.textContent ?? "").trim())), `${e}`);
   must((await priya.inputValue("input[name=first_name]")) === "Layla", "name lost"); must((await priya.locator("input[name=mobile]").getAttribute("aria-invalid")) === "true", "not outlined");
   await priya.screenshot({ path: `${EV}/fe-customer-inline-error.png`, fullPage: true });
-  await priya.fill("input[name=mobile]", "0"); must(!(await priya.locator(".field-err[data-auto]").count()), "error not cleared on typing"); return e;
+  await priya.fill("input[name=mobile]", "0501234567"); await priya.locator("input[name=mobile]").blur(); await priya.waitForTimeout(300);
+  must(!(await priya.locator(".field:has(input[name=mobile]) .field-err:visible").count()), "error not cleared once the number is right"); return e;
 });
 await step("TC-FE01-02", "master form: a wrong number is shown under its field", async () => {
   await go(admin, "/admin/masters/technician-capacity"); const f = admin.locator("form:has(button:has-text('Add'))");
