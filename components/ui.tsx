@@ -7,7 +7,10 @@ export function Flash({ sp }: { sp: Record<string, string | string[] | undefined
   const err = typeof sp.err === "string" ? sp.err : null;
   return (
     <>
-      {ok && <div className="flash ok">{ok}</div>}
+      {ok && <div className="flash ok">{ok}{/* Client, 7 Dec: a link to the party's or the item's profile after saving. */}
+        {typeof sp.cust === "string" && /^[0-9a-f-]{36}$/.test(sp.cust) && <> · <a href={`/customers/${sp.cust}`}>Open customer profile</a></>}
+        {typeof sp.supp === "string" && /^[0-9a-f-]{36}$/.test(sp.supp) && <> · <a href={`/purchasing/suppliers/${sp.supp}`}>Open vendor profile</a></>}
+        {typeof sp.item === "string" && /^[0-9a-f-]{36}$/.test(sp.item) && <> · <a href={`/stock/items/${sp.item}`}>Open item profile</a></>}</div>}
       {err && <div className="flash err">{err}</div>}
     </>
   );

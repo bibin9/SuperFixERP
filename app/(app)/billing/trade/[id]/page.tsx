@@ -67,7 +67,7 @@ export default async function TradeOrder({ params, searchParams }: { params: Pro
           {quote && g.canEdit && (
             <tr className="newline" data-scan-scope>
               <td className="muted">+</td>
-              <td><select form="trade-new-line" id="item_id" name="item_id" required defaultValue="" aria-label="Part" style={{ minWidth: 220 }}><option value="" disabled>Pick the part…</option>{g.items.map((i) => <option key={i.id} value={i.id} data-codes={i.codes}>{i.part_no} · {i.description}</option>)}</select><ScanBox label="Scan a part barcode" /></td>
+              <td><select form="trade-new-line" id="item_id" name="item_id" required defaultValue="" aria-label="Part" style={{ minWidth: 220 }}><option value="" disabled>Pick the part…</option>{g.items.map((i) => <option key={i.id} value={i.id} data-codes={i.codes}>{i.part_no} · {i.description}{i.brand ? ` · ${i.brand}` : ""}</option>)}</select><ScanBox label="Scan a part barcode" /></td>
               <td className="num"><input form="trade-new-line" name="qty" defaultValue="1" inputMode="decimal" required aria-label="Quantity" style={{ width: 80, minWidth: 60 }} /></td>
               {g.showPrices && <td className="num"><input form="trade-new-line" name="price" placeholder="price list" inputMode="decimal" aria-label="Unit price (blank = price list)" style={{ width: 100, minWidth: 70 }} /></td>}
               {g.showPrices && <td className="num"><input form="trade-new-line" name="discount" placeholder="0.00" inputMode="decimal" aria-label="Discount" style={{ width: 80, minWidth: 60 }} /></td>}

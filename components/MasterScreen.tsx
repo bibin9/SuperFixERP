@@ -1,5 +1,6 @@
 import type { Ctx } from "@/lib/access";
-import { getMaster, masterModule } from "@/lib/services/master-forms";
+import { getMaster, masterModule, groupNatures } from "@/lib/services/master-forms";
+import { AccountGroupAutofill } from "@/components/AccountGroupAutofill";
 import { MasterTabs, masterTabs } from "@/components/MasterTabs";
 import { Popup } from "@/components/Popup";
 import { can } from "@/lib/access";
@@ -16,6 +17,7 @@ const show = (v: any) => (v === null || v === undefined ? "" : Array.isArray(v) 
  */
 export async function MasterScreen({ ctx, mkey, sp, back, title, sub, tabs = true }: { ctx: Ctx; mkey: string; sp: Record<string, string>; back: string; title?: string; sub?: string; tabs?: boolean }) {
   const { def, rows, options } = await getMaster(ctx, mkey);
+  const natures = mkey === "accounts" ? await groupNatures(ctx) : null;
   const keyOf = (r: any) => JSON.stringify(def.pk.map((k) => r[k]));
   const editing = sp.edit ? rows.find((r) => keyOf(r) === sp.edit) : null;
   const mod = masterModule(def) as Parameters<typeof can>[1];
@@ -56,6 +58,7 @@ export async function MasterScreen({ ctx, mkey, sp, back, title, sub, tabs = tru
       <PageHead title={title ?? "Masters"} sub={sub ?? `${def.title}: ${def.note}`}>
         {!editing && canCreate && <Popup id="add-master" wide title={`Add to ${def.title}`} label="+ Add new" className="btn sm">{form(null)}</Popup>}
       </PageHead>
+      {natures && <AccountGroupAutofill natures={natures} />}
       {tabs && <MasterTabs list={masterTabs(ctx)} at={mkey} />}
       <Flash sp={sp} />
       {editing && canEdit && <div className="card"><h2>Edit</h2>{form(editing)}</div>}
@@ -68,6 +71,8 @@ export async function MasterScreen({ ctx, mkey, sp, back, title, sub, tabs = tru
               {def.hasActive && <td>{r.active ? "Yes" : "No"}</td>}
               <td style={{ whiteSpace: "nowrap" }}>{canEdit && <>
                 <Link className="btn ghost sm" href={`${back}?edit=${encodeURIComponent(keyOf(r))}`}>Edit</Link>{" "}
+                {/* Client, 7 Dec: the vendor profile (finance, transactions, items purchased). */}
+                {mkey === "suppliers" && <><Link className="btn ghost sm" href={`/purchasing/suppliers/${r.id}`}>Profile</Link>{" "}</>}
                 {def.hasActive && <form action={masterActiveAction} className="inline"><input type="hidden" name="$master" value={mkey} /><input type="hidden" name="$key" value={keyOf(r)} /><input type="hidden" name="$back" value={back} />
                   <input type="hidden" name="active" value={r.active ? "false" : "true"} /><ConfirmButton className="btn ghost sm" message={r.active ? "Deactivate this record? It stops being offered on new documents; existing documents keep it." : "Activate this record again?"}>{r.active ? "Deactivate" : "Activate"}</ConfirmButton></form>}
               </>}</td>
