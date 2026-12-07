@@ -7,7 +7,7 @@ import { ConfirmButton } from "@/components/ConfirmButton";
  */
 export function CancelDoc({ id, label, title, action, fields, reasons, note, confirm, button, blocked }: {
   id: string; label: string; title: string; action: (fd: FormData) => Promise<void>;
-  fields: Record<string, string>; reasons: { code: string; name_en: string }[]; note: string; confirm: string; button: string;
+  fields: Record<string, string>; reasons: { code: string; name_en: string }[]; note: React.ReactNode; confirm: string; button: string;
   /** Why it cannot be cancelled now: shown instead of the form. */
   blocked?: string | null;
 }) {

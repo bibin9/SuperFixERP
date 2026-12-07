@@ -8,7 +8,8 @@ import { CustomerForm } from "@/components/CustomerForm";
 import { addVehicleAction, driverAction, mergeCustomerAction, customerActiveAction } from "@/app/actions";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Popup } from "@/components/Popup";
-import { Flash, Link, PageHead, custName, plate, Plate, dt, label, Money, Status, d } from "@/components/ui";
+import { Flash, Link, LinkedText, PageHead, custName, plate, Plate, dt, label, Money, Status, d } from "@/components/ui";
+import { textLinks } from "@/lib/services/text-links";
 import { customerTransactions, customerFinance, sortHistory } from "@/lib/services/profile-history";
 
 export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
@@ -25,6 +26,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const from = dOk(sp.from), to = dOk(sp.to);
   const filtered = tx.filter((t) => (!sp.tx || t.kind === sp.tx) && (!from || t.date >= from) && (!to || t.date <= to));
   const shown = sortHistory(filtered, sp.sort, sp.dir);
+  const tl = await textLinks(ctx, shown.map((t) => t.note));
   const txq = (extra: Record<string, string>) => {
     const q = new URLSearchParams(Object.entries({ tx: sp.tx ?? "", from, to, sort: sp.sort ?? "", dir: sp.dir ?? "", ...extra }).filter(([, v]) => v));
     return `${`/customers/${id}`}${q.size ? `?${q}` : ""}#transactions`;
@@ -139,7 +141,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         {shown.length > 0 ? <div className="tablewrap"><table>
           <thead><tr>{th("kind", "Type")}{th("doc_no", "Number")}{th("date", "Date")}{th("branch", "Branch")}{th("status", "Status")}{th("amount", "Amount (AED)", true)}{th("note", "Details")}</tr></thead>
           <tbody>{shown.map((t, k) => <tr key={t.kind + (t.doc_no ?? "") + k}><td>{t.kind}</td><td><Link href={t.href}>{t.doc_no ?? "pending"}</Link></td><td className="small">{d(t.date)}</td><td>{t.branch}</td>
-            <td>{t.status ? <Status s={t.status} /> : ""}</td><td className="num">{t.amount != null ? <Money v={t.amount} /> : ""}</td><td className="small muted">{t.note ?? ""}</td></tr>)}</tbody>
+            <td>{t.status ? <Status s={t.status} /> : ""}</td><td className="num">{t.amount != null ? <Money v={t.amount} /> : ""}</td><td className="small muted"><LinkedText text={t.note ?? ""} links={tl} /></td></tr>)}</tbody>
         </table></div> : <p className="small muted">{tx.length ? "No transactions match the filter." : "No transactions yet."}</p>}
       </div>
       {c.customer_type !== "individual" && <div className="card" id="drivers"><h2>Approved drivers</h2>

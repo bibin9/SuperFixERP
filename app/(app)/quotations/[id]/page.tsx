@@ -12,7 +12,8 @@ import { can, canAnywhere, fieldLevel } from "@/lib/access";
 import { addSuggestedAction } from "@/app/actions";
 import { createJobFromQuoteAction, addComplaintWorkAction, deferConcernAction, linkConcernAction } from "@/app/actions-quote";
 import { WorkLines, QuotationPanel, SaveQuoteForm, needsSave, quoteIsCurrent } from "@/components/WorkPanel";
-import { Flash, Link, Money, PageHead, Status, custName, plate, dt, CustLink, ItemLink } from "@/components/ui";
+import { Flash, Link, LinkedText, Money, PageHead, Status, custName, plate, dt, CustLink, ItemLink } from "@/components/ui";
+import { textLinks } from "@/lib/services/text-links";
 import { ManualMessage } from "@/components/ManualMessage";
 import { StepLinks } from "@/components/StepLinks";
 import { Popup } from "@/components/Popup";
@@ -97,6 +98,9 @@ export default async function QuotationPage({ params, searchParams }: { params: 
       concernFirst = true;
     }
   }
+  // Client, 7 Dec: document numbers in the next step and the popups open their own screen (not this quotation itself).
+  const tl = await textLinks(ctx, [hint, e.doc_no]);
+  delete tl[q.doc_no];
 
   // One action spot (UAT, 2 Dec): when the Save bar is under the lines, the next step's buttons live there too.
   const showSave = !converted && needsSave(canQuote, open, lines);
@@ -115,7 +119,7 @@ export default async function QuotationPage({ params, searchParams }: { params: 
         {open && !converted && can(ctx, "customers", "edit", b) && <CancelDoc id="cancel-quotation" label="Cancel quotation" title={`Cancel quotation ${q.doc_no}`} action={lostEnquiryAction}
           fields={{ id: e.id, $back: back, $done: "Quotation cancelled" }} reasons={m0.lookups.filter((l: { list: string }) => l.list === "lost_reason")} button="Cancel the quotation"
           confirm="Cancel this quotation? The enquiry is closed with it."
-          note={q.sent_at ? `The quotation is withdrawn and enquiry ${e.doc_no} is closed as cancelled. Both stay on record.` : `Nothing was sent to the customer yet, so this simply discards it, with enquiry ${e.doc_no}. Both stay on record as cancelled.`} />}
+          note={<LinkedText links={tl} text={q.sent_at ? `The quotation is withdrawn and enquiry ${e.doc_no} is closed as cancelled. Both stay on record.` : `Nothing was sent to the customer yet, so this simply discards it, with enquiry ${e.doc_no}. Both stay on record as cancelled.`} />} />}
         </div></details>
       </PageHead>
       <Flash sp={sp} />
@@ -123,7 +127,7 @@ export default async function QuotationPage({ params, searchParams }: { params: 
 
       <div className="card nextstep">
         <div className="steps" aria-label="Quotation stages">{STEPS.map((n, i) => <span key={n} className={i < stepAt ? "done" : i === stepAt ? "on" : ""}>{i < stepAt ? "✓ " : ""}{n}</span>)}</div>
-        <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2>{hint && <div className="small muted">{hint}</div>}
+        <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2>{hint && <div className="small muted"><LinkedText text={hint} links={tl} /></div>}
           {view.isLatest && open && uncovered.length > 0 && !concernFirst && <div className="small" style={{ color: "var(--late)", marginTop: 4 }}><b>Before sending:</b> no work yet for {uncovered.map((u) => `"${u}"`).join(", ")}. <a href="#concerns">Fix it</a></div>}</div>
       </div>
       {/* The button for the next step is at the bottom of the page (UAT, 2 Dec). */}

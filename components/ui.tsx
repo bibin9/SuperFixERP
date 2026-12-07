@@ -1,6 +1,8 @@
 import Link from "next/link";
+import { Fragment } from "react";
 import { fmtAED } from "@/lib/money";
 import { STATUS_LABEL } from "@/lib/services/jobs";
+import { splitLinked, type TextLinks } from "@/lib/linked-text";
 
 export function Flash({ sp }: { sp: Record<string, string | string[] | undefined> }) {
   const ok = typeof sp.ok === "string" ? sp.ok : null;
@@ -121,3 +123,25 @@ export const dt = (v: string | Date | null | undefined) =>
 export const d = (v: string | null | undefined) => (v ? v.split("-").reverse().join("/") : "");
 
 export { Link };
+
+/** Client, 7 Dec: document and part numbers inside a text (narration, history, next step) open their own screen. */
+export function LinkedText({ text, links }: { text: string | null | undefined; links?: TextLinks | null }) {
+  if (!text) return <>{text ?? ""}</>;
+  if (!links) return <>{text}</>;
+  return <>{splitLinked(text, links).map((p, i) => (p.href ? <Link key={i} className="plink" href={p.href}>{p.t}</Link> : <Fragment key={i}>{p.t}</Fragment>))}</>;
+}
+
+/** Client, 7 Dec: a note that starts with a customer's or supplier's name ("AGMC Parts · qty 1"): the name opens the profile. */
+export function PartyNote({ note, party }: { note: string | null | undefined; party?: { text: string; href: string } | null }) {
+  if (!note) return <>{note ?? ""}</>;
+  const at = party ? note.indexOf(party.text) : -1;
+  if (!party || at < 0) return <>{note}</>;
+  return <>{note.slice(0, at)}<Link className="plink" href={party.href}>{party.text}</Link>{note.slice(at + party.text.length)}</>;
+}
+
+/** Client, 7 Dec: a typed name (who received the car, who signed): when it is the customer's own name, it opens the profile. */
+export function SignedName({ name, c, ok }: { name: string | null | undefined; c: Parameters<typeof custName>[0] & { customer_id?: string | null }; ok: boolean }) {
+  const n = String(name ?? "").trim().toLowerCase(), full = custName(c).toLowerCase();
+  const same = !!n && (full === n || full.endsWith(` ${n}`) || full.replace(/^m\/s\. /, "") === n);
+  return same ? <CustLink id={c.customer_id} ok={ok}>{name}</CustLink> : <>{name ?? ""}</>;
+}

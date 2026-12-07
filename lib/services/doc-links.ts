@@ -14,7 +14,7 @@ export type TxType = {
   words?: string;
   list: string;
   screens: Screen[];
-  /** SQL returning id, doc_no, href, sub for documents whose number or party matches $1 (an ILIKE pattern). */
+  /** SQL returning id, doc_no, href, sub for documents whose number or party matches $1 (an ILIKE pattern); and party, party_kind (c or s), party_id when sub names a customer or supplier. */
   search?: string;
   /** SQL returning doc_no, href for document numbers in $1 (text[]). */
   resolve?: string;
@@ -37,28 +37,28 @@ export const TX_TYPES: TxType[] = [
   { key: "invoice", name: "Sales invoice", words: "tax invoice bill", list: "/invoices", screens: ["invoices"], resolve: "SELECT doc_no, '/invoices/' || id href FROM sales_invoice WHERE doc_no = ANY($1)" },
   {
     key: "receipt", name: "Receipt", words: "payment received customer payment collection", list: "/accounts/receivables", screens: ["invoices", "accounting"],
-    search: `SELECT r.id, r.doc_no, '/print/receipt/' || r.id href, concat_ws(' · ', to_char(r.doc_date, 'DD/MM/YYYY'), concat_ws(' ', c.first_name, c.last_name, c.company_name), 'AED ' || r.amount, r.method) sub
+    search: `SELECT r.id, r.doc_no, '/print/receipt/' || r.id href, concat_ws(' · ', to_char(r.doc_date, 'DD/MM/YYYY'), concat_ws(' ', c.first_name, c.last_name, c.company_name), 'AED ' || r.amount, r.method) sub, concat_ws(' ', c.first_name, c.last_name, c.company_name) party, 'c' party_kind, c.id::text party_id
                FROM receipt r JOIN customer c ON c.id = r.customer_id WHERE ${branchOk("r.branch_id")} AND (r.doc_no ILIKE $1 OR r.reference ILIKE $1 OR concat_ws(' ', c.first_name, c.last_name, c.company_name) ILIKE $1)
               ORDER BY r.doc_date DESC, r.doc_no DESC LIMIT 8`,
     resolve: "SELECT doc_no, '/print/receipt/' || id href FROM receipt WHERE doc_no = ANY($1)",
   },
   {
     key: "credit_note", name: "Credit note", words: "sales return", list: "/billing/credit-notes", screens: ["invoices"],
-    search: `SELECT n.id, n.doc_no, '/billing/credit-notes/' || n.id href, concat_ws(' · ', to_char(n.doc_date, 'DD/MM/YYYY'), concat_ws(' ', c.first_name, c.last_name, c.company_name), 'AED ' || n.grand_total, n.status) sub
+    search: `SELECT n.id, n.doc_no, '/billing/credit-notes/' || n.id href, concat_ws(' · ', to_char(n.doc_date, 'DD/MM/YYYY'), concat_ws(' ', c.first_name, c.last_name, c.company_name), 'AED ' || n.grand_total, n.status) sub, concat_ws(' ', c.first_name, c.last_name, c.company_name) party, 'c' party_kind, c.id::text party_id
                FROM credit_note n JOIN customer c ON c.id = n.customer_id WHERE n.doc_no IS NOT NULL AND ${branchOk("n.branch_id")} AND (n.doc_no ILIKE $1 OR concat_ws(' ', c.first_name, c.last_name, c.company_name) ILIKE $1)
               ORDER BY n.doc_date DESC, n.doc_no DESC LIMIT 8`,
     resolve: "SELECT doc_no, '/billing/credit-notes/' || id href FROM credit_note WHERE doc_no = ANY($1)",
   },
   {
     key: "refund", name: "Customer refund", words: "refund advance", list: "/billing/advances", screens: ["invoices"],
-    search: `SELECT r.id, r.doc_no, '/billing/advances' href, concat_ws(' · ', to_char(r.doc_date, 'DD/MM/YYYY'), concat_ws(' ', c.first_name, c.last_name, c.company_name), 'AED ' || r.amount) sub
+    search: `SELECT r.id, r.doc_no, '/billing/advances' href, concat_ws(' · ', to_char(r.doc_date, 'DD/MM/YYYY'), concat_ws(' ', c.first_name, c.last_name, c.company_name), 'AED ' || r.amount) sub, concat_ws(' ', c.first_name, c.last_name, c.company_name) party, 'c' party_kind, c.id::text party_id
                FROM customer_refund r JOIN customer c ON c.id = r.customer_id WHERE ${branchOk("r.branch_id")} AND (r.doc_no ILIKE $1 OR concat_ws(' ', c.first_name, c.last_name, c.company_name) ILIKE $1)
               ORDER BY r.doc_date DESC LIMIT 8`,
     resolve: "SELECT doc_no, '/billing/advances' href FROM customer_refund WHERE doc_no = ANY($1)",
   },
   {
     key: "sales_order", name: "Trade order", words: "sales order trade sale", list: "/billing/trade", screens: ["invoices"],
-    search: `SELECT o.id, o.doc_no, '/billing/trade/' || o.id href, concat_ws(' · ', concat_ws(' ', c.first_name, c.last_name, c.company_name), o.status) sub
+    search: `SELECT o.id, o.doc_no, '/billing/trade/' || o.id href, concat_ws(' · ', concat_ws(' ', c.first_name, c.last_name, c.company_name), o.status) sub, concat_ws(' ', c.first_name, c.last_name, c.company_name) party, 'c' party_kind, c.id::text party_id
                FROM sales_order o JOIN customer c ON c.id = o.customer_id WHERE ${branchOk("o.branch_id")} AND (o.doc_no ILIKE $1 OR o.customer_ref ILIKE $1 OR concat_ws(' ', c.first_name, c.last_name, c.company_name) ILIKE $1)
               ORDER BY o.created_at DESC LIMIT 8`,
     resolve: "SELECT doc_no, '/billing/trade/' || id href FROM sales_order WHERE doc_no = ANY($1)",
@@ -72,35 +72,35 @@ export const TX_TYPES: TxType[] = [
   { key: "purchase_order", name: "Purchase order", words: "po lpo", list: "/purchasing", screens: ["purchasing"], resolve: "SELECT doc_no, '/purchasing/' || id href FROM purchase_order WHERE doc_no = ANY($1)" },
   {
     key: "grn", name: "Goods received note", words: "grn receipt of goods inward", list: "/purchasing", screens: ["purchasing", "stock"],
-    search: `SELECT g.id, g.doc_no, '/purchasing/' || g.po_id href, concat_ws(' · ', s.name_en, p.doc_no, g.delivery_note, to_char(g.received_at, 'DD/MM/YYYY')) sub
+    search: `SELECT g.id, g.doc_no, '/purchasing/' || g.po_id href, concat_ws(' · ', s.name_en, p.doc_no, g.delivery_note, to_char(g.received_at, 'DD/MM/YYYY')) sub, s.name_en party, 's' party_kind, s.id::text party_id
                FROM grn g JOIN supplier s ON s.id = g.supplier_id JOIN purchase_order p ON p.id = g.po_id WHERE ${branchOk("g.branch_id")} AND (g.doc_no ILIKE $1 OR g.delivery_note ILIKE $1 OR s.name_en ILIKE $1)
               ORDER BY g.received_at DESC LIMIT 8`,
     resolve: "SELECT doc_no, '/purchasing/' || po_id href FROM grn WHERE doc_no = ANY($1)",
   },
   {
     key: "supplier_bill", name: "Purchase invoice", words: "supplier bill supplier invoice purchase bill", list: "/purchasing/bills", screens: ["purchasing", "accounting"],
-    search: `SELECT b.id, b.doc_no, '/purchasing/bills/' || b.id href, concat_ws(' · ', s.name_en, 'invoice ' || b.supplier_invoice_no, b.status) sub
+    search: `SELECT b.id, b.doc_no, '/purchasing/bills/' || b.id href, concat_ws(' · ', s.name_en, 'invoice ' || b.supplier_invoice_no, b.status) sub, s.name_en party, 's' party_kind, s.id::text party_id
                FROM supplier_bill b JOIN supplier s ON s.id = b.supplier_id WHERE ${branchOk("b.branch_id")} AND (b.doc_no ILIKE $1 OR b.supplier_invoice_no ILIKE $1 OR s.name_en ILIKE $1)
               ORDER BY b.created_at DESC LIMIT 8`,
     resolve: "SELECT doc_no, '/purchasing/bills/' || id href FROM supplier_bill WHERE doc_no = ANY($1)",
   },
   {
     key: "supplier_return", name: "Purchase return", words: "return to supplier debit", list: "/purchasing", screens: ["purchasing", "stock"],
-    search: `SELECT r.id, r.doc_no, '/purchasing/' || g.po_id href, concat_ws(' · ', s.name_en, 'from ' || g.doc_no, to_char(r.created_at, 'DD/MM/YYYY')) sub
+    search: `SELECT r.id, r.doc_no, '/purchasing/' || g.po_id href, concat_ws(' · ', s.name_en, 'from ' || g.doc_no, to_char(r.created_at, 'DD/MM/YYYY')) sub, s.name_en party, 's' party_kind, s.id::text party_id
                FROM supplier_return r JOIN grn g ON g.id = r.grn_id JOIN supplier s ON s.id = r.supplier_id WHERE ${branchOk("r.branch_id")} AND (r.doc_no ILIKE $1 OR s.name_en ILIKE $1)
               ORDER BY r.created_at DESC LIMIT 8`,
     resolve: "SELECT r.doc_no, '/purchasing/' || g.po_id href FROM supplier_return r JOIN grn g ON g.id = r.grn_id WHERE r.doc_no = ANY($1)",
   },
   {
     key: "supplier_payment", name: "Supplier payment", words: "payment made paid supplier pv", list: "/accounts/payables/payments", screens: ["accounting"],
-    search: `SELECT p.id, p.doc_no, '/accounts/payables/payments' href, concat_ws(' · ', to_char(p.doc_date, 'DD/MM/YYYY'), s.name_en) sub
+    search: `SELECT p.id, p.doc_no, '/accounts/payables/payments' href, concat_ws(' · ', to_char(p.doc_date, 'DD/MM/YYYY'), s.name_en) sub, s.name_en party, 's' party_kind, s.id::text party_id
                FROM supplier_payment p JOIN supplier s ON s.id = p.supplier_id WHERE ${branchOk("p.branch_id")} AND (p.doc_no ILIKE $1 OR s.name_en ILIKE $1)
               ORDER BY p.doc_date DESC LIMIT 8`,
     resolve: "SELECT doc_no, '/accounts/payables/payments' href FROM supplier_payment WHERE doc_no = ANY($1)",
   },
   {
     key: "supplier_claim", name: "Supplier warranty claim", words: "warranty claim", list: "/purchasing/claims", screens: ["purchasing", "stock"],
-    search: `SELECT k.id, k.doc_no, '/purchasing/claims/' || k.id href, concat_ws(' · ', s.name_en, k.status) sub
+    search: `SELECT k.id, k.doc_no, '/purchasing/claims/' || k.id href, concat_ws(' · ', s.name_en, k.status) sub, s.name_en party, 's' party_kind, s.id::text party_id
                FROM supplier_claim k JOIN supplier s ON s.id = k.supplier_id WHERE ${branchOk("k.branch_id")} AND (k.doc_no ILIKE $1 OR s.name_en ILIKE $1) ORDER BY k.doc_no DESC LIMIT 8`,
     resolve: "SELECT doc_no, '/purchasing/claims/' || id href FROM supplier_claim WHERE doc_no = ANY($1)",
   },

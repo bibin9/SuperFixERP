@@ -1,6 +1,6 @@
 import { requireCtx } from "@/lib/session";
 import { itemProfile, relatedTransactions, sortRows, RELATED_SORTS } from "@/lib/services/profile-history";
-import { Flash, Link, Money, PageHead, Status, d, dt, label, SuppLink } from "@/components/ui";
+import { Flash, Link, Money, PageHead, Status, d, dt, label, SuppLink, PartyNote } from "@/components/ui";
 import { can, suppOk } from "@/lib/access";
 import { getMaster } from "@/lib/services/master-forms";
 import { masterActiveAction } from "@/app/actions";
@@ -81,7 +81,7 @@ export default async function ItemProfile({ params, searchParams }: { params: Pr
           <thead><tr>{rth("kind", "Type")}{rth("doc_no", "Number")}{rth("date", "Date")}{rth("branch", "Branch")}{rth("status", "Status")}{rth("qty_in", "In", true)}{rth("qty_out", "Out", true)}{rth("amount", "Amount (AED)", true)}{rth("note", "Details")}{rth("by", "By")}</tr></thead>
           <tbody>{rShown.map((r, k) => <tr key={r.kind + r.doc_no + k}><td>{r.kind}</td><td>{r.href ? <Link href={r.href}>{r.doc_no}</Link> : r.doc_no}</td><td className="small">{d(r.date)}</td><td>{r.branch}</td>
             <td>{r.status ? <Status s={r.status} /> : ""}</td><td className="num">{r.qty_in ? D(r.qty_in).toString() : ""}</td><td className="num">{r.qty_out ? D(r.qty_out).toString() : ""}</td>
-            <td className="num">{r.amount != null ? <Money v={r.amount} /> : ""}</td><td className="small muted">{r.note ?? ""}</td><td className="small">{r.by ?? ""}</td></tr>)}</tbody>
+            <td className="num">{r.amount != null ? <Money v={r.amount} /> : ""}</td><td className="small muted"><PartyNote note={r.note} party={r.party} /></td><td className="small">{r.by ?? ""}</td></tr>)}</tbody>
         </table></div> : <p className="small muted">{rFiltering ? "Nothing matches the filter." : "No transactions with this item yet."}</p>}
       </div>
       {/* Client, 7 Dec: the same transactions by section, kept below and folded (the Related transactions list above replaces them). */}
@@ -104,7 +104,7 @@ export default async function ItemProfile({ params, searchParams }: { params: Pr
         {docs.length ? <div className="tablewrap"><table>
           <thead><tr><th>Type</th><th>Number</th><th>Date</th><th>Branch</th><th>Status</th><th className="num">Amount (AED, before VAT)</th><th>Details</th></tr></thead>
           <tbody>{docs.map((x, k) => <tr key={x.kind + x.doc_no + k}><td>{x.kind}</td><td><Link href={x.href}>{x.doc_no}</Link></td><td className="small">{d(x.date)}</td><td>{x.branch}</td>
-            <td>{x.status ? <Status s={x.status} /> : ""}</td><td className="num">{x.amount != null ? <Money v={x.amount} /> : ""}</td><td className="small muted">{x.note ?? ""}</td></tr>)}</tbody>
+            <td>{x.status ? <Status s={x.status} /> : ""}</td><td className="num">{x.amount != null ? <Money v={x.amount} /> : ""}</td><td className="small muted"><PartyNote note={x.note} party={x.party} /></td></tr>)}</tbody>
         </table></div> : <p className="small muted">No documents list this item yet.</p>}
       </div>
       </details>
