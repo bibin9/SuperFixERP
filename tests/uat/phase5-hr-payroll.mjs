@@ -5,9 +5,12 @@
 // Run: node tests/uat/phase5-hr-payroll.mjs
 import { createRequire } from "node:module"; const require = createRequire(import.meta.url);
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import { inlinePopups } from "./inline-popups.mjs";
 const { chromium } = require("playwright");
 const B = "http://localhost:3000", PW = "Superfix@2026", EV = process.env.EVIDENCE_DIR || "uat-evidence"; fs.mkdirSync(EV, { recursive: true });
+const DB = process.env.PG_URL || "postgres://postgres:postgres@localhost:5432/superfix";
+const sql = (q) => execFileSync("psql", [DB, "-tAc", q]).toString().trim();
 const browser = await chromium.launch();
 async function as(user) {
   const c = await browser.newContext({ viewport: { width: 1366, height: 900 }, acceptDownloads: true }); await c.addInitScript(inlinePopups); const p = await c.newPage(); p.setDefaultTimeout(10000);
@@ -17,7 +20,7 @@ async function as(user) {
 }
 const settle = async (p) => { await p.waitForTimeout(600); await p.waitForLoadState("networkidle"); };
 const go = async (p, path) => { await p.goto(B + path); await settle(p); };
-const body = async (p) => (await p.locator("main").innerText()).replace(/[ \t]+/g, " ");
+const body = async (p) => (await p.locator("main").first().innerText()).replace(/[ \t]+/g, " ");
 const flash = async (p) => (await p.locator(".flash").allInnerTexts()).join(" | ").replace(/\s+/g, " ");
 const results = []; let pass = 0, fail = 0;
 const step = async (id, name, fn) => {
@@ -25,8 +28,10 @@ const step = async (id, name, fn) => {
   catch (e) { fail++; results.push({ id, status: "Fail", note: String(e.message).split("\n")[0] }); console.log("FAIL", id, name, String(e.message).split("\n")[0]); }
 };
 const must = (c, m) => { if (!c) throw new Error(m); };
-const inlineErr = async (p) => { await p.waitForSelector(".field-err[data-auto]", { timeout: 4000 }); return p.locator(".field-err[data-auto]").first().innerText(); };
-const fieldOfErr = async (p) => p.locator(".field-err[data-auto]").first().evaluate((e) => (e.closest(".field")?.querySelector("label")?.textContent ?? "").trim());
+// A field message comes from the server (data-auto) or, since the field checks of 30 Nov, from the page before sending.
+const ERR = ".field-err[data-auto], .field-err:visible";
+const inlineErr = async (p) => { await p.waitForSelector(ERR, { timeout: 4000 }); return p.locator(ERR).first().innerText(); };
+const fieldOfErr = async (p) => p.locator(ERR).first().evaluate((e) => (e.closest(".field")?.querySelector("label")?.textContent ?? "").trim());
 const dubai = (days) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dubai" }).format(new Date(Date.now() + days * 86400000));
 const TODAY = dubai(0), THIS = TODAY.slice(0, 7);
 const LAST = (() => { const d = new Date(`${THIS}-01T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 7); })();
@@ -41,18 +46,26 @@ const approveAll = async (p, re) => { // approves every inbox item whose line ma
     await go(p, "/approvals");
     const item = p.locator("main .card").first().locator("> div", { hasText: re }).first();
     if (!(await item.count())) break;
-    await item.locator("button:has-text('Approve')").click(); await settle(p); n++;
+    // Exact name: the bulk bar (5 Dec) also has "Approve selected".
+    await item.getByRole("button", { name: /^Approve$/ }).click(); await settle(p); n++;
   }
   return n;
 };
+// Four roles (migration 046): Khalid, the line manager of Ramesh, is now a technician and cannot open Approvals, so
+// a line-manager step for his team waits until it escalates to the Admin (2 days). The script stands in for those
+// 2 days by moving the escalation time of the waiting line-manager items into the past, then the Admin approves.
+const escalateNow = (docType) => sql(`UPDATE approval_task t SET escalate_after = now() - interval '1 minute' FROM approval_request r
+  WHERE r.id = t.request_id AND r.doc_type = '${docType}' AND t.status = 'pending' AND t.step_name = 'Line manager' RETURNING t.id`).split("\n").filter(Boolean).length;
+const khalidRefused = async () => { await khalid.goto(`${B}/approvals`); return /could not be shown/i.test(await khalid.locator("body").innerText()); };
 
 const fatima = await as("fatima.hr"), saeed = await as("saeed"), yousef = await as("yousef"), khalid = await as("khalid"), ramesh = await as("ramesh"), priya = await as("priya");
 
 // ---------------------------------------------------------------- HR masters
 await step("TC-HR11-01", "HR keeps the HR master forms: a wrong break time is shown under its field; a public holiday is added", async () => {
-  await go(fatima, "/admin/masters"); const t = await body(fatima);
+  // Masters are tabs by group (UAT, 2 Dec): the HR and payroll tab lists the HR forms. fatima.hr is an Admin since the
+  // four roles (migration 046), so the old check that HR cannot add ledger accounts no longer applies.
+  await go(fatima, "/admin/masters/shifts"); const t = await body(fatima);
   must(/HR and payroll/.test(t) && /Salary components/.test(t) && /Leave types/.test(t), "HR masters not listed for HR");
-  await go(fatima, "/admin/masters/accounts"); must(!(await fatima.locator("form:has(button:has-text('Add'))").count()), "HR can add ledger accounts");
   await go(fatima, "/admin/masters/shifts"); const f = fatima.locator("form:has(button:has-text('Add'))");
   await f.locator("input[name=code]").fill("NIGHT"); await f.locator("input[name=name]").fill("Night recovery");
   await f.locator("input[name=start_time]").fill("22:00"); await f.locator("input[name=end_time]").fill("06:00");
@@ -114,19 +127,21 @@ await step("TC-HR02-01", "a document added with an expiry in 20 days shows on th
   must(/Ramesh Kumar[\s\S]{0,40}Passport/.test(t), "seeded Ramesh passport alert missing");
   await fatima.screenshot({ path: `${EV}/hr-dashboard-alerts.png`, fullPage: true }); return "Passport within 30 days listed with Ramesh's";
 });
-await step("TC-HR03-01", "branch manager sees the branch staff but no salary, no bank details and no payroll", async () => {
-  await go(yousef, "/hr/employees"); const t = await body(yousef); must(/Ramesh Kumar/.test(t), "staff not listed");
-  must(!/Omar Farouk/.test(t), "sees another branch's staff");
-  await yousef.click("a:has-text('Ramesh Kumar')"); await settle(yousef); const e = await body(yousef);
-  must(!/>?Salary<?/.test((await yousef.locator(".tabs").innerText())), "salary tab shown"); must(!/AE07/.test(e), "IBAN shown");
-  const nav = await yousef.locator('nav[aria-label="Main menu"]').evaluate((e) => e.textContent); must(/HR/.test(nav) && !/Payroll/.test(nav), "payroll in menu");
-  await go(yousef, `/hr/employees/${newEmp}?tab=salary`); must(!/Gross a month/.test(await body(yousef)), "salary visible by URL");
-  const r = await yousef.goto(`${B}/payroll`); must(/could not be shown/i.test(await yousef.locator("body").innerText()), "payroll opened");
-  return "Staff of YAS only; salary and IBAN hidden; payroll refused";
+await step("TC-HR03-01", "branch user: HR staff screens, salaries and payroll are refused", async () => {
+  // Four roles (migration 046): a branch user has no HR screens (HR is with the Admin), so Yousef now gets no staff
+  // list at all, which also keeps salary, bank details and payroll away from him as before.
+  await yousef.goto(`${B}/hr/employees`); must(/could not be shown/i.test(await yousef.locator("body").innerText()), "HR staff list opened");
+  await yousef.goto(`${B}/hr/employees/${newEmp}?tab=salary`); must(!/Gross a month/.test(await body(yousef)), "salary visible by URL");
+  const nav = await yousef.locator('nav[aria-label="Main menu"]').evaluate((e) => e.textContent); must(!/Payroll/.test(nav) && !/Employees/.test(nav), "HR or payroll in menu");
+  await yousef.goto(`${B}/payroll`); must(/could not be shown/i.test(await yousef.locator("body").innerText()), "payroll opened");
+  await yousef.screenshot({ path: `${EV}/hr-branch-user-refused.png`, fullPage: true });
+  return "Staff list, salary and payroll refused";
 });
 await step("TC-HR12-01", "a technician has self-service only: HR screens refused, no HR menu items except My HR", async () => {
+  // My HR sits under the user's name at the top for everyone without HR screens (app layout), not in the main menu.
   const nav = await ramesh.locator('nav[aria-label="Main menu"]').evaluate((e) => e.textContent);
-  must(/My HR/.test(nav) && !/Employees/.test(nav) && !/Payroll/.test(nav), `menu wrong: ${nav.slice(0, 200)}`);
+  must(!/Employees/.test(nav) && !/Payroll/.test(nav), `menu wrong: ${nav.slice(0, 200)}`);
+  must(await ramesh.locator("a[href='/me']", { hasText: "My HR" }).count() > 0, "no My HR link");
   await ramesh.goto(`${B}/hr/employees`); must(/could not be shown/i.test(await ramesh.locator("body").innerText()), "HR list opened");
   await ramesh.goto(`${B}/admin/masters/salary-components`); must(/could not be shown/i.test(await ramesh.locator("body").innerText()), "master opened");
   return "Refused";
@@ -163,20 +178,23 @@ await step("TC-HR06-01", "self-service leave beyond the balance is refused, in r
 await step("TC-HR06-02", "leave goes to the line manager, then HR; approved leave shows on self-service and lowers the balance", async () => {
   await ramesh.fill("#lf", dubai(30)); await ramesh.fill("#lto", dubai(31)); await ramesh.click("button:has-text('Send to my manager')"); await settle(ramesh);
   must(/sent for approval/.test(await flash(ramesh)), await flash(ramesh));
-  await go(khalid, "/approvals"); must(/Leave[\s\S]*Ramesh/.test(await body(khalid)), "not in Khalid's inbox");
-  const n1 = await approveAll(khalid, /Leave[\s\S]*annual|Annual leave/i);
-  const n2 = await approveAll(fatima, /Leave[\s\S]*Annual leave/i);
+  must(sql(`SELECT u.username FROM approval_task t JOIN approval_request r ON r.id = t.request_id JOIN app_user u ON u.id = t.approver_user_id
+    WHERE r.doc_type = 'leave_request' AND t.status = 'pending' ORDER BY t.created_at DESC LIMIT 1`) === "khalid", "not with Khalid, the line manager");
+  must(await khalidRefused(), "Khalid opened Approvals"); must(escalateNow("leave_request") >= 1, "nothing to escalate");
+  const n1 = await approveAll(saeed, /Leave/i);
+  const n2 = await approveAll(fatima, /Leave/i);
   await go(ramesh, "/me"); const t = await body(ramesh);
   must(/Annual leave[\s\S]{0,80}Approved/i.test(t) || /Approved/.test(await ramesh.locator("table", { hasText: "LV" }).first().innerText()), "not approved on ESS");
-  await ramesh.screenshot({ path: `${EV}/hr-ess-leave.png`, fullPage: true }); return `approved by Khalid (${n1}) then HR (${n2})`;
+  await ramesh.screenshot({ path: `${EV}/hr-ess-leave.png`, fullPage: true }); return `with Khalid (no Approvals screen), escalated: Admin approved ${n1 + n2} step(s)`;
 });
 await step("TC-HR07-01", "overtime recorded by HR goes to the line manager; approved hours are counted for payroll", async () => {
   await go(fatima, "/hr/overtime"); const f = fatima.locator("form:has(button:has-text('Send for approval'))");
   await pickOpt(f.locator("select[name=employee_id]"), /Ramesh Kumar/); await f.locator("input[name=work_date]").fill(WORKDAY);
   await f.locator("input[name=hours]").fill("3"); await f.locator("select[name=ot_type]").selectOption("normal"); await f.locator("input[name=reason]").fill("Fleet job finished late");
   await f.locator("button:has-text('Send for approval')").click(); await settle(fatima); must(/sent for approval/.test(await flash(fatima)), await flash(fatima));
-  const n = await approveAll(khalid, /Overtime/); await go(fatima, "/hr/overtime"); const t = await body(fatima);
-  must(/3\.00 approved hours/.test(t), "approved hours not 3"); return `Khalid approved ${n}; 3.00 approved hours this month`;
+  must(await khalidRefused(), "Khalid opened Approvals"); escalateNow("overtime_request");
+  const n = await approveAll(saeed, /Overtime/); await go(fatima, "/hr/overtime"); const t = await body(fatima);
+  must(/3\.00 approved hours/.test(t), "approved hours not 3"); return `escalated from Khalid, Admin approved ${n}; 3.00 approved hours this month`;
 });
 
 // ---------------------------------------------------------------- letters, transfers, recruitment
@@ -267,7 +285,8 @@ await step("TC-PR06-01", "an advance above three months' salary is refused, in r
 await step("TC-PR06-02", "an advance of 1,000 over 2 months: line manager, then owner approve; it is paid out and listed", async () => {
   await ramesh.fill("#la", "1000"); await ramesh.fill("#ls", THIS); await ramesh.click("form:has(#la) button:has-text('Send to my manager')"); await settle(ramesh);
   must(/Sent for approval/.test(await flash(ramesh)), await flash(ramesh));
-  await approveAll(khalid, /Advance or loan/); await approveAll(saeed, /Advance or loan/);
+  must(await khalidRefused(), "Khalid opened Approvals"); escalateNow("loan");
+  await approveAll(saeed, /Advance or loan/); await approveAll(fatima, /Advance or loan/);
   await go(fatima, "/payroll/loans"); const t = await body(fatima); must(/LN-[\s\S]{0,60}Ramesh Kumar[\s\S]{0,200}Approved/.test(t), "loan not approved"); return "Approved: 2 × 500.00";
 });
 await step("TC-PR07-01", "salary update for Ramesh from next month goes to the owner; after approval the salary history shows it", async () => {
