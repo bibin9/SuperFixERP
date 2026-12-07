@@ -9,7 +9,7 @@ import { masters } from "@/lib/services/masters";
 import { messagesFor } from "@/lib/services/messaging";
 import { can, canAnywhere, canSee, fieldLevel } from "@/lib/access";
 import { updateEnquiryAction, lostEnquiryAction, whatsappAction } from "@/app/actions";
-import { Flash, Link, Money, PageHead, Status, EnquiryStatus, custName, plate, dt, label } from "@/components/ui";
+import { Flash, Link, Money, PageHead, Status, EnquiryStatus, custName, plate, dt, label, CustLink } from "@/components/ui";
 import { createQuotationAction } from "@/app/actions-quote";
 import { complaintList } from "@/lib/services/bundles";
 import { ComplaintPicker } from "@/components/ComplaintPicker";
@@ -63,7 +63,7 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
     : { customer: null, vehicle: null };
   return (
     <>
-      <PageHead title={`Enquiry ${e.doc_no}`} sub={`${e.customer_id ? custName(e) : `${e.contact_name ?? ""} ${e.contact_mobile ?? ""}`}${e.vehicle_id ? ` · ${plate(e)} · ${e.make} ${e.model}` : ""} · ${e.branch_name}`}>
+      <PageHead title={`Enquiry ${e.doc_no}`} sub={<>{e.customer_id ? <CustLink id={e.customer_id} ok={can(ctx, "customers", "view")}>{custName(e)}</CustLink> : `${e.contact_name ?? ""} ${e.contact_mobile ?? ""}`}{`${e.vehicle_id ? ` · ${plate(e)} · ${e.make} ${e.model}` : ""} · ${e.branch_name}`}</>}>
         <EnquiryStatus s={e.status} />
         {e.vehicle_id && <Link className="btn ghost sm" href={`/vehicles/${e.vehicle_id}`}>Vehicle page</Link>}
         {e.converted_job_id && <Link className="btn" href={`/jobs/${e.converted_job_id}`}>Open job card {e.job_no}</Link>}
@@ -140,7 +140,7 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
             {e.complaints && <div className="small" style={{ whiteSpace: "pre-wrap" }}><b>Complaints:</b> {e.complaints}</div>}
             {(e.deferred_concerns ?? []).length > 0 && <div className="small"><b>Not this visit (customer&apos;s choice):</b> {(e.deferred_concerns as string[]).map((d) => <span key={d} className="pill amber" style={{ marginRight: 6 }}>{d}</span>)}</div>}</div>
           <p className="small">Source {label(e.source)} · advisor {e.assigned_name ?? "—"} · follow up {dt(e.follow_up_at) || "—"}</p>
-          <div className="small">Customer <b>{e.customer_id ? custName(e) : <span className="muted">not picked yet</span>}</b> · car <b>{car ? `${plate(car)} · ${car.make} ${car.model}` : <span className="muted">not picked yet</span>}</b></div>
+          <div className="small">Customer <b>{e.customer_id ? <CustLink id={e.customer_id} ok={can(ctx, "customers", "view")}>{custName(e)}</CustLink> : <span className="muted">not picked yet</span>}</b> · car <b>{car ? `${plate(car)} · ${car.make} ${car.model}` : <span className="muted">not picked yet</span>}</b></div>
           <div className="small">Odometer <b>{e.odometer_in?.toLocaleString() ?? "—"} km</b> · fuel <b>{e.fuel_level ?? "—"}/8</b>{e.valuables ? <> · <b>Valuables:</b> {e.valuables}</> : null} <span className="muted">(can be filled in later, when the car arrives)</span></div>
         </div>
 

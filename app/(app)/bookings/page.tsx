@@ -1,7 +1,8 @@
+import { can } from "@/lib/access";
 import { requireCtx } from "@/lib/session";
 import { bookingDay } from "@/lib/services/bookings";
 import { closeBookingAction } from "@/app/actions-front";
-import { Flash, Link, PageHead, Status, custName, plate, Plate, label } from "@/components/ui";
+import { Flash, Link, PageHead, Status, custName, plate, Plate, label, CustLink } from "@/components/ui";
 import { LoadBars } from "@/components/LoadBars";
 import { runType } from "@/components/RunsPanel";
 
@@ -52,7 +53,7 @@ export default async function BookingsPage({ searchParams }: { searchParams: Pro
           <tbody>{bookings.map((b) => (
             <tr key={b.id}>
               <td>{time(b.booked_for)}</td><td><Link href={`/enquiries/${b.id}#booking`}>{b.doc_no}</Link></td>
-              <td>{b.customer_type ? custName(b) : `${b.contact_name ?? ""} ${b.contact_mobile ?? ""}`}</td>
+              <td>{b.customer_type ? <CustLink id={b.customer_id} ok={can(ctx, "customers", "view")}>{custName(b)}</CustLink> : `${b.contact_name ?? ""} ${b.contact_mobile ?? ""}`}</td>
               <td>{b.plate_number ? <><Plate v={b} /> {b.make} {b.model}</> : "—"}</td><td className="small">{b.service_asked}</td>
               <td>{b.bay_code ?? "—"}</td><td>{b.technician_name ?? "—"}</td><td className="num">{Number(b.booking_hours)}</td>
               <td><Status s={b.booking_status} />{b.booking_override_reason && <div className="small" title={b.booking_override_reason}><span className="pill red">Overbooked</span></div>}</td>

@@ -6,7 +6,7 @@ import { issueAction, issueAllAction } from "@/app/actions";
 import { BulkSet } from "@/components/BulkSet";
 import { partRequestCloseAction, partRequestDecideAction } from "@/app/actions-ops";
 import { PartRequestOutcome } from "@/components/PartRequestOutcome";
-import { Flash, Link, PageHead, Status, dt } from "@/components/ui";
+import { Flash, Link, PageHead, Status, dt, ItemLink } from "@/components/ui";
 import { StockTabs } from "@/components/StockTabs";
 import { D } from "@/lib/money";
 
@@ -26,7 +26,7 @@ export default async function Queue({ searchParams }: { searchParams: Promise<Re
         <table>
           <thead><tr><th>Job</th><th>Part</th><th className="num">Qty</th><th>Asked by</th><th>Status</th><th>Note</th><th><span className="vh">Actions</span></th></tr></thead>
           <tbody>{requests.map((r) => (
-            <tr key={r.id}><td><Link href={`/jobs/${r.job_card_id}`}>{r.job_no}</Link></td><td>{r.part_no ?? ""}<div className="small muted">{r.item_desc}</div></td>
+            <tr key={r.id}><td><Link href={`/jobs/${r.job_card_id}`}>{r.job_no}</Link></td><td><ItemLink id={r.item_id} ok={can(ctx, "stock", "view")}>{r.part_no ?? ""}</ItemLink><div className="small muted">{r.item_desc}</div></td>
               <td className="num">{D(r.qty).toString()}</td><td className="small">{r.requested_name}<div className="muted">{dt(r.requested_at)}</div></td>
               <td>{(() => { const st = PR_STAGE[r.stage] ?? PR_STAGE.to_quote; return <span className={`pill ${st.tone}`}>{st.store}</span>; })()}</td><td className="small">{r.note}</td>
               <td>{canIssue && r.stage === "to_issue" && <form action={partRequestCloseAction} className="row"><input type="hidden" name="id" value={r.id} /><input type="hidden" name="$back" value="/stock/queue" />
@@ -42,7 +42,7 @@ export default async function Queue({ searchParams }: { searchParams: Promise<Re
         <table>
           <thead><tr><th>Job</th><th>Part</th><th className="num">Qty</th><th>Asked by</th><th>Outcome</th></tr></thead>
           <tbody>{leftOnClosed.map((r) => (
-            <tr key={r.id}><td><Link href={`/jobs/${r.job_card_id}`}>{r.job_no}</Link> <Status s={r.job_status} /></td><td>{r.part_no ?? ""}<div className="small muted">{r.item_desc}</div></td>
+            <tr key={r.id}><td><Link href={`/jobs/${r.job_card_id}`}>{r.job_no}</Link> <Status s={r.job_status} /></td><td><ItemLink id={r.item_id} ok={can(ctx, "stock", "view")}>{r.part_no ?? ""}</ItemLink><div className="small muted">{r.item_desc}</div></td>
               <td className="num">{D(r.qty).toString()}</td><td className="small">{r.requested_name}<div className="muted">{dt(r.requested_at)}</div></td>
               <td>{canDecide ? <PartRequestOutcome id={r.id} status={r.status} back="/stock/queue" /> : <span className="small muted">The service advisor decides it.</span>}</td></tr>
           ))}</tbody>
@@ -53,7 +53,7 @@ export default async function Queue({ searchParams }: { searchParams: Promise<Re
         <table>
           <thead><tr><th>Job</th><th>Part</th><th className="num">Qty</th><th>Owner</th><th>Next</th></tr></thead>
           <tbody>{followUps.map((r) => (
-            <tr key={r.id}><td><Link href={`/jobs/${r.job_card_id}`}>{r.job_no}</Link> <Status s={r.job_status} /></td><td>{r.part_no ?? ""}<div className="small muted">{r.item_desc}</div></td>
+            <tr key={r.id}><td><Link href={`/jobs/${r.job_card_id}`}>{r.job_no}</Link> <Status s={r.job_status} /></td><td><ItemLink id={r.item_id} ok={can(ctx, "stock", "view")}>{r.part_no ?? ""}</ItemLink><div className="small muted">{r.item_desc}</div></td>
               <td className="num">{D(r.qty).toString()}</td><td className="small">{r.follow_up_name}<div className="muted">since {dt(r.follow_up_at)}</div>{r.outcome_note && <div className="muted">{r.outcome_note}</div>}</td>
               <td>{canDecide ? <PartRequestOutcome id={r.id} status={r.status} back="/stock/queue" /> : <span className="small muted">Quote it to the customer on their next visit</span>}</td></tr>
           ))}</tbody>
@@ -69,7 +69,7 @@ export default async function Queue({ searchParams }: { searchParams: Promise<Re
         <table>
           <thead><tr>{canIssue && toIssue.length > 1 && <th><span className="vh">Select</span></th>}<th>Job</th><th>Part</th><th className="num">Issued</th><th className="num">Committed</th><th>Issue</th></tr></thead>
           <tbody>{toIssue.map((r) => (
-            <tr key={r.job_line_id}>{canIssue && toIssue.length > 1 && <td><input type="checkbox" form="bulk-issue" name={`qty.${r.job_line_id}`} value={D(r.qty).minus(r.issued_qty).toString()} aria-label={`Select ${r.job_no} ${r.part_no}`} /></td>}<td><Link href={`/jobs/${r.job_id}`}>{r.job_no}</Link> <Status s={r.job_status} /></td><td>{r.part_no}<div className="small muted">{r.description}</div></td>
+            <tr key={r.job_line_id}>{canIssue && toIssue.length > 1 && <td><input type="checkbox" form="bulk-issue" name={`qty.${r.job_line_id}`} value={D(r.qty).minus(r.issued_qty).toString()} aria-label={`Select ${r.job_no} ${r.part_no}`} /></td>}<td><Link href={`/jobs/${r.job_id}`}>{r.job_no}</Link> <Status s={r.job_status} /></td><td><ItemLink id={r.item_id} ok={can(ctx, "stock", "view")}>{r.part_no}</ItemLink><div className="small muted">{r.description}</div></td>
               <td className="num">{D(r.issued_qty).toString()} of {D(r.qty).toString()}</td>
               <td className="num">{r.committed ? D(r.committed).toString() : "0"}{D(r.back_ordered ?? 0).gt(0) && <div><span className="pill amber">back-ordered {D(r.back_ordered).toString()}</span></div>}</td>
               <td>{canIssue && <form action={issueAction} className="row"><input type="hidden" name="job_id" value={r.job_id} /><input type="hidden" name="line_id" value={r.job_line_id} /><input type="hidden" name="request_key" value={crypto.randomUUID()} /><input type="hidden" name="$back" value="/stock/queue" />

@@ -1099,3 +1099,5 @@ dialog.popup.slide{margin:0 auto 0 0;height:100vh;max-height:100vh;width:min(760
 table.jobpo td{vertical-align:middle}
 table.jobpo input[type=text],table.jobpo input:not([type]){width:90px;min-width:70px}
 #job-pos{scroll-margin-top:150px}
+/* Client, 7 Dec: customer and item names link to their profiles; printed, they read as plain text. */
+@media print{a.plink{color:inherit;text-decoration:none}}

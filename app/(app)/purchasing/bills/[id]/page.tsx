@@ -6,9 +6,9 @@ import { requireCtx } from "@/lib/session";
 import { getBill, billPayInfo, PAY_STATUS_LABEL } from "@/lib/services/purchasing";
 import { bankAccounts } from "@/lib/services/accounting";
 import { payBillAction, billUseAdvanceAction } from "@/app/actions-accounting";
-import { can } from "@/lib/access";
+import { can, suppOk } from "@/lib/access";
 import { Popup } from "@/components/Popup";
-import { Flash, Link, Money, PageHead, Status, d, label } from "@/components/ui";
+import { Flash, Link, Money, PageHead, Status, d, label, SuppLink } from "@/components/ui";
 import { PurchTabs } from "@/components/PurchTabs";
 import { D } from "@/lib/money";
 import { ItemTag } from "@/components/ItemTag";
@@ -27,7 +27,7 @@ export default async function BillPage({ params, searchParams }: { params: Promi
   const banks = canPay ? await bankAccounts(ctx) : [];
   return (
     <>
-      <PageHead title={`Supplier bill ${bill.doc_no}`} sub={`${bill.supplier_name} · invoice ${bill.supplier_invoice_no} of ${d(new Date(bill.invoice_date).toISOString().slice(0, 10))}${bill.import_declaration_no ? ` · Import Declaration No. ${bill.import_declaration_no}` : ""}`}>
+      <PageHead title={`Supplier bill ${bill.doc_no}`} sub={<><SuppLink id={bill.supplier_id} ok={suppOk(ctx)}>{bill.supplier_name}</SuppLink>{` · invoice ${bill.supplier_invoice_no} of ${d(new Date(bill.invoice_date).toISOString().slice(0, 10))}${bill.import_declaration_no ? ` · Import Declaration No. ${bill.import_declaration_no}` : ""}`}</>}>
         <Link className="btn ghost sm" href={`/purchasing/suppliers/${bill.supplier_id}`}>Vendor profile</Link><Status s={bill.match_status} /><Status s={bill.status} />{pay.payStatus && <Status s={pay.payStatus} text={PAY_STATUS_LABEL[pay.payStatus]} />}<PdfButton kind="supplier_bill" id={bill.id} className="btn ghost sm" /></PageHead>
       <PurchTabs at="/purchasing/bills" />
       <Flash sp={sp} />

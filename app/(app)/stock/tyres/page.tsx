@@ -1,6 +1,7 @@
+import { can } from "@/lib/access";
 import { requireCtx } from "@/lib/session";
 import { tyreStock, findSerial } from "@/lib/services/tyres";
-import { Flash, Link, PageHead } from "@/components/ui";
+import { Flash, Link, PageHead, CustLink, ItemLink } from "@/components/ui";
 import { StockTabs } from "@/components/StockTabs";
 
 const day = (d: unknown) => (d ? new Date(d as string).toISOString().slice(0, 10) : "");
@@ -23,9 +24,9 @@ export default async function Tyres({ searchParams }: { searchParams: Promise<Re
         {serial && (found.length ? (
           <table style={{ marginTop: 10 }}><thead><tr><th>Serial</th><th>Part</th><th>Fitted</th><th>Vehicle and customer</th><th>Warranty</th></tr></thead>
             <tbody>{found.map((r) => (
-              <tr key={r.serial_no + r.part_no}><td><b>{r.serial_no}</b></td><td>{r.part_no}<div className="small muted">{r.description}</div></td>
+              <tr key={r.serial_no + r.part_no}><td><b>{r.serial_no}</b></td><td><ItemLink id={r.item_id}>{r.part_no}</ItemLink><div className="small muted">{r.description}</div></td>
                 <td>{day(r.fitted_on)}{r.job_id && <div className="small"><Link href={`/jobs/${r.job_id}`}>{r.job_no}</Link></div>}</td>
-                <td className="small">{[r.plate_code, r.plate_number].filter(Boolean).join(" ")} {r.make} {r.model}<div className="muted">{r.customer_name}</div></td>
+                <td className="small">{[r.plate_code, r.plate_number].filter(Boolean).join(" ")} {r.make} {r.model}<div className="muted"><CustLink id={r.customer_id} ok={can(ctx, "customers", "view")}>{r.customer_name}</CustLink></div></td>
                 <td>{r.warranty_until ? (r.under_warranty ? <span className="pill green">Under warranty to {day(r.warranty_until)}</span> : <span className="pill red">Ended {day(r.warranty_until)}</span>) : <span className="muted">No warranty</span>}</td></tr>
             ))}</tbody></table>
         ) : <p className="muted small" style={{ marginTop: 8 }}>No battery or tyre with serial starting “{serial}”.</p>)}

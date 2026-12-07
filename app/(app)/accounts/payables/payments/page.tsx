@@ -4,8 +4,8 @@ import { offsetOf } from "@/lib/paging";
 import { requireCtx } from "@/lib/session";
 import { listSupplierPayments } from "@/lib/services/accounting";
 import { issuedChequeAction } from "@/app/actions-accounting";
-import { can } from "@/lib/access";
-import { Flash, Link, Money, PageHead, Status, d, label } from "@/components/ui";
+import { can, suppOk } from "@/lib/access";
+import { Flash, Link, Money, PageHead, Status, d, label, SuppLink } from "@/components/ui";
 import { AccountsTabs } from "@/components/AccountsTabs";
 import { ConfirmButton } from "@/components/ConfirmButton";
 
@@ -26,7 +26,7 @@ export default async function Payments({ searchParams }: { searchParams: Promise
         <table>
           <thead><tr><th>Payment</th><th>Date</th><th>Supplier</th><th>Branch</th><th>Method</th><th>Cheque</th><th className="num">Amount</th><th className="num">On account</th><th><span className="vh">Actions</span></th></tr></thead>
           <tbody>{rows.map((p) => (
-            <tr key={p.id}><td>{p.doc_no} <PdfButton kind="supplier_payment" id={p.id} label="PDF" className="btn ghost sm" /></td><td>{d(String(p.doc_date).slice(0, 10))}</td><td><Link href={`/accounts/statement?party=supplier&id=${p.supplier_id}`}>{p.supplier_name}</Link></td><td>{p.branch_code}</td>
+            <tr key={p.id}><td>{p.doc_no} <PdfButton kind="supplier_payment" id={p.id} label="PDF" className="btn ghost sm" /></td><td>{d(String(p.doc_date).slice(0, 10))}</td><td><Link href={`/accounts/statement?party=supplier&id=${p.supplier_id}`}>{p.supplier_name}</Link>{suppOk(ctx) && <> <SuppLink id={p.supplier_id}><span className="small">Profile</span></SuppLink></>}</td><td>{p.branch_code}</td>
               <td>{label(p.method)}{p.bank_name && <span className="small muted"> · {p.bank_name}</span>}{p.reference && <span className="small muted"> · {p.reference}</span>}</td>
               <td>{p.cheque_no && <>{p.cheque_no} · {d(String(p.cheque_date).slice(0, 10))} <Status s={p.cheque_status} /></>}</td>
               <td className="num"><Money v={p.amount} /></td><td className="num">{Number(p.on_account) > 0 && <Money v={p.on_account} />}</td>

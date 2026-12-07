@@ -368,7 +368,7 @@ export async function publicInvoice(token: string) {
 export async function listInvoices(ctx: Ctx, filter: { status?: string; q?: string } = {}, offset = 0) {
   assertCan(ctx, "invoices", "view");
   return toChunk(await withTx(ctx, async (c) => (await c.query(
-    `SELECT i.id, i.doc_no, i.doc_date, i.bill_to_name, i.grand_total, i.paid_amount, i.credited_amount, i.invoice_kind, i.source, i.bill_to_type,
+    `SELECT i.id, i.doc_no, i.doc_date, i.bill_to_name, i.customer_id, i.grand_total, i.paid_amount, i.credited_amount, i.invoice_kind, i.source, i.bill_to_type,
             i.grand_total - i.paid_amount - i.credited_amount open_amount, i.due_date, b.code branch_code, j.doc_no job_no
        FROM sales_invoice i JOIN branch b ON b.id = i.branch_id LEFT JOIN job_card j ON j.id = i.job_card_id
       WHERE ($1 = '' OR ($1 = 'open' AND i.paid_amount + i.credited_amount < i.grand_total) OR ($1 = 'settled' AND i.paid_amount + i.credited_amount >= i.grand_total)
@@ -652,7 +652,7 @@ export async function listAdvances(ctx: Ctx, customerId?: string, offset = 0) {
 export async function listCheques(ctx: Ctx, status = "held") {
   assertCan(ctx, "invoices", "view");
   return withTx(ctx, async (c) => (await c.query(
-    `SELECT r.id, r.doc_no, r.doc_date, r.amount, r.cheque_no, r.cheque_bank, r.cheque_date, r.cheque_status, r.cheque_event_at, r.cheque_note, r.kind, b.code branch_code,
+    `SELECT r.id, r.doc_no, r.doc_date, r.amount, r.cheque_no, r.cheque_bank, r.cheque_date, r.cheque_status, r.cheque_event_at, r.cheque_note, r.kind, b.code branch_code, r.customer_id,
             CASE WHEN cu.customer_type = 'individual' THEN concat_ws(' ', cu.title, cu.first_name, cu.last_name) ELSE 'M/s. ' || cu.company_name END customer_name
        FROM receipt r JOIN branch b ON b.id = r.branch_id JOIN customer cu ON cu.id = r.customer_id
       WHERE r.cheque_status IS NOT NULL AND ($1 = '' OR r.cheque_status = $1) ORDER BY r.cheque_date, r.doc_no`, [status])).rows);

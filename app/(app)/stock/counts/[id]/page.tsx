@@ -3,7 +3,7 @@ import { getCount } from "@/lib/services/stock-ops";
 import { can } from "@/lib/access";
 import { countAction } from "@/app/actions-ops";
 import { ConfirmButton } from "@/components/ConfirmButton";
-import { Flash, PageHead, Status, label } from "@/components/ui";
+import { Flash, PageHead, Status, label, ItemLink } from "@/components/ui";
 import { StockTabs } from "@/components/StockTabs";
 import { D } from "@/lib/money";
 import { ScanBox } from "@/components/ScanBox";
@@ -28,7 +28,7 @@ export default async function CountPage({ params, searchParams }: { params: Prom
           <tbody>{lines.map((l) => {
             const diff = showBook && l.counted_qty !== null ? D(l.counted_qty).minus(l.system_qty) : null;
             return (
-              <tr key={l.id} data-codes={l.codes ?? undefined} data-part={l.part_no}><td>{l.part_no}<div className="small muted">{l.description}</div></td><td>{l.uom}</td>
+              <tr key={l.id} data-codes={l.codes ?? undefined} data-part={l.part_no}><td><ItemLink id={l.item_id} ok={can(ctx, "stock", "view")}>{l.part_no}</ItemLink><div className="small muted">{l.description}</div></td><td>{l.uom}</td>
                 <td className="num">{open ? <input name={`qty[${l.id}]`} inputMode="decimal" defaultValue={l.counted_qty ?? ""} style={{ width: 90, minWidth: 70 }} /> : l.counted_qty === null ? "—" : D(l.counted_qty).toString()}</td>
                 {showBook && <td className="num">{D(l.system_qty).toString()}</td>}
                 {showBook && <td className="num">{diff === null ? "—" : diff.eq(0) ? "0" : <b className={diff.lt(0) ? "red-text" : ""}>{diff.gt(0) ? "+" : ""}{diff.toString()}</b>}</td>}</tr>
