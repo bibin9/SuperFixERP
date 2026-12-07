@@ -8,6 +8,7 @@ import { techMinutes, splitLineMinutes } from "./workshop";
 import { attendanceDays } from "./hr-time";
 import { sortRows } from "./profile-history";
 import { backOrderedSql, openDemandSql } from "../back-order-sql";
+import { inTransitSql } from "../in-transit-sql";
 
 /**
  * M16 standard reports (FSD 4.16). Each report is a definition in the registry below: its columns, the
@@ -323,11 +324,12 @@ const REPORTS: ReportDef[] = [
   },
   // ---------------- Parts
   {
-    code: "stock_by_branch", area: "Parts", name: "Stock by branch", desc: "On hand, committed (to job cards and approved transfer orders), available, back-ordered and on order quantity for each item at each branch, with value at average cost.",
+    code: "stock_by_branch", area: "Parts", name: "Stock by branch", desc: "On hand, committed (to job cards and approved transfer orders), available, back-ordered, on order and in transit (dispatched from another branch, not received yet) quantity for each item at each branch, with value at average cost.",
     module: "stock", dates: "none",
     columns: [{ key: "branch", label: "Branch" }, { key: "part_no", label: "Part no." }, { key: "description", label: "Item" }, { key: "category", label: "Category" },
       { key: "on_hand", label: "On hand", type: "num", total: true }, { key: "committed", label: "Committed", type: "num", total: true }, { key: "available", label: "Available", type: "num", total: true },
       { key: "back_ordered", label: "Back-ordered", type: "num", total: true }, { key: "on_order", label: "On order", type: "num", total: true },
+      { key: "in_transit", label: "In transit", type: "num", total: true },
       money("avg_cost", "Average cost", "purchase_cost"), money("value", "Value", "purchase_cost"), { key: "last_move", label: "Last movement", type: "date" }],
     // Client, 4 Dec: On order, the quantity on saved purchase orders not received yet; a part only on order is listed too.
     // Client, 4 Dec (second round): Committed is everything booked, job cards and approved transfer orders alike.
@@ -335,30 +337,32 @@ const REPORTS: ReportDef[] = [
         ${backOrderedSql("it.id", "b.id", "coalesce(sb.on_hand - sb.committed - sb.reserved, 0)")} back_ordered,
         coalesce((SELECT sum(pl.qty - pl.received_qty) FROM po_line pl JOIN purchase_order po ON po.id = pl.po_id
                    WHERE pl.item_id = it.id AND po.branch_id = b.id AND po.status IN ('approved','partly_received')), 0) on_order,
+        ${inTransitSql("it.id", "b.id")} in_transit,
         round(coalesce(sb.avg_cost, 0), 2) avg_cost, round(coalesce(sb.on_hand * sb.avg_cost, 0), 2) value, ${D("sb.last_move_at::date")} last_move
       FROM item it JOIN branch b ON b.id = ANY(${p.add(f.branches)}::uuid[]) LEFT JOIN stock_balance sb ON sb.item_id = it.id AND sb.branch_id = b.id
       -- Client, 7 Dec: a part only quoted (nothing on hand, no stock row yet) is listed too, as back ordered.
-      WHERE sb.item_id IS NOT NULL OR ${openDemandSql("it.id", "b.id")} > 0) x WHERE (x.on_hand <> 0 OR x.committed <> 0 OR x.on_order > 0 OR x.back_ordered > 0) ORDER BY x.branch, x.part_no`,
+      WHERE sb.item_id IS NOT NULL OR ${openDemandSql("it.id", "b.id")} > 0 OR ${inTransitSql("it.id", "b.id")} > 0) x WHERE (x.on_hand <> 0 OR x.committed <> 0 OR x.on_order > 0 OR x.back_ordered > 0 OR x.in_transit > 0) ORDER BY x.branch, x.part_no`,
   },
   // Client, 7 Dec: add-on reports. Total stock of each part across all the branches, and its average cost.
   {
-    code: "stock_all_branches", area: "Parts", name: "Total stock across all branches", desc: "Each part's total on hand, committed, free and on order across every branch you can see, with the quantity at each branch and the value at average cost.",
+    code: "stock_all_branches", area: "Parts", name: "Total stock across all branches", desc: "Each part's total on hand, committed, free, on order and in transit across every branch you can see, with the quantity at each branch and the value at average cost.",
     module: "stock", dates: "none",
     columns: [{ key: "part_no", label: "Part no." }, { key: "description", label: "Item" }, { key: "brand", label: "Brand" }, { key: "category", label: "Category" },
       { key: "on_hand", label: "Total on hand", type: "num", total: true }, { key: "committed", label: "Committed", type: "num", total: true }, { key: "free", label: "Free", type: "num", total: true },
       { key: "back_ordered", label: "Back-ordered", type: "num", total: true },
-      { key: "on_order", label: "On order", type: "num", total: true }, { key: "by_branch", label: "On hand by branch" }, { key: "branches", label: "Branches stocking it", type: "int" },
+      { key: "on_order", label: "On order", type: "num", total: true }, { key: "in_transit", label: "In transit", type: "num", total: true }, { key: "by_branch", label: "On hand by branch" }, { key: "branches", label: "Branches stocking it", type: "int" },
       money("value", "Value at average cost", "purchase_cost")],
     query: (f, p) => `SELECT * FROM (SELECT it.id, it.part_no, it.description, coalesce(it.brand, '') brand, coalesce(it.category, '') category,
         coalesce(sum(sb.on_hand), 0) on_hand, coalesce(sum(sb.committed + sb.reserved), 0) committed, coalesce(sum(sb.on_hand - sb.committed - sb.reserved), 0) free,
         coalesce((SELECT sum(pl.qty - pl.received_qty) FROM po_line pl JOIN purchase_order po ON po.id = pl.po_id
                    WHERE pl.item_id = it.id AND po.branch_id = ANY(${p.add(f.branches)}::uuid[]) AND po.status IN ('approved','partly_received')), 0) on_order,
+        (SELECT coalesce(sum(${inTransitSql("it.id", "bt.id")}), 0) FROM branch bt WHERE bt.id = ANY(${p.add(f.branches)}::uuid[])) in_transit,
         (SELECT coalesce(sum(${backOrderedSql("it.id", "bb.id", "coalesce(s2.on_hand - s2.committed - s2.reserved, 0)")}), 0)
            FROM branch bb LEFT JOIN stock_balance s2 ON s2.item_id = it.id AND s2.branch_id = bb.id WHERE bb.id = ANY(${p.add(f.branches)}::uuid[])) back_ordered,
         string_agg(CASE WHEN sb.on_hand <> 0 THEN b.code || ' ' || trim(to_char(sb.on_hand, 'FM999999990.###')) END, ' · ' ORDER BY b.code) by_branch,
         count(*) FILTER (WHERE sb.on_hand > 0)::int branches, round(coalesce(sum(sb.on_hand * sb.avg_cost), 0), 2) value
       FROM item it LEFT JOIN stock_balance sb ON sb.item_id = it.id AND sb.branch_id = ANY(${p.add(f.branches)}::uuid[]) LEFT JOIN branch b ON b.id = sb.branch_id
-      WHERE it.active AND it.item_type <> 'service' GROUP BY it.id) x WHERE (x.on_hand <> 0 OR x.committed <> 0 OR x.on_order > 0 OR x.back_ordered > 0) ORDER BY x.part_no`,
+      WHERE it.active AND it.item_type <> 'service' GROUP BY it.id) x WHERE (x.on_hand <> 0 OR x.committed <> 0 OR x.on_order > 0 OR x.back_ordered > 0 OR x.in_transit > 0) ORDER BY x.part_no`,
     link: (r) => (r.id ? `/stock/items/${r.id}` : null),
   },
   {
