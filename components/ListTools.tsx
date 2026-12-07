@@ -24,7 +24,6 @@ type Ls = HTMLElement & { _ls?: { state: State; cols: Col[]; grid: boolean; bar?
 
 let busy = false;
 const DATE = /(\d{2})\/(\d{2})\/(\d{4})(?:,?\s+(\d{2}):(\d{2}))?/;
-const ymd = (dd: Date) => `${dd.getFullYear()}-${String(dd.getMonth() + 1).padStart(2, "0")}-${String(dd.getDate()).padStart(2, "0")}`;
 
 function lists(): Ls[] {
   const main = document.querySelector(".main");
@@ -318,11 +317,14 @@ export function ListTools() {
       const q = t.closest?.(".lsbar [data-ls-q]") as HTMLElement | null;
       if (q) {
         const l = listOf(q); if (!l?._ls) return;
-        const now = new Date(); let f = now, to = now;
-        if (q.dataset.lsQ === "7") f = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
-        if (q.dataset.lsQ === "month") f = new Date(now.getFullYear(), now.getMonth(), 1);
-        if (q.dataset.lsQ === "last") { f = new Date(now.getFullYear(), now.getMonth() - 1, 1); to = new Date(now.getFullYear(), now.getMonth(), 0); }
-        setDates(l, ymd(f), ymd(to));
+        // Today is the day in the UAE (as the server counts it), whatever the device's own clock says.
+        const [y, m, d] = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dubai" }).format(new Date()).split("-").map(Number);
+        const day = (yy: number, mm: number, dd: number) => new Date(Date.UTC(yy, mm, dd)).toISOString().slice(0, 10);
+        let f = day(y, m - 1, d), to = f;
+        if (q.dataset.lsQ === "7") f = day(y, m - 1, d - 6);
+        if (q.dataset.lsQ === "month") f = day(y, m - 1, 1);
+        if (q.dataset.lsQ === "last") { f = day(y, m - 2, 1); to = day(y, m - 1, 0); }
+        setDates(l, f, to);
         return;
       }
       const c = t.closest?.(".lsbar [data-ls-clear]") as HTMLElement | null;
