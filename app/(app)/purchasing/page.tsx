@@ -25,6 +25,7 @@ export default async function Pos({ searchParams }: { searchParams: Promise<Reco
   const [rows, m] = await Promise.all([listPos(listScope(ctx), sp.status ?? "", offsetOf(sp), sp.supplier ?? ""), masters(ctx)]);
   const qs = await quickSpec(ctx, "suppliers");
   const here = ctx.currentBranchId;
+  const locs = m.branches.filter((x: { id: string }) => x.id === here || can(ctx, "purchasing", "create", x.id));
   // UAT, 3 Dec: with no orders at all, lead with what the screen is for and the next step; filters and headers come with records.
   const none = !rows.length && !sp.status && !sp.page && !sp.supplier;
   return (
@@ -43,6 +44,10 @@ export default async function Pos({ searchParams }: { searchParams: Promise<Reco
           <form action={createPoWithLinesAction} style={{ marginTop: 12 }}>
             <div className="row">
               <div className="field" style={{ gridColumn: "span 2" }}><label>Supplier</label><div className="picker"><select name="supplier_id" required defaultValue=""><option value="" disabled>Choose a supplier</option>{m.suppliers.map((s) => <option key={s.id} value={s.id}>{s.name_en}</option>)}</select>{qs && <QuickAdd spec={qs} target="supplier_id" label="+ New supplier" />}</div></div>
+              {/* Client, 7 Dec: the location was hidden (it was the branch picked at the top). */}
+              <div className="field"><label>Location (receive at)</label>{locs.length > 1
+                ? <select name="branch_id" defaultValue={here} data-add="off">{locs.map((x) => <option key={x.id} value={x.id}>{x.code} · {x.name_en}</option>)}</select>
+                : <><input type="hidden" name="branch_id" value={here} /><div style={{ padding: "8px 0" }}>{locs[0] ? `${locs[0].code} · ${locs[0].name_en}` : ""}</div></>}</div>
               <div className="field"><label>Order date</label><input type="date" name="doc_date" defaultValue={today()} max={today()} title="An earlier date for an order placed before today" /></div>
               <div className="field"><label>Delivery date</label><input type="date" name="delivery_date" /></div>
               <div className="field"><label>Terms</label><input name="terms" placeholder="e.g. 30 days" /></div>

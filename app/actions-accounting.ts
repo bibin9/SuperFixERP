@@ -2,6 +2,7 @@
 import { requireCtx } from "@/lib/session";
 import { obj, keyed, run, withQ } from "@/lib/action-run";
 import * as ac from "@/lib/services/accounting";
+import { withParty } from "@/lib/services/party-link";
 import * as cl from "@/lib/services/accounting-close";
 import type { PayIn } from "@/lib/services/billing";
 
@@ -28,7 +29,7 @@ export async function voucherAction(fd: FormData) {
   await run(amends ? `/accounts/vouchers/new?edit=${encodeURIComponent(amends)}` : "/accounts/vouchers/new", async () => {
     const r = await ac.createVoucher(ctx, { voucher_type: f.voucher_type, voucher_date: f.voucher_date, narration: f.narration, lines, amends_id: amends || null });
     if (amends) return withQ(`/accounts/vouchers/${r.id}`, "ok", r.status === "posted" ? "Corrected voucher posted. The old one is reversed and marked amended." : "Corrected voucher sent for approval. It replaces the old one when approved.");
-    return withQ(`/accounts/vouchers/${r.id}`, "ok", r.status === "posted" ? "Voucher posted" : "Voucher sent for approval. It gets its number when approved.");
+    return withParty(ctx, withQ(`/accounts/vouchers/${r.id}`, "ok", r.status === "posted" ? "Voucher posted" : "Voucher sent for approval. It gets its number when approved."), { voucher: r.id });
   });
 }
 
@@ -41,7 +42,7 @@ export async function paySupplierAction(fd: FormData) {
   await run(`/accounts/payables/pay?supplier=${f.supplier_id}`, async () => {
     const r = await ac.paySupplier(ctx, { supplier_id: f.supplier_id, method: f.method, bank_account_id: f.bank_account_id, amount: f.amount, reference: f.reference,
       cheque_no: f.cheque_no, cheque_date: f.cheque_date, allocations, idempotency_key: f.idempotency_key, doc_date: f.doc_date });
-    return withQ("/accounts/payables/payments", "ok", r.duplicate ? `Payment ${r.docNo} was already recorded` : `Payment ${r.docNo} posted`);
+    return withParty(ctx, withQ("/accounts/payables/payments", "ok", r.duplicate ? `Payment ${r.docNo} was already recorded` : `Payment ${r.docNo} posted`), { supplier: f.supplier_id });
   });
 }
 /** Client, 4 Dec: pay a supplier bill from the bill itself; the payment settles that bill. */
@@ -52,7 +53,7 @@ export async function payBillAction(fd: FormData) {
   await run(`/purchasing/bills/${bill}#pay`, async () => {
     const r = await ac.paySupplier(ctx, { supplier_id: f.supplier_id, method: f.method, bank_account_id: f.bank_account_id, amount: f.amount, reference: f.reference,
       cheque_no: f.cheque_no, cheque_date: f.cheque_date, allocations: [{ kind: "bill", id: bill, amount: f.amount }], idempotency_key: f.idempotency_key, doc_date: f.doc_date });
-    return withQ(`/purchasing/bills/${bill}`, "ok", r.duplicate ? `Payment ${r.docNo} was already recorded` : `Payment ${r.docNo} posted against this bill`);
+    return withParty(ctx, withQ(`/purchasing/bills/${bill}`, "ok", r.duplicate ? `Payment ${r.docNo} was already recorded` : `Payment ${r.docNo} posted against this bill`), { supplier: f.supplier_id });
   });
 }
 /** Client, 4 Dec: use an advance (money on account) against this bill, from the bill itself. */
