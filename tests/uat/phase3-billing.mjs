@@ -71,9 +71,11 @@ await step("TC-P3-07 credit note for one returned item goes for approval, no num
   const t = await body(priya); must(/Not numbered until approved/.test(t), "numbered early"); return await flash(priya);
 });
 const yousef = await as("yousef");
-await step("TC-P3-08 branch manager approves; the credit note is numbered and posted", async () => {
-  await yousef.goto(B + "/approvals"); const item = yousef.locator("div", { hasText: "Credit for" }).last(); must(await item.count(), "not in inbox");
-  await yousef.locator("form:has(button:has-text('Approve'))").first().locator("button:has-text('Approve')").click(); await settle(yousef);
+// Approvals go to the Admin since the four roles (migration 046), not the branch manager.
+const admin = await as("admin");
+await step("TC-P3-08 Admin approves; the credit note is numbered and posted", async () => {
+  await admin.goto(B + "/approvals"); const item = admin.locator("div", { hasText: "Credit for" }).last(); must(await item.count(), "not in inbox");
+  await admin.locator("form:has(button:has-text('Approve'))").last().locator("button", { hasText: /^Approve$/ }).click(); await settle(admin);
   await priya.goto(cnUrl); const t = await body(priya); must(/YAS-CN-\d{2}-\d{6}/.test(t) && /Posted/.test(t), "not posted");
   await priya.screenshot({ path: `${EV}/p3-credit-note.png`, fullPage: true }); return t.match(/YAS-CN-\d{2}-\d{6}/)[0];
 });
@@ -95,13 +97,14 @@ await step("TC-P3-11 deposit on an open job with VAT shown", async () => {
   await priya.click("button:has-text('Receive deposit')"); await settle(priya); const f = await flash(priya); must(/VAT AED 5\.00/.test(f), f); return f;
 });
 await step("TC-P3-12 cheques register opens", async () => { await yousef.goto(B + "/billing/cheques"); return (await yousef.locator("h1").innerText()); });
-await step("TC-P3-13 cashier closes the day with a short count and a note; manager signs off", async () => {
+await step("TC-P3-13 cashier closes the day with a short count and a note; the Admin signs off", async () => {
   await priya.goto(B + "/billing/cash"); const t = await body(priya); const cash = Number(t.match(/Cash taken by you today: (?:AED )?([\d,.]+)/)?.[1].replace(/,/g, "")); must(cash > 0, "no cash");
   await priya.fill("input[name='count[100]']", String(Math.floor(cash / 100))); await priya.click("button:has-text('Close my cash')"); await settle(priya);
   must(/note/i.test(await flash(priya)), "difference without note accepted");
   await priya.fill("input[name='count[100]']", String(Math.floor(cash / 100))); await priya.fill("input[name=note]", "Counted twice"); await priya.click("button:has-text('Close my cash')"); await settle(priya);
-  await yousef.goto(B + "/billing/cash"); await yousef.click("button:has-text('Sign off')"); await settle(yousef); const f = await flash(yousef); must(/signed off/i.test(f), f);
-  await yousef.screenshot({ path: `${EV}/p3-cash.png`, fullPage: true }); return f;
+  // Signed off by whoever approves invoices at the branch: the Admin since the four roles (migration 046).
+  await admin.goto(B + "/billing/cash"); await admin.click("button:has-text('Sign off')"); await settle(admin); const f = await flash(admin); must(/signed off/i.test(f), f);
+  await admin.screenshot({ path: `${EV}/p3-cash.png`, fullPage: true }); return f;
 });
 const saeed = await as("saeed");
 await step("TC-P3-14 VAT return agrees with the ledger and drills down", async () => {

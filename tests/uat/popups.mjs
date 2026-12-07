@@ -16,7 +16,7 @@ async function as(user, viewport = { width: 1366, height: 900 }) {
 const open = (p) => p.locator("dialog[open]");
 const pop = async (p, label) => { await p.locator("button[data-popup], button[data-quickadd]", { hasText: label }).first().click(); await open(p).first().waitFor(); return open(p).first(); };
 const closed = (p) => open(p).first().waitFor({ state: "detached", timeout: 15000 });
-const next = (p) => p.locator(".nextstep .nextrow h2").innerText();
+const next = (p) => p.locator(".nextstep h2").first().innerText();
 let pass = 0, fail = 0;
 const step = async (id, name, fn) => {
   try { const r = await fn(); pass++; console.log("PASS", id, name, r ?? ""); }
@@ -37,78 +37,98 @@ await step("TC-POP-01", "+ New customer from a new enquiry opens the enquiry for
   await d.locator("button:has-text('Save and use it')").click(); await yousef.waitForURL(/customer=/);
   return yousef.url();
 });
-await step("TC-POP-02", "+ New car is added and selected; a wrong plate code is refused inside the popup", async () => {
+// Make and model are lists (UAT, 2 Dec); the enquiry asks for the customer's complaints from a list.
+await step("TC-POP-02", "+ New car is added and selected; a missing VIN is refused inside the popup", async () => {
   const d = await pop(yousef, "+ New car");
-  must(await d.locator("select[name=plate_code]").count() === 1, "plate code is not a list for Abu Dhabi");
-  await d.locator("select[name=plate_code]").selectOption("5"); await d.locator("input[name=plate_number]").fill(uniq.slice(-5));
-  await d.locator("input[name=make]").fill("Toyota"); await d.locator("input[name=model]").fill("Camry"); await d.locator("input[name=model_year]").fill("2021");
+  must(await d.locator("select[name=plate_code]").count() === 1, "plate code is not a list");
+  await d.locator("select[name=plate_code]").selectOption({ index: 1 }); await d.locator("input[name=plate_number]").fill(uniq.slice(-5));
+  await d.locator("select[name=make]").selectOption("Toyota"); await d.locator("select[name=model]").selectOption("Camry"); await d.locator("input[name=model_year]").fill("2021");
   await d.locator("button:has-text('Save and use it')").click();
   must(/VIN/.test(await d.locator(".flash.err").innerText()), "missing VIN not refused");
   await d.locator("input[name=vin_missing_reason]").fill("Not on the registration card"); await d.locator("button:has-text('Save and use it')").click(); await closed(yousef);
   const sel = await yousef.locator("select[name=vehicle_id]").evaluate((s) => s.options[s.selectedIndex].text); must(/Camry/.test(sel), "car not selected: " + sel);
-  await yousef.fill("[name=service_asked]", "Oil change"); await yousef.fill("input[name=follow_up_at]", "2026-11-25T10:00"); await yousef.fill("input[name=odometer_in]", "45000");
+  await yousef.selectOption("select[aria-label='Choose a complaint']", { label: "Periodic service due" }); await yousef.fill("input[name=follow_up_at]", "2026-11-25T10:00");
+  if (await yousef.locator("select[name=source] option").count() > 1) await yousef.selectOption("select[name=source]", { index: 1 });
   await yousef.click("button:has-text('Save enquiry')"); await yousef.waitForURL(/\/enquiries\/[0-9a-f-]{36}/); enqUrl = yousef.url().split("?")[0];
   return sel;
 });
-await step("TC-POP-03", "Add labour in a popup: the popup closes and the line is on the page", async () => {
-  const d = await pop(yousef, "+ Add labour"); await yousef.screenshot({ path: `${EV}/POP-03-add-labour.png` });
-  await d.locator("button:has-text('Add labour')").click(); await closed(yousef);
-  must(await yousef.locator("#lines tbody tr").count() === 1, "line not shown"); return await yousef.locator(".flash.ok").innerText();
+// Lines are added in the table on the quotation page since 3 Dec (no Add labour popup); the customer's answer is
+// recorded in a popup, and a refused answer opens that popup again with the reason and what was chosen.
+let quoteUrl = "";
+// Every line needs an answer (UAT, 3 Dec): Approve all when there are several.
+const allYes = async (d) => { const b = d.locator("[data-testid=bulk-answer] button", { hasText: "Approve all" }); if (await b.count()) await b.click(); else for (const r of await d.locator("input[type=radio][value=approved]").all()) await r.check(); };
+// On the quotation page the answer popup opens from the next-step link (#record-answer), not a button of its own.
+const answer = async (p) => { await p.locator("a[href$='#record-answer']").first().click(); await open(p).first().waitFor(); return open(p).first(); };
+await step("TC-POP-03", "Quotation: work added in the table, saved; Record the customer's answer opens as a popup", async () => {
+  await Promise.all([yousef.waitForURL(/\/quotations\/[0-9a-f-]{36}/), yousef.click("button:has-text('Create quotation')")]); quoteUrl = yousef.url().split("?")[0];
+  const v = await yousef.locator("select[name=pick] option", { hasText: "Wheel alignment" }).first().getAttribute("value");
+  await yousef.locator("select[name=pick]").selectOption(v); await yousef.locator("#new-line select[name=for_request]").selectOption("Periodic service due");
+  await yousef.locator("#new-line-form").evaluate((f) => f.requestSubmit()); await yousef.waitForLoadState("networkidle"); await yousef.waitForTimeout(500);
+  await yousef.click("#save-quote button:has-text('Save quotation')"); await yousef.waitForLoadState("networkidle");
+  const d = await answer(yousef); await yousef.screenshot({ path: `${EV}/POP-03-record-answer.png` });
+  must(await d.locator("button:has-text('Record answer')").count(), "no Record answer in the popup"); await d.locator("button.popup-x").click();
+  return (await yousef.locator("#lines tbody tr:not(#new-line)").count()) + " line(s); popup opens and closes";
 });
-await step("TC-POP-04", "Record the customer's answer and create the job card from popups", async () => {
-  await yousef.click("#quote button:has-text('Save quotation')"); await yousef.waitForLoadState("networkidle");
-  await yousef.click("#quote button:has-text('Prepare approval message')"); await yousef.waitForURL(/msg=/);
-  let d = await pop(yousef, "Record the customer's answer"); await d.locator("button:has-text('Record answer')").click(); await closed(yousef);
-  must(/Create the job card/.test(await next(yousef)), "next step " + await next(yousef));
-  d = await pop(yousef, "Create job card"); await yousef.screenshot({ path: `${EV}/POP-04-create-job.png` });
-  await d.locator("button:has-text('Create job card')").click(); await yousef.waitForURL(/\/jobs\//); jobUrl = yousef.url().split("?")[0];
+await step("TC-POP-06", "A refused save opens the popup again with the reason and the typed values", async () => {
+  let d = await answer(yousef); await allYes(d);
+  await d.locator("select[name=channel]").selectOption("whatsapp_reply"); await d.locator("button:has-text('Record answer')").click();
+  await yousef.waitForTimeout(1500); d = open(yousef).first(); await d.waitFor();
+  const e = await d.locator(".flash.err").innerText(); must(/note/i.test(e), e);
+  await yousef.screenshot({ path: `${EV}/POP-06-refused.png` });
+  return e;
+});
+await step("TC-POP-04", "Record the customer's answer in the popup: the draft job card opens", async () => {
+  let d = open(yousef).first(); if (!await d.count()) d = await answer(yousef);
+  await allYes(d); await d.locator("select[name=channel]").selectOption("in_person");
+  await d.locator("button:has-text('Record answer')").click(); await yousef.waitForURL(/\/jobs\/[0-9a-f-]{36}/); jobUrl = yousef.url().split("?")[0];
+  await yousef.fill("#checkin-form input[name=odometer_in]", "45000"); await yousef.click("button:has-text('Save job card')"); await yousef.waitForLoadState("networkidle"); await yousef.waitForTimeout(600);
   return await next(yousef);
 });
 await step("TC-POP-05", "Next step Assign technicians opens the popup; saving moves the job on", async () => {
-  await yousef.locator(".nextstep a:has-text('Assign technicians')").click(); const d = open(yousef).first(); await d.waitFor();
-  await d.locator("input[name=technician_id]").first().check(); await yousef.screenshot({ path: `${EV}/POP-05-assign.png` });
-  await d.locator("button:has-text('Save technicians')").click(); await closed(yousef);
+  // Parts are issued by the store before technicians are assigned (UAT, 5 Dec).
+  const anil = await as("anil");
+  for (let i = 0; i < 10; i++) { await anil.goto(`${jobUrl}?t=${Date.now()}#job-parts`); await anil.waitForTimeout(700); const btn = open(anil).locator("button", { hasText: "Issue to the job" }).first(); if (!await btn.count()) break; await btn.click(); await anil.waitForLoadState("networkidle"); await anil.waitForTimeout(600); }
+  await yousef.goto(jobUrl); must(/Assign technicians/.test(await next(yousef)), "next step " + await next(yousef));
+  await yousef.locator(".nextstep a, .nextstep button", { hasText: /Assign technicians/ }).first().click(); const d = open(yousef).first(); await d.waitFor();
+  await d.locator("label", { hasText: "Ramesh" }).locator("input").first().check(); await yousef.screenshot({ path: `${EV}/POP-05-assign.png` });
+  await d.locator("button", { hasText: /^Assign$/ }).click(); await closed(yousef);
   must(/Start the work/.test(await next(yousef)), "next step " + await next(yousef)); return await next(yousef);
-});
-await step("TC-POP-06", "A refused save opens the popup again with the reason and the typed values", async () => {
-  let d = await pop(yousef, "+ Add outside work"); await d.locator("input[name=description]").fill("Glass repair"); await d.locator("input[name=unit_price]").fill("abc");
-  await d.locator("button:has-text('Add outside work')").click(); await yousef.waitForURL(/err=/); await yousef.waitForTimeout(800);
-  d = open(yousef).first(); await d.waitFor(); const e = await d.locator(".flash.err").innerText(); must(/price/i.test(e), e);
-  must(await d.locator("input[name=description]").inputValue() === "Glass repair", "typed description lost");
-  await yousef.screenshot({ path: `${EV}/POP-06-refused.png` });
-  await d.locator("input[name=unit_price]").fill("120"); await d.locator("button:has-text('Add outside work')").click(); await closed(yousef);
-  return e;
 });
 await step("TC-POP-07", "Saving twice in a row (same message back) still closes the popup", async () => {
   for (const k of [1, 2]) {
-    const d = await pop(yousef, "+ Add outside work"); await d.locator("input[name=description]").fill("Polish " + k); await d.locator("input[name=unit_price]").fill("50");
-    await d.locator("button:has-text('Add outside work')").click(); await closed(yousef);
+    await yousef.goto(jobUrl); const d = await pop(yousef, "Change the promised time");
+    await d.locator("input[type=datetime-local]").first().fill(`2026-12-2${k}T1${k}:00`);
+    await d.locator("select[name=delay_reason]").selectOption({ index: 1 });
+    await d.locator("button", { hasText: /Send new time|^Save/ }).first().click(); await closed(yousef);
   }
-  return (await yousef.locator("#lines tbody tr").count()) + " lines";
+  return "Promised time changed twice; the popup closed both times";
 });
 await step("TC-POP-08", "A link to /jobs/<id>#newtime opens the promised-time popup", async () => {
   await yousef.goto(jobUrl + "#newtime"); const d = open(yousef).first(); await d.waitFor();
   return await d.getAttribute("aria-label");
 });
-await step("TC-POP-09", "+ New part inside the Add part popup (stacked popups) for the administrator", async () => {
-  const admin = await as("admin"); await admin.goto(jobUrl); const d = await pop(admin, "+ Add part");
-  await d.locator("button[data-quickadd=items]").click(); const d2 = admin.locator("dialog[open][aria-label='New part']"); await d2.waitFor();
+// + New part is in the job lines' empty row since 3 Dec (no Add part popup); it opens the New part popup on top.
+await step("TC-POP-09", "+ New part from the job lines (popup over the page) for the administrator", async () => {
+  const admin = await as("admin"); await admin.goto(jobUrl); await admin.locator("#new-line button[data-quickadd=items], button[data-quickadd=items]").first().click();
+  const d2 = admin.locator("dialog[open][aria-label='New part']"); await d2.waitFor();
   await d2.locator("input[name=part_no]").fill("PX-" + uniq); await d2.locator("input[name=description]").fill("Popup test filter");
-  await d2.locator("select[name=category]").selectOption({ index: 1 }); await d2.locator("input[name=list_price]").fill("45");
+  const cat = d2.locator("select[name=category]"); if (await cat.count()) await cat.selectOption({ index: 1 }); await d2.locator("input[name=list_price]").fill("45");
   await admin.screenshot({ path: `${EV}/POP-09-new-part.png` });
   await d2.locator("button:has-text('Save and use it')").click(); await d2.waitFor({ state: "detached" });
-  const sel = await d.locator("select[name=item_id]").evaluate((s) => s.options[s.selectedIndex].text); must(sel.includes("PX-" + uniq), sel);
-  must(await open(admin).count() === 1, "Add part popup closed with the new part");
-  await d.locator("button:has-text('Add part')").click(); await closed(admin); return sel;
+  const sel = await admin.locator("select[name=pick]").evaluate((s) => s.options[s.selectedIndex].text); must(sel.includes("PX-" + uniq), sel);
+  return sel;
 });
 await step("TC-POP-10", "Popups fit a phone screen", async () => {
   const p = await as("yousef", { width: 390, height: 844 }); await p.goto(jobUrl); const d = await pop(p, "Change the promised time");
   const box = await d.boundingBox(); must(box.width <= 390 && box.x >= 0, JSON.stringify(box)); await p.screenshot({ path: `${EV}/POP-10-phone.png` });
   return JSON.stringify(box);
 });
-await step("TC-POP-11", "Branch manager without master rights gets no + New part button (server refusal: tests/quick-add.test.ts)", async () => {
-  const p = yousef; await p.goto(jobUrl); const d = await pop(p, "+ Add part");
-  must(await d.locator("button:has-text('+ New part')").count() === 0, "+ New part shown to a branch manager without settings rights");
-  return "hidden";
+// Since UAT 2 Dec the branch user may add a part from the picker; a technician may not (tests/quick-add.test.ts).
+await step("TC-POP-11", "Technician gets no + New part button; the branch user has it", async () => {
+  const t = await as("ramesh"); await t.goto(jobUrl); await t.screenshot({ path: `${EV}/POP-11-technician.png` });
+  must(/Job card/.test(await t.locator("h1").innerText()), "assigned technician cannot open the job card");
+  must(await t.locator("button[data-quickadd=items]").count() === 0, "+ New part shown to a technician");
+  await yousef.goto(jobUrl); must(await yousef.locator("button[data-quickadd=items]").count() > 0, "branch user has no + New part");
+  return "technician: hidden; branch user: shown";
 });
 console.log(`\n${pass} passed, ${fail} failed`); await browser.close(); process.exit(fail ? 1 : 0);

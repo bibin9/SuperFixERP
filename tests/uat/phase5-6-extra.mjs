@@ -75,9 +75,12 @@ await step("TC-HR20-01", "Training: an AC certificate expiring in 15 days shows 
   await fatima.screenshot({ path: `${EV}/hr-records.png`, fullPage: true }); return "certificate listed in document expiries within 30 days";
 }, "hr-records.png");
 await step("TC-HR11-01", "QR check-in: today's branch code checks Ramesh in; a wrong code is refused with a plain message", async () => {
-  await go(yousef, "/hr/qr"); const code = (await yousef.locator("main p.small", { hasText: "Code" }).innerText()).replace("Code", "").trim();
-  must(/^[0-9a-f]{10}$/.test(code), "code " + code);
-  await yousef.screenshot({ path: `${EV}/hr-qr.png` });
+  // The branch screen is opened by the Admin since the four roles (a branch user has no HR screens): switch to Yas first.
+  const admin = await as("admin"); await go(admin, "/");
+  await Promise.all([admin.waitForURL(/\//), admin.locator("select[name=branch_id]").first().selectOption({ label: "YAS · Yas" })]); await settle(admin);
+  await go(admin, "/hr/qr"); const code = (await admin.locator("main p.small", { hasText: "Code" }).innerText()).replace("Code", "").trim();
+  must(/^[0-9a-f]{10}$/.test(code), "code " + code); must(/Yas/.test(await admin.locator("h1").innerText()), "not the Yas code: " + await admin.locator("h1").innerText());
+  await admin.screenshot({ path: `${EV}/hr-qr.png` });
   await go(ramesh, "/me/check-in?branch=YAS&code=0000000000"); await ramesh.click("button:has-text('Check in or out now')"); await settle(ramesh);
   const bad = await flash(ramesh); must(/not today's code/.test(bad), "wrong code: " + bad);
   await go(ramesh, `/me/check-in?branch=YAS&code=${code}`); await ramesh.click("button:has-text('Check in or out now')"); await settle(ramesh);
@@ -86,7 +89,7 @@ await step("TC-HR11-01", "QR check-in: today's branch code checks Ramesh in; a w
 }, "hr-qr.png");
 await step("TC-TR03-01", "TR-03 purchase report: supplier bills with net, VAT and gross; summary by supplier", async () => {
   await go(saeed, "/reports/run/purchase_register?from=2020-01-01&to=2030-12-31"); let b = await body(saeed);
-  const heads = await saeed.locator("[data-testid=report-table] thead th").evaluateAll((els) => els.map((e) => e.textContent.trim()));
+  const heads = await saeed.locator("[data-testid=report-table] thead th").evaluateAll((els) => els.map((e) => e.textContent.replace(/[↕↑↓]/g, "").trim())); // headings carry a sort arrow since the report changes
   must(["Net", "VAT", "Gross"].every((h) => heads.includes(h)), "heads " + heads);
   const rows = await saeed.locator("[data-testid=report-table] tbody tr").allInnerTexts();
   must(rows.length >= 1, "no rows");

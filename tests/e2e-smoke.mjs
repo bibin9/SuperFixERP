@@ -12,6 +12,7 @@ const fail = (m) => { console.error("FAIL:", m); process.exitCode = 1; };
 async function as(user) {
   const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 } });
   const page = await ctx.newPage();
+  page.on("dialog", (d) => d.accept()); // posting asks "cannot be undone?" first
   await page.goto(`${BASE}/login`);
   await page.fill("input[name=username]", user);
   await page.fill("input[name=password]", PW);
@@ -25,6 +26,8 @@ const priya = await as("priya");
 await shot(priya, "01-advisor-home");
 await priya.goto(`${BASE}/enquiries`);
 await priya.click("text=YAS-ENQ-26-00001");
+// The quotation has its own page now (UAT, 2 Dec): open it from the enquiry.
+await priya.click("a:has-text('Open quotation')");
 await priya.waitForSelector("text=Work to quote");
 await shot(priya, "02-enquiry-quotation-sent");
 if (await priya.locator("button:has-text('Create job card')").count()) fail("job card offered before approval");
@@ -45,30 +48,33 @@ await pub.locator("input[type=checkbox]").last().uncheck();
 await pub.click("text=Approve ticked work");
 await pub.waitForSelector("text=Your answer has been sent");
 
-// 3. Advisor creates the job card from the approved quotation
+// 3. The customer's yes creates the job card (a draft until the car is checked in, UAT 2 Dec); the advisor opens it
 await priya.reload();
-await priya.waitForSelector("button:has-text('Create job card')");
-await shot(priya, "05-enquiry-approved-create-job");
-await priya.click("button:has-text('Create job card')");
-await priya.waitForSelector("text=created from the approved quotation");
+await priya.waitForSelector("a:has-text('Open job card')");
+await shot(priya, "05-quotation-approved-job-created");
+await priya.click("a:has-text('Open job card')");
+await priya.waitForSelector("text=and the approved quotation");
 await shot(priya, "06-job-card-from-approved-quote");
 const jobUrl = priya.url().split("?")[0];
 
 // 4. Extra work on the job with a big discount needs the manager
-const align = await priya.locator("form:has(input[value=labour]) select[name=service_id] option", { hasText: "Wheel alignment" }).getAttribute("value");
-await priya.selectOption("form:has(input[value=labour]) select[name=service_id]", align);
-await priya.fill("form:has(input[value=labour]) input[name=discount_amount]", "40");
-await priya.click("button:has-text('Add labour')");
+// Lines are added in the job lines table (one picker for work and parts, 3 Dec).
+const align = await priya.locator("select[name=pick] option", { hasText: "Wheel alignment" }).first().getAttribute("value");
+await priya.selectOption("select[name=pick]", align);
+await priya.fill("#new-line input[name=discount_amount]", "40");
+await priya.locator("#new-line-form").evaluate((f) => f.requestSubmit());
+await priya.waitForLoadState("networkidle");
 await priya.click("#save-quote button");
 await priya.waitForSelector("text=sent for manager approval");
 await shot(priya, "07-extra-work-needs-approval");
 
-// 5. Manager approves from the inbox
-const yousef = await as("yousef");
-await yousef.goto(`${BASE}/approvals`);
-await shot(yousef, "08-manager-approvals");
-await yousef.click("button:has-text('Approve')");
-await yousef.waitForSelector("text=Approved");
+// 5. The approver approves from the inbox. Since the four roles (migration 046) a discount above the advisor's
+// limit goes to the Admin role; the branch manager is a Branch user like the advisor.
+const admin = await as("admin");
+await admin.goto(`${BASE}/approvals`);
+await shot(admin, "08-approver-approvals");
+await admin.locator("button", { hasText: /^Approve$/ }).first().click();
+await admin.waitForSelector("text=Approved");
 
 // 6. Technician sees no prices; Al Qusais advisor cannot open a Yas job
 const ramesh = await as("ramesh");
@@ -82,16 +88,16 @@ await shot(sara, "10-other-branch-blocked");
 // 7. Invoice the ready job and take payment
 await priya.goto(`${BASE}/jobs?status=ready`);
 await priya.click("text=YAS-1483");
-await priya.click("text=Prepare tax invoice");
+await priya.click("a.btn:has-text('Prepare the invoice')");
+await priya.waitForSelector("text=Checks: all passed");
 await shot(priya, "11-invoice-draft-checks");
-await priya.click("button:has-text('Post tax invoice')");
+await Promise.all([priya.waitForURL(/\/invoices\/[0-9a-f-]{36}/), priya.click("button:has-text('Post invoice')")]);
 await priya.waitForSelector("text=Tax Invoice");
 await shot(priya, "12-tax-invoice");
 await priya.click("button:has-text('Record payment')");
 await priya.waitForSelector("text=Receipt");
 
 // 8. Master forms
-const admin = await as("admin");
 await admin.goto(`${BASE}/admin/masters`);
 await shot(admin, "13-master-forms");
 await admin.goto(`${BASE}/admin/masters/payment-methods`);
