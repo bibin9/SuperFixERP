@@ -9,7 +9,7 @@ import { masters } from "@/lib/services/masters";
 import { messagesFor } from "@/lib/services/messaging";
 import { can, canAnywhere, canSee, fieldLevel } from "@/lib/access";
 import { updateEnquiryAction, lostEnquiryAction, whatsappAction } from "@/app/actions";
-import { Flash, Link, Money, PageHead, Status, EnquiryStatus, custName, plate, dt, label, CustLink } from "@/components/ui";
+import { Flash, Link, LinkedText, Money, PageHead, Status, EnquiryStatus, custName, plate, dt, label, CustLink } from "@/components/ui";
 import { createQuotationAction } from "@/app/actions-quote";
 import { complaintList } from "@/lib/services/bundles";
 import { ComplaintPicker } from "@/components/ComplaintPicker";
@@ -69,7 +69,7 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
         {e.converted_job_id && <Link className="btn" href={`/jobs/${e.converted_job_id}`}>Open job card {e.job_no}</Link>}
         {open && canEditEnq && <details className="moreacts"><summary className="btn ghost sm">More actions</summary><div className="moremenu"><CancelDoc id="cancel-enquiry" label="Cancel enquiry" title={`Cancel enquiry ${e.doc_no}`} action={lostEnquiryAction}
           fields={{ id, $back: back }} reasons={lost} button="Cancel the enquiry" confirm="Cancel this enquiry? Its open quotation is withdrawn."
-          note={q && q.status !== "draft" ? `The quotation ${q.doc_no} is withdrawn with it. The enquiry stays on record as cancelled.` : "Nothing was sent to the customer yet, so this simply discards it. It stays on record as cancelled."} /></div></details>}
+          note={q && q.status !== "draft" ? <LinkedText text={`The quotation ${q.doc_no} is withdrawn with it. The enquiry stays on record as cancelled.`} links={{ [q.doc_no]: `/quotations/${q.id}` }} /> : "Nothing was sent to the customer yet, so this simply discards it. It stays on record as cancelled."} /></div></details>}
       </PageHead>
       <Flash sp={sp} />
       {openJobs.length > 0 && <div className="flash warn">This car is already in the workshop on job card {openJobs.map((j, i) => <span key={j.id}>{i ? ", " : ""}<Link href={`/jobs/${j.id}`}>{j.doc_no}</Link> ({STATUS_WORD[j.status] ?? j.status})</span>)}. If the customer wants more work on it, open that job card and add it there as extra work instead of making a second job card.</div>}
@@ -99,7 +99,7 @@ export default async function EnquiryPage({ params, searchParams }: { params: Pr
           <>
           <div className="card nextstep">
             <div className="steps" aria-label="Enquiry stages">{STEPS.map(([n], i) => <span key={n} className={e.status === "lost" ? "" : i < stepAt ? "done" : i === stepAt ? "on" : ""}>{i < stepAt && e.status !== "lost" ? "✓ " : ""}{n}</span>)}{e.status === "lost" && <span className="on">Cancelled</span>}</div>
-            <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2>{hint && <div className="small muted">{hint}</div>}{who && <div className="small"><b>Who does this:</b> {who}</div>}</div>
+            <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2>{hint && <div className="small muted"><LinkedText text={hint} links={q ? { [q.doc_no]: `/quotations/${q.id}` } : null} /></div>}{who && <div className="small"><b>Who does this:</b> {who}</div>}</div>
           </div>
           {/* The button for the next step is at the bottom of the page (UAT, 2 Dec). */}
           <div className="card nextstep nextact">

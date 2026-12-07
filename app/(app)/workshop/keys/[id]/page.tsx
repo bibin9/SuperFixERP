@@ -2,7 +2,7 @@ import { requireCtx } from "@/lib/session";
 import { getKeyDrop } from "@/lib/services/keydrop";
 import { completeKeyDropAction, cancelKeyDropAction } from "@/app/actions-front";
 import { can } from "@/lib/access";
-import { Flash, Link, PageHead } from "@/components/ui";
+import { Flash, Link, PageHead, CustLink } from "@/components/ui";
 
 /** One key drop: what the customer wrote and signed, then the check-in that starts the enquiry. */
 export default async function KeyDrop({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
@@ -24,7 +24,8 @@ export default async function KeyDrop({ params, searchParams }: { params: Promis
         <div className="card">
           <h2>What the customer wrote</h2>
           <dl className="dl">
-            <dt>Name</dt><dd>{k.title ? `${k.title} ` : ""}{k.name}</dd>
+            <dt>Name</dt><dd>{/* Client, 7 Dec: once known (checked in, or the only customer with this mobile), the name opens the profile. */}
+              <CustLink id={k.link_customer_id ?? (customers.length === 1 ? customers[0].id : null)} ok={can(ctx, "customers", "view")}>{k.title ? `${k.title} ` : ""}{k.name}</CustLink></dd>
             <dt>Mobile</dt><dd>{k.mobile}</dd>
             <dt>Car</dt><dd>{plate}{k.make_model ? ` · ${k.make_model}` : ""}</dd>
             <dt>Odometer</dt><dd>{k.odometer != null ? `${Number(k.odometer).toLocaleString("en-GB")} km` : "Not given"}</dd>

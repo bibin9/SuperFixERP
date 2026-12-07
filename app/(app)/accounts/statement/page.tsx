@@ -7,7 +7,8 @@ import { openingReceiptAction } from "@/app/actions-accounting";
 import { masters } from "@/lib/services/masters";
 import { withTx } from "@/lib/db";
 import { can } from "@/lib/access";
-import { Flash, Link, Money, PageHead, d, CustLink } from "@/components/ui";
+import { Flash, Link, LinkedText, Money, PageHead, d, CustLink } from "@/components/ui";
+import { textLinks } from "@/lib/services/text-links";
 import { AccountsTabs } from "@/components/AccountsTabs";
 import { FinFilter } from "@/components/FinFilter";
 import { branchesParam } from "../page";
@@ -24,6 +25,7 @@ export default async function Statement({ searchParams }: { searchParams: Promis
   const r = pid ? await partyStatement(ctx, { party: kind, id: pid, from: one(sp.from), to: one(sp.to), branches: branchesParam(sp).join(",") }) : null;
   const scope = r?.scope ?? (await finScope(ctx, branchesParam(sp)));
   const openingBills = kind === "customer" && pid ? await withTx(ctx, async (c) => (await c.query("SELECT o.*, b.code branch_code, o.amount - o.settled_amount open FROM opening_item o JOIN branch b ON b.id = o.branch_id WHERE o.customer_id = $1 AND o.amount > o.settled_amount ORDER BY due_date", [pid])).rows) : [];
+  const tl = r ? await textLinks(ctx, r.rows.map((l) => l.narration)) : null;
   const m = openingBills.length ? await masters(ctx) : null;
   const list = kind === "customer" ? opts.customers : opts.suppliers;
   return (
@@ -44,7 +46,7 @@ export default async function Statement({ searchParams }: { searchParams: Promis
             <tbody>
               <tr className="grp"><td>{d(r.from)}</td><td colSpan={6}>Balance brought forward</td><td className="num"><Money v={r.opening} /></td></tr>
               {r.rows.map((l, k) => (
-                <tr key={k}><td>{d(l.journal_date)}</td><td>{l.link ? <Link href={l.link}>{l.ref}</Link> : <Link href={`/accounts/journal/${l.journal_id}`}>{l.ref}</Link>}</td><td className="small">{l.what}</td><td>{l.branch_code}</td><td className="small">{l.narration}</td>
+                <tr key={k}><td>{d(l.journal_date)}</td><td>{l.link ? <Link href={l.link}>{l.ref}</Link> : <Link href={`/accounts/journal/${l.journal_id}`}>{l.ref}</Link>}</td><td className="small">{l.what}</td><td>{l.branch_code}</td><td className="small"><LinkedText text={l.narration} links={tl} /></td>
                   <td className="num">{kind === "customer" ? l.debit && <Money v={l.debit} /> : l.credit && <Money v={l.credit} />}</td><td className="num">{kind === "customer" ? l.credit && <Money v={l.credit} /> : l.debit && <Money v={l.debit} />}</td><td className="num"><Money v={l.balance} /></td></tr>))}
               <tr className="tot"><td colSpan={7}>Balance on {d(r.to)}</td><td className="num"><Money v={r.closing} /></td></tr>
             </tbody>

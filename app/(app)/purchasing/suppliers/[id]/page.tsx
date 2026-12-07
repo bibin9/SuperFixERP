@@ -5,7 +5,8 @@ import { MasterForm } from "@/components/MasterScreen";
 import { masterActiveAction } from "@/app/actions";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { supplierProfile, sortHistory, sortRows, ITEM_SORTS } from "@/lib/services/profile-history";
-import { Flash, Link, Money, PageHead, Status, d } from "@/components/ui";
+import { Flash, Link, LinkedText, Money, PageHead, Status, d } from "@/components/ui";
+import { textLinks } from "@/lib/services/text-links";
 import { PurchTabs } from "@/components/PurchTabs";
 import { D } from "@/lib/money";
 
@@ -25,6 +26,7 @@ export default async function VendorProfile({ params, searchParams }: { params: 
   const from = dOk(sp.from), to = dOk(sp.to);
   const filtered = tx.filter((t) => (!sp.tx || t.kind === sp.tx) && (!from || t.date >= from) && (!to || t.date <= to));
   const shown = sortHistory(filtered, sp.sort, sp.dir);
+  const tl = await textLinks(ctx, shown.map((t) => t.note));
   const q = (extra: Record<string, string>, hash: string) => {
     const u = new URLSearchParams(Object.entries({ tx: sp.tx ?? "", from, to, sort: sp.sort ?? "", dir: sp.dir ?? "", isort: sp.isort ?? "", idir: sp.idir ?? "", ...extra }).filter(([, v]) => v));
     return `${base}${u.size ? `?${u}` : ""}#${hash}`;
@@ -79,7 +81,7 @@ export default async function VendorProfile({ params, searchParams }: { params: 
         {shown.length ? <div className="tablewrap"><table>
           <thead><tr>{th("kind", "Type")}{th("doc_no", "Number")}{th("date", "Date")}{th("branch", "Branch")}{th("status", "Status")}{cost && th("amount", "Amount (AED)", true)}{th("note", "Details")}</tr></thead>
           <tbody>{shown.map((t, k) => <tr key={t.kind + t.doc_no + k}><td>{t.kind}</td><td><Link href={t.href}>{t.doc_no}</Link></td><td className="small">{d(t.date)}</td><td>{t.branch}</td>
-            <td>{t.status ? <Status s={t.status} /> : ""}</td>{cost && <td className="num">{t.amount != null ? <Money v={t.amount} /> : ""}</td>}<td className="small muted">{t.note ?? ""}</td></tr>)}</tbody>
+            <td>{t.status ? <Status s={t.status} /> : ""}</td>{cost && <td className="num">{t.amount != null ? <Money v={t.amount} /> : ""}</td>}<td className="small muted"><LinkedText text={t.note ?? ""} links={tl} /></td></tr>)}</tbody>
         </table></div> : <p className="small muted">{filtering ? "Nothing matches the filter." : "No transactions with this supplier yet."}</p>}
       </div>
       <div className="card" id="items"><h2>Items purchased</h2>

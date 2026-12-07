@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
-import { Ctx, Screen, can, canSee } from "../access";
+import { Ctx, Screen, can, canSee, canAnywhere, suppOk } from "../access";
+import { textLinksTx, tokensOf } from "./text-links";
 import { withTx } from "../db";
 import { forbidden, invalid, notFound } from "../errors";
 import { getSetting } from "./settings";
@@ -95,7 +96,7 @@ const REPORTS: ReportDef[] = [
     query: (f, p) => {
       const st = f.x.status === "open" ? "j.status NOT IN ('delivered','invoiced','closed','cancelled')" : f.x.status === "late" ? "j.promised_at < now() AND j.status NOT IN ('ready','delivered','invoiced','closed','cancelled')"
         : f.x.status === "delivered" ? "j.status IN ('delivered','invoiced','closed')" : "true";
-      return `SELECT j.id, j.doc_no, ${D("j.doc_date")} doc_date, b.code branch, ${PLATE()} plate, ${CUST()} customer, u.full_name advisor, j.status,
+      return `SELECT j.id, j.doc_no, ${D("j.doc_date")} doc_date, b.code branch, ${PLATE()} plate, ${CUST()} customer, j.customer_id, u.full_name advisor, j.status,
         to_char(j.promised_at, 'DD/MM HH24:MI') promised, to_char(j.ready_at, 'DD/MM HH24:MI') ready, to_char(j.delivered_at, 'DD/MM HH24:MI') delivered,
         CASE WHEN j.promised_at IS NULL OR coalesce(j.ready_at, j.delivered_at) IS NULL THEN '' WHEN coalesce(j.ready_at, j.delivered_at) <= j.promised_at THEN 'Yes' ELSE 'No' END on_time
         FROM job_card j JOIN branch b ON b.id = j.branch_id JOIN vehicle v ON v.id = j.vehicle_id JOIN customer c ON c.id = j.customer_id LEFT JOIN app_user u ON u.id = j.advisor_id
@@ -216,7 +217,7 @@ const REPORTS: ReportDef[] = [
       const by = f.x.by || "detail";
       const w = where(f, p, { date: "i.doc_date", branch: "i.branch_id", advisor: "j.advisor_id", arch: ["sales_invoice", "i.id"] });
       const base = `FROM sales_invoice i JOIN branch b ON b.id = i.branch_id LEFT JOIN customer c ON c.id = i.customer_id LEFT JOIN job_card j ON j.id = i.job_card_id LEFT JOIN app_user u ON u.id = j.advisor_id`;
-      if (by === "detail") return `SELECT i.id, i.doc_no, ${D("i.doc_date")} doc_date, b.code branch, coalesce(i.bill_to_name, ${CUST()}) customer, u.full_name advisor,
+      if (by === "detail") return `SELECT i.id, i.doc_no, ${D("i.doc_date")} doc_date, b.code branch, coalesce(i.bill_to_name, ${CUST()}) customer, i.customer_id, u.full_name advisor,
           i.taxable_total net, i.vat_total vat, i.grand_total gross, i.paid_amount paid, i.grand_total - i.paid_amount - i.credited_amount open ${base} WHERE ${w} ORDER BY i.doc_date, i.doc_no`;
       if (by === "item" || by === "service") {
         const lb = by === "item" ? "it.description" : "coalesce(s.name_en, l.description)";
@@ -225,7 +226,7 @@ const REPORTS: ReportDef[] = [
           WHERE ${w} AND ${by === "item" ? "l.item_id IS NOT NULL" : "l.line_type = 'labour'"} GROUP BY ${by === "item" ? "it.part_no, " : ""}${lb} ORDER BY net DESC`;
       }
       const g = by === "day" ? D("i.doc_date") : by === "branch" ? "b.code" : by === "customer" ? `coalesce(i.bill_to_name, ${CUST()})` : "coalesce(u.full_name, 'Counter sale')";
-      return `SELECT ${g} label, count(*)::int invoices, sum(i.taxable_total) net, sum(i.vat_total) vat, sum(i.grand_total) gross ${base} WHERE ${w} GROUP BY 1 ORDER BY 1`;
+      return `SELECT ${g} label, ${by === "customer" ? "CASE WHEN count(DISTINCT i.customer_id) = 1 THEN min(i.customer_id::text) END customer_id," : ""} count(*)::int invoices, sum(i.taxable_total) net, sum(i.vat_total) vat, sum(i.grand_total) gross ${base} WHERE ${w} GROUP BY 1 ORDER BY 1`;
     },
     link: (r) => (r.id ? `/invoices/${r.id}` : null),
     chart: { x: "label", y: "net", type: "bar" },
@@ -272,7 +273,7 @@ const REPORTS: ReportDef[] = [
     module: "invoices", dates: "range", people: ["advisor"], archive: "sales_invoice",
     columns: [{ key: "doc_no", label: "Invoice" }, { key: "doc_date", label: "Date", type: "date" }, { key: "branch", label: "Branch" }, { key: "customer", label: "Customer" }, { key: "advisor", label: "Advisor" },
       { key: "description", label: "Line" }, money("before_discount", "Before discount"), money("discount", "Discount", "discount"), { key: "discount_pct", label: "Discount %", type: "pct", group: "discount" }],
-    query: (f, p) => `SELECT i.id, i.doc_no, ${D("i.doc_date")} doc_date, b.code branch, coalesce(i.bill_to_name, ${CUST()}) customer, u.full_name advisor, l.description,
+    query: (f, p) => `SELECT i.id, i.doc_no, ${D("i.doc_date")} doc_date, b.code branch, coalesce(i.bill_to_name, ${CUST()}) customer, i.customer_id, u.full_name advisor, l.description,
         round(l.qty * l.unit_price, 2) before_discount, l.discount_amount discount, round(100 * l.discount_amount / nullif(l.qty * l.unit_price, 0), 1) discount_pct
       FROM sales_invoice i JOIN sales_invoice_line l ON l.invoice_id = i.id JOIN branch b ON b.id = i.branch_id LEFT JOIN customer c ON c.id = i.customer_id
         LEFT JOIN job_card j ON j.id = i.job_card_id LEFT JOIN app_user u ON u.id = j.advisor_id
@@ -312,7 +313,7 @@ const REPORTS: ReportDef[] = [
                 CASE WHEN (l.last_date + make_interval(months => coalesce(v.service_interval_months, iv.m)))::date < current_date OR v.odometer >= l.last_km + coalesce(v.service_interval_km, iv.km)
                      THEN 'overdue' ELSE 'due' END state
               FROM last l JOIN vehicle v ON v.id = l.vehicle_id, iv WHERE v.active)
-      SELECT x.job_id id, ${PLATE("x")} plate, concat_ws(' ', x.make, x.model) vehicle, ${CUST()} customer, c.mobile, b.code branch, x.doc_no last_job, ${D("x.last_date")} last_date, x.last_km,
+      SELECT x.job_id id, ${PLATE("x")} plate, concat_ws(' ', x.make, x.model) vehicle, ${CUST()} customer, c.id customer_id, c.mobile, b.code branch, x.doc_no last_job, ${D("x.last_date")} last_date, x.last_km,
         ${D("x.due_date")} due_date, x.due_km, (x.due_date - current_date)::int days_left, x.state,
         (SELECT to_char(max(m.at), 'DD/MM/YYYY') FROM message_log m WHERE m.event = 'service_due' AND m.job_card_id = x.job_id) reminded
       FROM x JOIN customer c ON c.id = x.customer_id JOIN branch b ON b.id = x.branch_id
@@ -436,14 +437,14 @@ const REPORTS: ReportDef[] = [
       const by = f.x.by || "detail";
       const w = where(f, p, { date: "sb.invoice_date", branch: "sb.branch_id", arch: ["supplier_bill", "sb.id"] }, ["sb.status <> 'rejected'"]);
       const base = `FROM supplier_bill sb JOIN branch b ON b.id = sb.branch_id JOIN supplier s ON s.id = sb.supplier_id`;
-      if (by === "detail") return `SELECT sb.id, sb.doc_no, sb.supplier_invoice_no invoice_no, ${D("sb.invoice_date")} invoice_date, b.code branch, s.name_en supplier, sb.status,
+      if (by === "detail") return `SELECT sb.id, sb.doc_no, sb.supplier_invoice_no invoice_no, ${D("sb.invoice_date")} invoice_date, b.code branch, s.name_en supplier, s.id supplier_id, sb.status,
           sb.net_total net, sb.vat_total vat, sb.grand_total gross ${base} WHERE ${w} ORDER BY sb.invoice_date, sb.doc_no`;
       const lines = `${base} JOIN supplier_bill_line l ON l.bill_id = sb.id LEFT JOIN grn_line gl ON gl.id = l.grn_line_id LEFT JOIN item it ON it.id = gl.item_id
         LEFT JOIN po_line pl ON pl.id = gl.po_line_id LEFT JOIN purchase_order po ON po.id = pl.po_id`;
       const amt = "sum(l.net_amount) net, sum(l.vat_amount) vat, sum(l.net_amount + l.vat_amount) gross";
       if (by === "item") return `SELECT coalesce(it.part_no, '') part_no, coalesce(it.description, l.description) label, sum(l.qty) qty, ${amt} ${lines} WHERE ${w} GROUP BY 1, 2 ORDER BY net DESC`;
       if (by === "po") return `SELECT coalesce(po.doc_no, 'No PO') label, count(DISTINCT sb.id)::int bills, ${amt} ${lines} WHERE ${w} GROUP BY 1 ORDER BY 1`;
-      return `SELECT ${by === "supplier" ? "s.name_en" : "b.code"} label, count(*)::int bills, sum(sb.net_total) net, sum(sb.vat_total) vat, sum(sb.grand_total) gross ${base} WHERE ${w} GROUP BY 1 ORDER BY 1`;
+      return `SELECT ${by === "supplier" ? "s.name_en" : "b.code"} label, ${by === "supplier" ? "CASE WHEN count(DISTINCT s.id) = 1 THEN min(s.id::text) END supplier_id," : ""} count(*)::int bills, sum(sb.net_total) net, sum(sb.vat_total) vat, sum(sb.grand_total) gross ${base} WHERE ${w} GROUP BY 1 ORDER BY 1`;
     },
     link: (r) => (r.id ? `/purchasing/bills/${r.id}` : null),
     chart: { x: "label", y: "net", type: "bar" },
@@ -454,7 +455,7 @@ const REPORTS: ReportDef[] = [
     extra: [{ key: "status", label: "Status", def: "", options: [["", "All pending"], ["pending_approval", "Waiting for approval"], ["approved", "Approved, not received"], ["partly_received", "Partly received"], ["rejected", "Rejected"]] }],
     columns: [{ key: "doc_no", label: "PO" }, { key: "raised", label: "Raised", type: "date" }, { key: "branch", label: "Branch" }, { key: "supplier", label: "Supplier" }, { key: "status", label: "Status", type: "status" },
       { key: "approver", label: "Approver" }, money("amount", "Amount", "purchase_cost"), { key: "received_pct", label: "Received %", type: "pct" }, { key: "age_days", label: "Age (days)", type: "int" }],
-    query: (f, p) => `SELECT po.id, po.doc_no, ${D("po.created_at::date")} raised, b.code branch, s.name_en supplier, po.status,
+    query: (f, p) => `SELECT po.id, po.doc_no, ${D("po.created_at::date")} raised, b.code branch, s.name_en supplier, s.id supplier_id, po.status,
         coalesce((SELECT string_agg(DISTINCT coalesce(au.full_name, r.name), ', ') FROM approval_request ar JOIN approval_task t ON t.request_id = ar.id
                     LEFT JOIN approval_action aa ON aa.task_id = t.id AND aa.action IN ('approved','rejected') LEFT JOIN app_user au ON au.id = aa.user_id LEFT JOIN role r ON r.id = t.approver_role_id
                    WHERE ar.doc_type = 'purchase_order' AND ar.doc_id = po.id), '') approver,
@@ -493,7 +494,7 @@ const REPORTS: ReportDef[] = [
       money("gross", "Invoice total"), money("received", "Received"), money("credited", "Credit notes"), money("open", "Open"), { key: "receipts", label: "Receipts" }, { key: "settled_on", label: "Settled on", type: "date" }],
     query: (f, p) => {
       const o = f.x.open === "open" ? "i.grand_total - i.paid_amount - i.credited_amount > 0.005" : f.x.open === "settled" ? "i.grand_total - i.paid_amount - i.credited_amount <= 0.005" : "true";
-      return `SELECT i.id, i.doc_no, ${D("i.doc_date")} doc_date, b.code branch, coalesce(i.bill_to_name, ${CUST()}) customer, i.grand_total gross, i.paid_amount received, i.credited_amount credited,
+      return `SELECT i.id, i.doc_no, ${D("i.doc_date")} doc_date, b.code branch, coalesce(i.bill_to_name, ${CUST()}) customer, i.customer_id, i.grand_total gross, i.paid_amount received, i.credited_amount credited,
           i.grand_total - i.paid_amount - i.credited_amount open,
           (SELECT string_agg(r.doc_no, ', ' ORDER BY r.doc_date) FROM receipt_allocation a JOIN receipt r ON r.id = a.receipt_id WHERE a.invoice_id = i.id AND NOT a.reversed) receipts,
           CASE WHEN i.grand_total - i.paid_amount - i.credited_amount <= 0.005 THEN (SELECT ${D("max(a.at)::date")} FROM receipt_allocation a WHERE a.invoice_id = i.id AND NOT a.reversed) END settled_on
@@ -838,10 +839,23 @@ export async function runReport(ctx: Ctx, code: string, q: RunInput) {
     const truncated = rows.length > max;
     if (truncated) rows = rows.slice(0, max);
     const keep = new Set([...cols.map((x) => x.key), "id"]);
+    // Client, 7 Dec: every customer, supplier, part and document number in a report opens its own screen.
+    const textCols = cols.filter((x) => !x.type || x.type === "text").map((x) => x.key);
+    const tl = await textLinksTx(c, ctx, rows.flatMap((r) => textCols.map((k) => (typeof r[k] === "string" ? (r[k] as string) : null))));
+    const custOk = canAnywhere(ctx, "customers", "view"), sOk = suppOk(ctx), stockOk = canAnywhere(ctx, "stock", "view");
     const clean = rows.map((r) => {
       const o: Row = {};
       for (const k of Object.keys(r)) if (keep.has(k)) o[k] = r[k];
       if (def.link) o.$link = def.link(r);
+      const links: Record<string, string> = {};
+      for (const k of textCols) {
+        const v = r[k];
+        if (typeof v !== "string" || !v) continue;
+        if ((k === "customer" || k === "label") && r.customer_id && custOk) links[k] = `/customers/${r.customer_id}`;
+        else if ((k === "supplier" || k === "label") && r.supplier_id && sOk) links[k] = `/purchasing/suppliers/${r.supplier_id}`;
+        else for (const w of tokensOf([v])) if (tl[w]) links[`${k}|${w}`] = tl[w];
+      }
+      if (Object.keys(links).length) o.$links = links;
       return o;
     });
     // Client, 7 Dec: a Status filter (Open / Closed) on every report with a status column, and sorting on every column.

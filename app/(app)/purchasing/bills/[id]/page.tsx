@@ -3,12 +3,13 @@ import { RecordHistory } from "@/components/RecordHistory";
 import { docHistory } from "@/lib/services/history";
 import { today } from "@/lib/services/stock";
 import { requireCtx } from "@/lib/session";
+import { textLinks } from "@/lib/services/text-links";
 import { getBill, billPayInfo, PAY_STATUS_LABEL } from "@/lib/services/purchasing";
 import { bankAccounts } from "@/lib/services/accounting";
 import { payBillAction, billUseAdvanceAction } from "@/app/actions-accounting";
 import { can, suppOk } from "@/lib/access";
 import { Popup } from "@/components/Popup";
-import { Flash, Link, Money, PageHead, Status, d, label, SuppLink } from "@/components/ui";
+import { Flash, Link, LinkedText, Money, PageHead, Status, d, label, SuppLink, ItemLink } from "@/components/ui";
 import { PurchTabs } from "@/components/PurchTabs";
 import { D } from "@/lib/money";
 import { ItemTag } from "@/components/ItemTag";
@@ -19,6 +20,7 @@ export default async function BillPage({ params, searchParams }: { params: Promi
   const { id } = await params;
   const sp = await searchParams;
   const { bill, lines } = await getBill(ctx, id);
+  const tl = await textLinks(ctx, lines.filter((l) => !l.link_item_id).map((l) => l.description));
   const cost = "grand_total" in bill;
   const tags = await itemTags(ctx, lines.map((l) => l.grn_line_id));
   // Client, 4 Dec: Unpaid / Paid on the bill, and paying it (or using an advance) from here.
@@ -36,7 +38,7 @@ export default async function BillPage({ params, searchParams }: { params: Promi
         <table>
           <thead><tr><th>Line</th><th className="num">Qty</th>{cost && <th className="num">Unit price</th>}{cost && <th className="num">Net</th>}{cost && <th className="num">Received value</th>}{cost && <th className="num">VAT</th>}<th>Match</th></tr></thead>
           <tbody>{lines.map((l) => (
-            <tr key={l.id}><td>{l.description}<ItemTag t={tagOf(tags, l)} />{l.expense_type && <div className="small muted">{label(l.expense_type)}</div>}</td><td className="num">{D(l.qty).toString()}</td>
+            <tr key={l.id}><td>{l.link_item_id && can(ctx, "stock", "view") ? <ItemLink id={l.link_item_id}>{l.description}</ItemLink> : <LinkedText text={l.description} links={tl} />}<ItemTag t={tagOf(tags, l)} />{l.expense_type && <div className="small muted">{label(l.expense_type)}</div>}</td><td className="num">{D(l.qty).toString()}</td>
               {cost && <td className="num"><Money v={l.unit_price} /></td>}{cost && <td className="num"><Money v={l.net_amount} /></td>}
               {cost && <td className="num">{l.received_value ? <Money v={l.received_value} /> : "—"}</td>}{cost && <td className="num"><Money v={l.vat_amount} /></td>}
               <td className="small">{l.match_note ? <span className="pill amber">{l.match_note}</span> : l.grn_line_id ? <span className="pill green">Matched</span> : "No order"}</td></tr>

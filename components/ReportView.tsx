@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { fmtAED } from "@/lib/money";
 import type { Col, Row } from "@/lib/services/reports";
-import { Status, d } from "./ui";
+import { Status, d, LinkedText } from "./ui";
 import { ReportChart } from "./ReportChart";
 import { PrintButton } from "./PrintButton";
 
@@ -20,6 +20,16 @@ export function cell(col: Col, v: unknown) {
     case "status": return <Status s={String(v)} />;
     default: return String(v);
   }
+}
+/** Client, 7 Dec: a customer, supplier, part or document number in a cell opens its own screen ($links from runReport). */
+function linked(c: Col, r: Row): React.ReactNode | null {
+  const links = r.$links as Record<string, string> | undefined;
+  const v = r[c.key];
+  if (!links || typeof v !== "string" || v.startsWith("Subtotal")) return null;
+  if (links[c.key]) return <Link className="plink" href={links[c.key]}>{v}</Link>;
+  const words: Record<string, string> = {};
+  for (const [k, href] of Object.entries(links)) if (k.startsWith(`${c.key}|`)) words[k.slice(c.key.length + 1)] = href;
+  return Object.keys(words).length ? <LinkedText text={v} links={words} /> : null;
 }
 const right = (c: Col) => ["money", "num", "int", "pct", "hours"].includes(c.type ?? "");
 
@@ -42,7 +52,7 @@ export function ReportTable({ columns, rows, totals, rowAction, sortHref, sort, 
               {rowAction && <td className="no-print">{rowAction(r)}</td>}
               {columns.map((c, j) => (
                 <td key={c.key} className={right(c) ? "num" : ""}>
-                  {j === 0 && typeof r.$link === "string" ? <Link href={r.$link}>{cell(c, r[c.key]) || "open"}</Link> : cell(c, r[c.key])}
+                  {j === 0 && typeof r.$link === "string" ? <Link href={r.$link}>{cell(c, r[c.key]) || "open"}</Link> : linked(c, r) ?? cell(c, r[c.key])}
                 </td>
               ))}
             </tr>

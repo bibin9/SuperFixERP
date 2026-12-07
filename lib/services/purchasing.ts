@@ -732,7 +732,7 @@ export async function getBill(ctx: Ctx, id: string) {
   return withTx(ctx, async (c) => {
     const bill = (await c.query("SELECT sb.*, s.name_en supplier_name, s.country_code supplier_country, s.reverse_charge supplier_rc FROM supplier_bill sb JOIN supplier s ON s.id = sb.supplier_id WHERE sb.id = $1", [id])).rows[0];
     if (!bill) throw notFound("Supplier bill");
-    const lines = (await c.query("SELECT * FROM supplier_bill_line WHERE bill_id = $1 ORDER BY id", [id])).rows;
+    const lines = (await c.query("SELECT bl.*, gl.item_id link_item_id FROM supplier_bill_line bl LEFT JOIN grn_line gl ON gl.id = bl.grn_line_id WHERE bl.bill_id = $1 ORDER BY bl.id", [id])).rows;
     return { bill: redact(ctx, [bill], PO_COST, () => bill.branch_id)[0], lines: redact(ctx, lines, LINE_COST, () => bill.branch_id) };
   });
 }

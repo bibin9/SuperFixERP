@@ -64,7 +64,7 @@ export function JobPoBar({ jobId, back, form, pos, canSeePo, parts, itemLinks }:
                     <tr key={l.id}>
                       <td><input type="checkbox" name={`pick.${l.id}`} defaultChecked={tick} disabled={done} aria-label={`Order line ${l.lineNo}`} /></td>
                       <td>{l.lineNo}</td>
-                      <td>{l.partNo ? <b><ItemLink id={l.itemId} ok={!!itemLinks}>{l.partNo}</ItemLink></b> : null} {l.description}
+                      <td>{l.partNo ? <b><ItemLink id={l.itemId} ok={!!itemLinks}>{l.partNo}</ItemLink></b> : null} <ItemLink id={l.itemId} ok={!!itemLinks}>{l.description}</ItemLink>
                         <div className="small muted">{l.lineType === "outside" ? "outside work" : l.lineType}{l.approval === "pending" ? " · waiting for the customer" : ""}
                           {D(l.shortHere).gt(0) ? ` · ${l.shortHere} short here` : ""}{l.sourcedBy ? ` · coming on transfer ${l.sourcedBy}` : ""}{D(l.open).lte(0) && !l.sourcedBy ? " · fully on order" : ""}</div></td>
                       <td className="num">{l.qty}</td>
@@ -93,14 +93,16 @@ export function JobPoBar({ jobId, back, form, pos, canSeePo, parts, itemLinks }:
 const TONE: Record<string, string> = { green: "green", amber: "amber", blue: "", grey: "grey" };
 
 /** The three steps of one line: ordered, received, issued, each ticked when done. */
-function Steps({ r }: { r: JobPartRow }) {
+function Steps({ r, canSeePo }: { r: JobPartRow; canSeePo?: boolean }) {
   const live = r.pos.filter((p) => !["cancelled", "rejected"].includes(p.status));
   const ordered = live.reduce((a, p) => a.plus(["draft", "pending_approval"].includes(p.status) ? 0 : p.qty), D(0));
   const received = live.reduce((a, p) => a.plus(p.received), D(0));
   const fromStock = r.stock && !live.length && D(r.short).lte(0);
-  const cell = (done: boolean, text: string) => <td className="small">{done ? <b style={{ color: "var(--green)" }}>✓ </b> : null}{text}</td>;
+  const cell = (done: boolean, text: React.ReactNode) => <td className="small">{done ? <b style={{ color: "var(--green)" }}>✓ </b> : null}{text}</td>;
   return <>
-    {cell(fromStock || ordered.gt(0), fromStock ? "From stock" : live.length ? live.map((p) => `${p.docNo}${p.status === "draft" ? " (draft)" : p.status === "pending_approval" ? " (approval)" : ""}`).join(", ") : r.transfer ? `Transfer ${r.transfer.docNo}` : "Not ordered")}
+    {cell(fromStock || ordered.gt(0), fromStock ? "From stock" : live.length ? live.map((p, k) => <span key={p.poId + k}>{k ? ", " : ""}{/* Client, 7 Dec: the PO number opens the PO. */}
+      {canSeePo ? <Link className="plink" href={`/purchasing/${p.poId}`}>{p.docNo}</Link> : p.docNo}{p.status === "draft" ? " (draft)" : p.status === "pending_approval" ? " (approval)" : ""}</span>)
+      : r.transfer ? <>Transfer {canSeePo ? <Link className="plink" href={`/stock/transfers/${r.transfer.id}`}>{r.transfer.docNo}</Link> : r.transfer.docNo}</> : "Not ordered")}
     {cell(fromStock || (live.length > 0 && received.gte(ordered) && ordered.gt(0)), fromStock ? "In the store" : live.length ? `${received.toString()} of ${ordered.toString()}` : "—")}
     {r.stock || r.lineType === "outside"
       ? cell(r.stock && D(r.issued).gte(r.qty), r.stock ? `${r.issued} of ${r.qty}` : "Not a stock part")
@@ -127,8 +129,8 @@ export function JobPartsPanel({ jobId, back, f, canSeePo, canRaise, itemLinks }:
         <tbody>{steps.map(({ r, s }) => (
           <tr key={r.id}>
             <td>{r.lineNo}</td>
-            <td>{r.partNo ? <b><ItemLink id={r.itemId} ok={!!itemLinks}>{r.partNo}</ItemLink> </b> : null}{r.description}<div className="small muted">{r.lineType === "outside" ? "outside work" : r.lineType} · qty {r.qty}</div></td>
-            <Steps r={r} />
+            <td>{r.partNo ? <b><ItemLink id={r.itemId} ok={!!itemLinks}>{r.partNo}</ItemLink> </b> : null}<ItemLink id={r.itemId} ok={!!itemLinks}>{r.description}</ItemLink><div className="small muted">{r.lineType === "outside" ? "outside work" : r.lineType} · qty {r.qty}</div></td>
+            <Steps r={r} canSeePo={canSeePo} />
             <td style={{ minWidth: 230 }}>
               <span className={`pill ${TONE[s.tone]}`} style={{ whiteSpace: "normal" }}>{s.text}</span>
               {s.po && canSeePo && <div className="small"><Link href={`/purchasing/${s.po.poId}`}>Open {s.po.docNo}</Link></div>}

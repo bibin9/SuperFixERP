@@ -28,7 +28,8 @@ import { WorkshopPanel, jobTechCells, BulkAssign } from "@/components/WorkshopPa
 import { markCompleteAction } from "@/app/actions-ops";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { unfinishedWork } from "@/lib/services/jobs";
-import { Flash, Link, Money, PageHead, Status, custName, plate, dt, label, CustLink } from "@/components/ui";
+import { Flash, Link, LinkedText, SignedName, Money, PageHead, Status, custName, plate, dt, label, CustLink } from "@/components/ui";
+import { textLinks } from "@/lib/services/text-links";
 import { D } from "@/lib/money";
 import { itemTags } from "@/lib/services/item-tags";
 import { withTx } from "@/lib/db";
@@ -50,6 +51,9 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const sp = await searchParams;
   const { job, lines, quotations, quotationLines, statusHistory, invoices, invoicedLineIds, warranty, approvals, canSeePrices } = await getJob(ctx, id);
   const invoicedLines = new Set(invoicedLineIds);
+  // Client, 7 Dec: quotation, invoice and part numbers in the next step and the status history open their own screen.
+  const tl = await textLinks(ctx, [...statusHistory.map((s) => s.reason), ...quotations.map((q) => q.doc_no), ...invoices.map((i) => i.doc_no), ...lines.map((l) => l.description)]);
+  delete tl[job.doc_no];
   const [m0, bundles, photos] = await Promise.all([masters(ctx), listBundles(ctx), checkinPhotos(ctx, id)]);
   // Technicians and bays of the job's own branch, whichever branch is picked at the top of the screen.
   const floor = await withTx(ctx, async (c) => ({
@@ -344,7 +348,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           {/* The stages and what comes next stay at the top; the button for it is at the bottom of the page (UAT, 2 Dec). */}
           <div className="card nextstep">
             <div className="steps" aria-label="Job stages">{steps.map(([n, done], k) => <span key={n} className={done ? "done" : k === current ? "on" : ""}>{done ? "✓ " : ""}{n}</span>)}</div>
-            <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2>{hint && <div className="small muted">{hint}</div>}
+            <div><div className="small muted">Next step</div><h2 style={{ margin: "2px 0" }}>{title}</h2>{hint && <div className="small muted"><LinkedText text={hint} links={tl} /></div>}
               {who && <div className="small" style={{ marginTop: 4 }}><b>Who does this:</b> {who}{floorOnly && <> <Link href="/my-jobs">Open My jobs</Link></>}</div>}</div>
           </div>
           {/* A draft is saved with Save job card inside the check-in just above, so no second button here (UAT, 3 Dec). */}
@@ -407,7 +411,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
               <SaveSwitch form="checkin-form" saved={!draft} save={<button className="btn green" form="checkin-form">Save job card</button>} next={null}
                 saveNote={draft ? "Saves the odometer, fuel, vehicle details, damage, photos and signature." : "You changed the check-in: save it."} />
             </div>}
-            {job.checkin_signature && <div className="sigshow"><div className="small muted">Signed by <b>{job.checkin_signed_name}</b> · {dt(job.checkin_signed_at)}</div>
+            {job.checkin_signature && <div className="sigshow"><div className="small muted">Signed by <b><SignedName name={job.checkin_signed_name} c={job} ok={can(ctx, "customers", "view")} /></b> · {dt(job.checkin_signed_at)}</div>
               {/* eslint-disable-next-line @next/next/no-img-element */}<img src={job.checkin_signature} alt={`Signature of ${job.checkin_signed_name ?? "the customer"}`} /></div>}
           </div>
           <div>
@@ -491,7 +495,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
             {!approvals.length && <p className="muted small">None.</p>}
           </div>
           <div><h3>Status changes</h3>
-            <table><tbody>{statusHistory.map((s) => <tr key={s.id}><td><Status s={s.to_status} /></td><td className="small">{s.reason}</td><td className="small">{s.full_name ?? "system / customer"}</td><td className="small muted">{dt(s.at)}</td></tr>)}</tbody></table>
+            <table><tbody>{statusHistory.map((s) => <tr key={s.id}><td><Status s={s.to_status} /></td><td className="small"><LinkedText text={s.reason} links={tl} /></td><td className="small">{s.full_name ?? "system / customer"}</td><td className="small muted">{dt(s.at)}</td></tr>)}</tbody></table>
           </div>
         </div>
       </details>
