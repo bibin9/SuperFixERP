@@ -236,5 +236,7 @@ export function partNextStep(r: JobPartRow): PartStep {
   if (r.stock && D(r.short).gt(0) && r.elsewhere.length) return { text: `Not in stock here (${r.short} short), but ${r.elsewhere.map((e) => `${e.code} has ${e.free}`).join(", ")}: ask for a transfer, or order it`, tone: "amber", action: "order" };
   if (r.stock && D(r.short).gt(0)) return { text: `Not in stock here (${r.short} short): order it`, tone: "amber", action: "order" };
   if (r.stock) return { text: `In stock: issue ${toIssue.toString()} to the job`, tone: "blue", action: "issue" };
+  // Client, 5 Dec (HQ-0013): a part that is not kept in stock is bought for the job; once received it is on the job.
+  if (r.lineType !== "outside") return { text: "Not a stock part: order it for this job. When it is received it goes straight to this job", tone: "amber", action: "order" };
   return { text: "Outside work: order it from the supplier if it is bought in", tone: "grey", action: "order" };
 }

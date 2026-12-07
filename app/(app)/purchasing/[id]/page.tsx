@@ -113,7 +113,8 @@ export default async function PoPage({ params, searchParams }: { params: Promise
           {["draft", "rejected"].includes(po.status) && lines.length > 0 && can(ctx, "purchasing", "create", b)
             ? <div className="shrink"><button form="po-lines" formAction={poSaveOrderAction} className="btn green">{needsApproval ? "Save and send for approval" : "Save order"}</button></div>
             : editable && lines.some((l) => !D(l.received_qty).gt(0)) && <div className="shrink"><button form="po-lines" className="btn green">Save changes</button></div>}
-          {["received", "partly_received"].includes(po.status) && (can(ctx, "purchasing", "edit", b) || can(ctx, "accounting", "create", b)) &&
+          {/* Client, 5 Dec: "supplier bill already entered but still it is asking": only while something received is not billed yet. */}
+          {["received", "partly_received"].includes(po.status) && D(po.unbilled_qty ?? 0).gt(0) && (can(ctx, "purchasing", "edit", b) || can(ctx, "accounting", "create", b)) &&
             <Link className="btn shrink" href={`/purchasing/bills/new?supplier_id=${po.supplier_id}&po=${encodeURIComponent(po.doc_no)}`}>Enter the supplier&apos;s bill</Link>}
           {/* PO second list, 4 Dec: Pay advance is one of the order's own buttons, not at the bottom of the page. */}
           {canPay && <div className="shrink"><Popup id="po-advance" title={`Advance to ${po.supplier_name} against ${po.doc_no}`} label="Pay advance to supplier" className="btn ghost">

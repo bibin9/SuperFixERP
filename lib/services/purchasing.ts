@@ -10,7 +10,7 @@ import { postJournal } from "./ledger";
 import { D, Decimal, r2, parseDec } from "../money";
 import { linesFromForm, onLine } from "../line-form";
 import { optStr, required, str, normaliseTrn } from "../validate";
-import { addDot, stockIn, stockOut, today } from "./stock";
+import { addDot, receivedForJobLine, stockIn, stockOut, today } from "./stock";
 import { categoriesOf, registerHandler, submitForApproval } from "./workflow";
 import { getSetting } from "./settings";
 import { cfVisible, customFields } from "./hr";
@@ -397,7 +397,8 @@ export async function poMoney(ctx: Ctx, poId: string) {
 export async function getPo(ctx: Ctx, id: string) {
   assertCan(ctx, "purchasing", "view");
   return withTx(ctx, async (c) => {
-    const po = (await c.query(`SELECT p.*, s.name_en supplier_name, s.code supplier_code, s.country_code supplier_country, s.reverse_charge supplier_rc, b.code branch_code, ${PO_STAGE_COLS}
+    const po = (await c.query(`SELECT p.*, s.name_en supplier_name, s.code supplier_code, s.country_code supplier_country, s.reverse_charge supplier_rc, b.code branch_code, ${PO_STAGE_COLS},
+             (bq.billable - bq.billed)::text unbilled_qty
       FROM purchase_order p JOIN supplier s ON s.id = p.supplier_id JOIN branch b ON b.id = p.branch_id ${PO_STAGE_JOINS} WHERE p.id = $1`, [id])).rows[0];
     if (!po) throw notFound("Purchase order");
     const lines = (await c.query(
@@ -485,6 +486,8 @@ async function receiveGoodsIn(c: PoolClient, ctx: Ctx, poId: string, f: { delive
         await c.query("INSERT INTO grn_line (grn_id, branch_id, po_line_id, item_id, qty, damaged_qty, unit_cost, value, description) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
           [g.id, po.branch_id, l.id, l.item_id ?? null, q.toFixed(3), dmg.toFixed(3), unitCost.toFixed(4), value.toFixed(2), l.description]);
         await c.query("UPDATE po_line SET received_qty = received_qty + $2 WHERE id = $1", [l.id, q.toFixed(3)]);
+        // Client, 5 Dec (HQ-0013): bought for a job, it goes straight to that job's line (no stock to issue from the store).
+        if (l.job_line_id) await receivedForJobLine(c, ctx, l.job_line_id, q, docNo);
       } else if (q.gt(0)) {
         any = true;
         const r = await stockIn(c, ctx, { branchId: po.branch_id, itemId: l.item_id, qty: q, unitCost, moveType: "receipt", ref: docNo, preferLineIds: l.job_line_id ? [l.job_line_id] : [] });

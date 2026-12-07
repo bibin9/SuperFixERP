@@ -29,7 +29,13 @@ export async function jobSourcing(ctx: Ctx, jobId: string) {
   return withTx(ctx, async (c) => {
     const j = (await c.query("SELECT id, branch_id FROM job_card WHERE id = $1", [jobId])).rows[0];
     if (!j) throw notFound("Job card");
-    if (!can(ctx, "jobs", "view", j.branch_id) && !can(ctx, "stock", "view", j.branch_id)) throw forbidden();
+    if (!can(ctx, "jobs", "view", j.branch_id) && !can(ctx, "stock", "view", j.branch_id)) {
+      // Client, 5 Dec: a technician opens the job card of a job they work on (as getJob allows), read-only:
+      // costs and the order/transfer/receive buttons still follow their own permissions below.
+      if (!can(ctx, "workshop", "view", j.branch_id)) throw forbidden();
+      const mine = await c.query("SELECT 1 FROM job_line l WHERE l.job_card_id = $1 AND (l.technician_id = $2 OR EXISTS (SELECT 1 FROM job_assignment a WHERE a.job_line_id = l.id AND a.technician_id = $2))", [jobId, ctx.userId]);
+      if (!mine.rowCount) throw forbidden();
+    }
     const rows = (await c.query(
       `SELECT sc.id commitment_id, sc.job_line_id, sc.item_id, sc.back_ordered, sc.source_type, sc.source_ref, sc.expected_date, i.part_no, i.preferred_supplier_id,
               (SELECT avg_cost FROM stock_balance WHERE item_id = sc.item_id AND branch_id = sc.branch_id) avg_cost,
