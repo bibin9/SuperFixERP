@@ -4,6 +4,7 @@ import { notFound } from "../errors";
 import { docLinks } from "./doc-links";
 import { D, Decimal } from "../money";
 import { backOrderedSql, openDemandSql } from "../back-order-sql";
+import { inTransitSql } from "../in-transit-sql";
 
 /** One row of a profile's transaction history; href opens the transaction itself. */
 export type HistoryRow = { kind: string; doc_no: string; date: string; status: string | null; amount: string | null; branch: string; href: string; note?: string | null;
@@ -70,11 +71,21 @@ export async function itemProfile(ctx: Ctx, itemId: string) {
     const stock = (await c.query(
       `SELECT b.id branch_id, b.code, b.name_en, coalesce(sb.on_hand,0) on_hand, coalesce(sb.committed,0) committed, coalesce(sb.reserved,0) reserved,
               coalesce(sb.on_hand,0) - coalesce(sb.committed,0) - coalesce(sb.reserved,0) free, coalesce(oo.q,0) on_order,
-              ${backOrderedSql("$1::uuid", "b.id", "coalesce(sb.on_hand,0) - coalesce(sb.committed,0) - coalesce(sb.reserved,0)")} back_ordered
+              ${backOrderedSql("$1::uuid", "b.id", "coalesce(sb.on_hand,0) - coalesce(sb.committed,0) - coalesce(sb.reserved,0)")} back_ordered,
+              ${inTransitSql("$1::uuid", "b.id")} in_transit
          FROM branch b LEFT JOIN stock_balance sb ON sb.branch_id = b.id AND sb.item_id = $1
          LEFT JOIN (SELECT p.branch_id, sum(pl.qty - pl.received_qty) q FROM po_line pl JOIN purchase_order p ON p.id = pl.po_id
                      WHERE pl.item_id = $1 AND p.status IN ('approved','partly_received') GROUP BY p.branch_id) oo ON oo.branch_id = b.id
-        WHERE b.active AND (sb.item_id IS NOT NULL OR coalesce(oo.q,0) > 0 OR ${openDemandSql("$1::uuid", "b.id")} > 0) ORDER BY b.code`, [itemId])).rows;
+        WHERE b.active AND (sb.item_id IS NOT NULL OR coalesce(oo.q,0) > 0 OR ${openDemandSql("$1::uuid", "b.id")} > 0 OR ${inTransitSql("$1::uuid", "b.id")} > 0) ORDER BY b.code`, [itemId])).rows;
+    // Client, 7 Dec: the transfer orders behind the In transit quantity (dispatched, not received yet, or short on receipt).
+    const inTransit = (await c.query(
+      `SELECT t.id, t.doc_no, fb.code from_code, tb.code to_code, t.status,
+              (SELECT max(e.at) FROM transfer_event e WHERE e.transfer_id = t.id AND e.status = 'dispatched') dispatched_at,
+              sum(CASE WHEN t.status = 'dispatched' THEN tl.dispatched_qty - tl.received_qty ELSE tl.short_qty END) qty,
+              string_agg(DISTINCT tl.short_reason, ', ') FILTER (WHERE t.status = 'received' AND tl.short_qty > 0) short_reason
+         FROM transfer_line tl JOIN transfer t ON t.id = tl.transfer_id JOIN branch fb ON fb.id = t.from_branch_id JOIN branch tb ON tb.id = t.to_branch_id
+        WHERE tl.item_id = $1 AND (t.status = 'dispatched' OR (t.status = 'received' AND tl.short_qty > 0))
+        GROUP BY t.id, fb.code, tb.code ORDER BY t.created_at`, [itemId])).rows;
     const onOrder = (await c.query(
       `SELECT p.id, p.doc_no, b.code branch, s.name_en supplier, p.supplier_id, p.delivery_date, sum(pl.qty - pl.received_qty) qty
          FROM po_line pl JOIN purchase_order p ON p.id = pl.po_id JOIN branch b ON b.id = p.branch_id JOIN supplier s ON s.id = p.supplier_id
@@ -114,7 +125,7 @@ export async function itemProfile(ctx: Ctx, itemId: string) {
         WHERE jl.item_id = $1 ORDER BY q.id LIMIT 200`);
     docs.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
     const links = await docLinks(c, ctx, moves.map((m) => m.doc_ref));
-    return { item, stock, onOrder, moves: moves.map((m) => ({ ...m, href: (m.job_id ? `/jobs/${m.job_id}` : null) ?? links[m.doc_ref] ?? null })), docs, cost };
+    return { item, stock, onOrder, inTransit, moves: moves.map((m) => ({ ...m, href: (m.job_id ? `/jobs/${m.job_id}` : null) ?? links[m.doc_ref] ?? null })), docs, cost };
   });
 }
 
