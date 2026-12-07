@@ -99,16 +99,8 @@ await step("TC-TM02-02", "opening balances load by branch and party once the fil
   await maryam.fill("textarea[name=ledger_text]", LEDGER);
   await maryam.click("button:has-text('Check the files')"); await maryam.waitForSelector("text=No problems");
   await maryam.click("button:has-text('Load opening balances')"); await settle(maryam); await maryam.waitForTimeout(1500);
-  const loaded = await sql("SELECT count(*) FROM migration_batch") !== "0";
-  if (!loaded) {
-    // Known app bug found on 7 Dec: since the purchase order change of 3 Dec (c3ba0eb) the Load button lost value="load",
-    // so the form's own check-on-submit swallows the press and nothing is loaded. This case stays failed until the app
-    // is fixed; to keep testing the cases that need the opening balances, the script then presses Load the way the
-    // form expects (value="load" put back on the button in the page only) and goes on.
-    await maryam.locator("button:has-text('Load opening balances')").evaluate((b) => { b.value = "load"; });
-    await maryam.click("button:has-text('Load opening balances')"); await settle(maryam); await maryam.waitForTimeout(1500);
-    must(false, `Load opening balances did nothing (bug); loaded with the workaround: ${await sql("SELECT count(*) FROM migration_batch") !== "0"}`);
-  }
+  // Found on 7 Dec: since 3 Dec (c3ba0eb) the press was taken as another check and nothing was loaded. Fixed 7 Dec.
+  must(await sql("SELECT count(*) FROM migration_batch") !== "0", "Load opening balances did nothing");
   const f = await flash(maryam); must(/loaded/i.test(f), f); return f;
 });
 await step("TC-TM03-01", "trial balance agrees with Tally and the accountant signs off", async () => {

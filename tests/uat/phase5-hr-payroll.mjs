@@ -51,11 +51,11 @@ const approveAll = async (p, re) => { // approves every inbox item whose line ma
   }
   return n;
 };
-// Four roles (migration 046): Khalid, the line manager of Ramesh, is now a technician and cannot open Approvals, so
-// a line-manager step for his team waits until it escalates to the Admin (2 days). The script stands in for those
-// 2 days by moving the escalation time of the waiting line-manager items into the past, then the Admin approves.
-const escalateNow = (docType) => sql(`UPDATE approval_task t SET escalate_after = now() - interval '1 minute' FROM approval_request r
-  WHERE r.id = t.request_id AND r.doc_type = '${docType}' AND t.status = 'pending' AND t.step_name = 'Line manager' RETURNING t.id`).split("\n").filter(Boolean).length;
+// Four roles (migration 046): Khalid, the line manager of Ramesh, is now a technician and cannot open Approvals. Since
+// the 7 Dec fix a line manager without Approvals is passed over, so his team's items go to the Admin at once (they
+// used to wait 2 days for escalation).
+const lastTaskUser = (docType) => sql(`SELECT coalesce(u.username, '-') FROM approval_task t JOIN approval_request r ON r.id = t.request_id
+  LEFT JOIN app_user u ON u.id = t.approver_user_id WHERE r.doc_type = '${docType}' AND t.status = 'pending' ORDER BY t.created_at DESC LIMIT 1`);
 const khalidRefused = async () => { await khalid.goto(`${B}/approvals`); return /could not be shown/i.test(await khalid.locator("body").innerText()); };
 
 const fatima = await as("fatima.hr"), saeed = await as("saeed"), yousef = await as("yousef"), khalid = await as("khalid"), ramesh = await as("ramesh"), priya = await as("priya");
@@ -178,23 +178,23 @@ await step("TC-HR06-01", "self-service leave beyond the balance is refused, in r
 await step("TC-HR06-02", "leave goes to the line manager, then HR; approved leave shows on self-service and lowers the balance", async () => {
   await ramesh.fill("#lf", dubai(30)); await ramesh.fill("#lto", dubai(31)); await ramesh.click("button:has-text('Send to my manager')"); await settle(ramesh);
   must(/sent for approval/.test(await flash(ramesh)), await flash(ramesh));
-  must(sql(`SELECT u.username FROM approval_task t JOIN approval_request r ON r.id = t.request_id JOIN app_user u ON u.id = t.approver_user_id
-    WHERE r.doc_type = 'leave_request' AND t.status = 'pending' ORDER BY t.created_at DESC LIMIT 1`) === "khalid", "not with Khalid, the line manager");
-  must(await khalidRefused(), "Khalid opened Approvals"); must(escalateNow("leave_request") >= 1, "nothing to escalate");
+  must(await khalidRefused(), "Khalid opened Approvals"); must(lastTaskUser("leave_request") !== "khalid", "still sent to Khalid");
+  await go(saeed, "/approvals"); must(/Leave[\s\S]*Ramesh/.test(await body(saeed)), "not in the Admin's inbox at once");
+  await saeed.screenshot({ path: `${EV}/hr-leave-straight-to-admin.png`, fullPage: true });
   const n1 = await approveAll(saeed, /Leave/i);
   const n2 = await approveAll(fatima, /Leave/i);
   await go(ramesh, "/me"); const t = await body(ramesh);
   must(/Annual leave[\s\S]{0,80}Approved/i.test(t) || /Approved/.test(await ramesh.locator("table", { hasText: "LV" }).first().innerText()), "not approved on ESS");
-  await ramesh.screenshot({ path: `${EV}/hr-ess-leave.png`, fullPage: true }); return `with Khalid (no Approvals screen), escalated: Admin approved ${n1 + n2} step(s)`;
+  await ramesh.screenshot({ path: `${EV}/hr-ess-leave.png`, fullPage: true }); return `Khalid (no Approvals screen) passed over; Admin approved ${n1 + n2} step(s) at once`;
 });
 await step("TC-HR07-01", "overtime recorded by HR goes to the line manager; approved hours are counted for payroll", async () => {
   await go(fatima, "/hr/overtime"); const f = fatima.locator("form:has(button:has-text('Send for approval'))");
   await pickOpt(f.locator("select[name=employee_id]"), /Ramesh Kumar/); await f.locator("input[name=work_date]").fill(WORKDAY);
   await f.locator("input[name=hours]").fill("3"); await f.locator("select[name=ot_type]").selectOption("normal"); await f.locator("input[name=reason]").fill("Fleet job finished late");
   await f.locator("button:has-text('Send for approval')").click(); await settle(fatima); must(/sent for approval/.test(await flash(fatima)), await flash(fatima));
-  must(await khalidRefused(), "Khalid opened Approvals"); escalateNow("overtime_request");
+  must(lastTaskUser("overtime_request") !== "khalid", "still sent to Khalid");
   const n = await approveAll(saeed, /Overtime/); await go(fatima, "/hr/overtime"); const t = await body(fatima);
-  must(/3\.00 approved hours/.test(t), "approved hours not 3"); return `escalated from Khalid, Admin approved ${n}; 3.00 approved hours this month`;
+  must(/3\.00 approved hours/.test(t), "approved hours not 3"); return `Khalid passed over, Admin approved ${n}; 3.00 approved hours this month`;
 });
 
 // ---------------------------------------------------------------- letters, transfers, recruitment
@@ -285,7 +285,7 @@ await step("TC-PR06-01", "an advance above three months' salary is refused, in r
 await step("TC-PR06-02", "an advance of 1,000 over 2 months: line manager, then owner approve; it is paid out and listed", async () => {
   await ramesh.fill("#la", "1000"); await ramesh.fill("#ls", THIS); await ramesh.click("form:has(#la) button:has-text('Send to my manager')"); await settle(ramesh);
   must(/Sent for approval/.test(await flash(ramesh)), await flash(ramesh));
-  must(await khalidRefused(), "Khalid opened Approvals"); escalateNow("loan");
+  must(lastTaskUser("loan") !== "khalid", "still sent to Khalid");
   await approveAll(saeed, /Advance or loan/); await approveAll(fatima, /Advance or loan/);
   await go(fatima, "/payroll/loans"); const t = await body(fatima); must(/LN-[\s\S]{0,60}Ramesh Kumar[\s\S]{0,200}Approved/.test(t), "loan not approved"); return "Approved: 2 × 500.00";
 });
